@@ -25,9 +25,9 @@ def build(dossier: Path, seed: int = GRAINE) -> list[Case]:
     if doublons:
         raise ValueError(f"identifiants en double : {doublons}")
     lignes = [c.model_dump_json(exclude_defaults=True) for c in cases]
-    (dossier / "cases.jsonl").write_text("\n".join(lignes) + "\n", encoding="utf-8")
+    (dossier / "cases.jsonl").write_text("\n".join(lignes) + "\n", encoding="utf-8", newline="\n")
     manifeste = {"seed": seed, "count": len(cases), "hash": dataset_hash(dossier)}
-    (dossier / "manifest.json").write_text(json.dumps(manifeste, indent=2) + "\n", encoding="utf-8")
+    (dossier / "manifest.json").write_text(json.dumps(manifeste, indent=2) + "\n", encoding="utf-8", newline="\n")
     return cases
 
 

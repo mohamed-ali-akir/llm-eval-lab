@@ -36,3 +36,9 @@ def test_selection_stratifiee_reproductible() -> None:
     assert [c.id for c in a] == [c.id for c in b]
     assert len(a) == 3 * len({c.suite for c in cases})
     assert {c.suite for c in select_cases(cases, suites=["vision"])} == {"vision"}
+
+
+def test_fins_de_ligne_unix(tmp_path: Path) -> None:
+    """Sous Windows, write_text écrit CRLF par défaut : l'empreinte différerait de celle de la CI Linux."""
+    ds.build(tmp_path)
+    assert b"\r" not in (tmp_path / "cases.jsonl").read_bytes()

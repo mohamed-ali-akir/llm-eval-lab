@@ -79,5 +79,5 @@ class CachedProvider:
         with self._lock:
             self._entries[key] = (str(entry["version"]), r)
             self._cassette.parent.mkdir(parents=True, exist_ok=True)
-            with self._cassette.open("a", encoding="utf-8") as f:
+            with self._cassette.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
