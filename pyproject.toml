@@ -1,0 +1,69 @@
+[project]
+name = "evalab"
+version = "0.1.0"
+description = "Plateforme d'évaluation de chatbots : LLM juge, relecture humaine, régressions, observabilité."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "httpx>=0.27",
+  "pydantic>=2.8",
+  "pillow>=10.4",
+  "typer>=0.12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "import-linter>=2.1"]
+
+[project.scripts]
+evalab = "evalab.cli:app"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "scripts"]
+plugins = ["pydantic.mypy"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "T20", "DTZ", "S602", "S603", "TID251", "RUF"]
+ignore = ["S603", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/evalab/cli.py" = ["T20"]
+"scripts/*" = ["T20"]
+"tests/*" = ["T20"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"anthropic".msg = "Pas de clé API Anthropic : appelle Claude par evalab.providers.claude_cli (claude -p, abonnement)."
+"requests".msg = "Utilise httpx (client unique, délais d'attente, tests avec MockTransport)."
+"openai".msg = "Pas de SDK fournisseur : ajoute un fournisseur httpx dans evalab.providers."
+
+[tool.importlinter]
+root_package = "evalab"
+
+[[tool.importlinter.contracts]]
+name = "Le coeur (domaine, notation, stats) ne dépend d'aucune entrée-sortie"
+type = "forbidden"
+source_modules = ["evalab.core"]
+forbidden_modules = ["evalab.providers", "evalab.store", "evalab.api", "evalab.cli", "httpx", "fastapi", "sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "Les fournisseurs ne connaissent ni le stockage ni l'API"
+type = "forbidden"
+source_modules = ["evalab.providers"]
+forbidden_modules = ["evalab.store", "evalab.api", "evalab.cli"]
