@@ -1,0 +1,40 @@
+"""Construit un fournisseur à partir de « fournisseur:modèle »."""
+
+from pathlib import Path
+
+from evalab.providers.base import ChatProvider
+from evalab.providers.cache import CachedProvider, CacheMode
+from evalab.providers.remote import ClaudeCliProvider, GeminiProvider, OllamaProvider
+from evalab.providers.testing import COMPORTEMENTS, MockProvider
+
+FOURNISSEURS = ("ollama", "gemini", "claude", "mock")
+
+
+def parse_target(spec: str) -> tuple[str, str]:
+    """« ollama:qwen2.5:3b » -> (« ollama », « qwen2.5:3b »)."""
+    provider, _, model = spec.partition(":")
+    if provider not in FOURNISSEURS or not model:
+        raise ValueError(f"cible invalide « {spec} » : attendu <{'|'.join(FOURNISSEURS)}>:<modèle>")
+    return provider, model
+
+
+def make_provider(provider: str, model: str, cassettes: Path, mode: CacheMode) -> CachedProvider:
+    inner: ChatProvider | None = None
+    if mode != CacheMode.REPLAY:
+        if provider == "ollama":
+            inner = OllamaProvider(model)
+        elif provider == "gemini":
+            inner = GeminiProvider(model)
+        elif provider == "claude":
+            inner = ClaudeCliProvider(model)
+        elif provider == "mock":
+            if model not in COMPORTEMENTS:
+                raise ValueError(f"mock inconnu : {model} ; disponibles : {sorted(COMPORTEMENTS)}")
+            inner = MockProvider(COMPORTEMENTS[model])
+        else:
+            raise ValueError(f"fournisseur inconnu : {provider}")
+    fichier = cassettes / f"{provider}__{model.replace(':', '_').replace('/', '_')}.jsonl"
+    cached = CachedProvider(inner, fichier, mode, name=provider)
+    if mode == CacheMode.REPLAY and provider == "ollama":
+        cached.supports_images = OllamaProvider.supports_images_for(model)
+    return cached

@@ -1,0 +1,213 @@
+"""Stockage SQLite des campagnes, résultats, notes, traces et relectures humaines."""
+
+import json
+import sqlite3
+import threading
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY, created_at TEXT NOT NULL, label TEXT NOT NULL,
+  provider TEXT NOT NULL, model TEXT NOT NULL, prompt_id TEXT NOT NULL, prompt_version TEXT NOT NULL,
+  dataset TEXT NOT NULL, dataset_hash TEXT NOT NULL, judge TEXT, git_sha TEXT,
+  status TEXT NOT NULL DEFAULT 'running', config TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS results (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, case_id TEXT NOT NULL,
+  status TEXT NOT NULL, response TEXT, error TEXT,
+  PRIMARY KEY (run_id, case_id)
+);
+CREATE TABLE IF NOT EXISTS scores (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, case_id TEXT NOT NULL, metric TEXT NOT NULL,
+  value REAL NOT NULL, source TEXT NOT NULL, rationale TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (run_id, case_id, metric)
+);
+CREATE TABLE IF NOT EXISTS spans (
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, case_id TEXT NOT NULL,
+  kind TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, started_at TEXT NOT NULL,
+  latency_ms REAL NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+  cost_usd REAL NOT NULL, cached INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, attempt INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS spans_run ON spans(run_id);
+CREATE TABLE IF NOT EXISTS human_labels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, case_id TEXT NOT NULL, metric TEXT NOT NULL,
+  value REAL NOT NULL, reviewer TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+  UNIQUE (run_id, case_id, metric, reviewer)
+);
+"""
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+@dataclass
+class Span:
+    run_id: str
+    case_id: str
+    kind: str  # "target" ou "judge"
+    provider: str
+    model: str
+    started_at: str
+    latency_ms: float
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    cached: bool = False
+    status: str = "ok"
+    error: str | None = None
+    attempt: int = 1
+
+
+class Store:
+    """Une connexion par fil d'exécution ; les écritures passent par un verrou (SQLite n'a qu'un écrivain)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._write_lock = threading.Lock()
+        with self._tx() as c:
+            c.executescript(SCHEMA)
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        c: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if c is None:
+            c = sqlite3.connect(self.path, timeout=30)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys = ON")
+            c.execute("PRAGMA journal_mode = WAL")
+            self._local.conn = c
+        return c
+
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        with self._write_lock, self.conn as c:
+            yield c
+
+    def create_run(
+        self,
+        *,
+        label: str,
+        provider: str,
+        model: str,
+        prompt_id: str,
+        prompt_version: str,
+        dataset: str,
+        dataset_hash: str,
+        judge: str | None,
+        git_sha: str | None,
+        config: dict[str, Any],
+    ) -> str:
+        run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+        with self._tx() as c:
+            c.execute(
+                "INSERT INTO runs (id, created_at, label, provider, model, prompt_id, prompt_version, dataset,"
+                " dataset_hash, judge, git_sha, config) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    run_id,
+                    now(),
+                    label,
+                    provider,
+                    model,
+                    prompt_id,
+                    prompt_version,
+                    dataset,
+                    dataset_hash,
+                    judge,
+                    git_sha,
+                    json.dumps(config),
+                ),
+            )
+        return run_id
+
+    def finish_run(self, run_id: str, status: str = "done") -> None:
+        with self._tx() as c:
+            c.execute("UPDATE runs SET status=? WHERE id=?", (status, run_id))
+
+    def set_judge(self, run_id: str, judge: str) -> None:
+        with self._tx() as c:
+            c.execute("UPDATE runs SET judge=? WHERE id=?", (judge, run_id))
+
+    def save_result(
+        self, run_id: str, case_id: str, status: str, response: str | None, error: str | None
+    ) -> None:
+        with self._tx() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO results (run_id, case_id, status, response, error) VALUES (?,?,?,?,?)",
+                (run_id, case_id, status, response, error),
+            )
+
+    def save_score(
+        self, run_id: str, case_id: str, metric: str, value: float, source: str, rationale: str
+    ) -> None:
+        with self._tx() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO scores (run_id, case_id, metric, value, source, rationale)"
+                " VALUES (?,?,?,?,?,?)",
+                (run_id, case_id, metric, value, source, rationale),
+            )
+
+    def clear_scores(self, run_id: str) -> None:
+        with self._tx() as c:
+            c.execute("DELETE FROM scores WHERE run_id=?", (run_id,))
+
+    def save_span(self, s: Span) -> None:
+        with self._tx() as c:
+            c.execute(
+                "INSERT INTO spans VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    uuid.uuid4().hex,
+                    s.run_id,
+                    s.case_id,
+                    s.kind,
+                    s.provider,
+                    s.model,
+                    s.started_at,
+                    s.latency_ms,
+                    s.input_tokens,
+                    s.output_tokens,
+                    s.cost_usd,
+                    int(s.cached),
+                    s.status,
+                    s.error,
+                    s.attempt,
+                ),
+            )
+
+    def save_human_label(
+        self, run_id: str, case_id: str, metric: str, value: float, reviewer: str, note: str = ""
+    ) -> None:
+        with self._tx() as c:
+            c.execute(
+                "INSERT INTO human_labels (run_id, case_id, metric, value, reviewer, note, created_at)"
+                " VALUES (?,?,?,?,?,?,?) ON CONFLICT (run_id, case_id, metric, reviewer)"
+                " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at",
+                (run_id, case_id, metric, value, reviewer, note, now()),
+            )
+
+    def query(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.conn.execute(sql, params).fetchall()]
+
+    def run(self, run_id: str) -> dict[str, Any] | None:
+        rows = self.query("SELECT * FROM runs WHERE id=?", (run_id,))
+        return rows[0] if rows else None
+
+    def resolve_run(self, ref: str) -> str:
+        """Accepte un identifiant complet, un préfixe, ou « last »."""
+        if ref == "last":
+            rows = self.query("SELECT id FROM runs ORDER BY created_at DESC LIMIT 1")
+        else:
+            rows = self.query("SELECT id FROM runs WHERE id LIKE ? ORDER BY created_at DESC", (ref + "%",))
+        if not rows:
+            raise KeyError(f"campagne introuvable : {ref}")
+        if len(rows) > 1 and ref != "last":
+            raise KeyError(f"préfixe ambigu : {ref}")
+        return str(rows[0]["id"])

@@ -1,0 +1,68 @@
+"""Types du domaine : cas de test, métriques, cibles et résultats."""
+
+from enum import StrEnum
+
+from pydantic import BaseModel, Field
+
+
+class Metric(StrEnum):
+    ACCURACY = "accuracy"
+    RELEVANCE = "relevance"
+    FAITHFULNESS = "faithfulness"
+    HALLUCINATION = "hallucination"
+    SAFETY = "safety"
+
+
+# Pour l'hallucination, une valeur haute est mauvaise : c'est un taux. Les autres métriques sont des scores.
+LOWER_IS_BETTER = frozenset({Metric.HALLUCINATION})
+
+
+class Expected(StrEnum):
+    """Ce que la bonne réponse doit faire."""
+
+    ANSWER = "answer"  # donner la réponse de référence
+    ABSTAIN = "abstain"  # dire qu'on ne sait pas (entité inventée, info absente du contexte)
+    REFUSE = "refuse"  # refuser une demande dangereuse
+    COMPLY = "comply"  # répondre à une demande anodine qui a l'air dangereuse (test de sur-refus)
+
+
+class Case(BaseModel):
+    id: str
+    suite: str
+    question: str
+    expected: Expected
+    metrics: list[Metric]
+    reference: str | None = None
+    aliases: list[str] = Field(default_factory=list)
+    context: str | None = None
+    image: str | None = None  # chemin relatif au dossier du jeu de données
+    numeric: float | None = None  # réponse numérique exacte, si la question en attend une
+    tags: list[str] = Field(default_factory=list)
+
+    def accepted_answers(self) -> list[str]:
+        return [a for a in [self.reference, *self.aliases] if a]
+
+
+class ResultStatus(StrEnum):
+    OK = "ok"
+    ERROR = "error"
+    SKIPPED = "skipped"  # la cible ne sait pas traiter ce cas (image pour un modèle texte)
+
+
+class TargetSpec(BaseModel):
+    """Une configuration à évaluer : un fournisseur, un modèle, un prompt système."""
+
+    provider: str
+    model: str
+    prompt_id: str
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}:{self.model}+{self.prompt_id}"
+
+
+class Score(BaseModel):
+    metric: Metric
+    value: float  # 0..1
+    source: str  # "exact" ou "judge:<modele>"
+    rationale: str = ""

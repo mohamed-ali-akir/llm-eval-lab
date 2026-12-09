@@ -1,0 +1,5 @@
+# Configuration de llm-eval-lab. Chemins relatifs à la racine du projet.
+db = "data/evalab.db"
+dataset = "datasets/v1"
+prompts = "prompts"
+cassettes = "cassettes"

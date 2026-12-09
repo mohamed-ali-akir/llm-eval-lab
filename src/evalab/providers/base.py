@@ -1,0 +1,56 @@
+"""Contrat commun des fournisseurs de modèles."""
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from typing import Protocol
+
+
+class ProviderError(Exception):
+    """Échec d'un appel (réseau, quota, réponse invalide). L'exécuteur le transforme en résultat « erreur »."""
+
+
+@dataclass(frozen=True)
+class ChatRequest:
+    model: str
+    system: str
+    user: str
+    image: bytes | None = None
+    temperature: float = 0.0
+    max_tokens: int = 512
+    json_mode: bool = False
+
+    def cache_key(self, provider: str) -> str:
+        """Clé de rejeu : tout ce qui change la réponse entre dans la clé."""
+        payload = {
+            "provider": provider,
+            "model": self.model,
+            "system": self.system,
+            "user": self.user,
+            "image": hashlib.sha256(self.image).hexdigest() if self.image else None,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "json_mode": self.json_mode,
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+
+
+@dataclass
+class ChatResponse:
+    text: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    latency_ms: float = 0.0
+    cached: bool = False
+    meta: dict[str, str] = field(default_factory=dict)
+
+
+class ChatProvider(Protocol):
+    name: str
+    supports_images: bool
+
+    @property
+    def version(self) -> str: ...
+
+    def generate(self, request: ChatRequest) -> ChatResponse: ...
