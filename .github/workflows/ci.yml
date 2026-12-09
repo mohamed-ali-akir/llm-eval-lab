@@ -20,3 +20,7 @@ jobs:
         working-directory: web
       - name: Vérification complète
         run: python scripts/check.py
+      - name: Barrière de régression (rejeu des cassettes, sans clé)
+        run: evalab gate --cache replay
+        env:
+          PYTHONIOENCODING: utf-8

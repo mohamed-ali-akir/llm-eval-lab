@@ -280,5 +280,9 @@ def show(
         print(f"{r['case_id']:<22} {r['status']:<8} {texte}")
 
 
+from evalab import cli_regression  # noqa: E402  (enregistré après les commandes de base)
+
+cli_regression.register(app)
+
 if __name__ == "__main__":
     app()

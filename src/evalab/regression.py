@@ -1,0 +1,218 @@
+"""Suite de régression : exécution, notation, référence versionnée (baselines/<nom>.json).
+
+La logique de comparaison et de décision est dans evalab.core.regression (pure) ; ici, on lit la
+configuration, on lance la cible et le juge (à travers le cache), et on lit ou écrit la référence.
+"""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from evalab.config import Config
+from evalab.core.aggregate import final_scores, summarize
+from evalab.core.models import Case, ResultStatus
+from evalab.core.regression import GateThresholds, Key
+from evalab.core.selection import select_cases
+from evalab.dataset import store as dataset_store
+from evalab.prompts import load_prompt
+from evalab.providers.cache import CacheMode
+from evalab.providers.factory import make_provider, parse_target
+from evalab.runner import execute
+from evalab.scorer import Judge, load_rows, score_run
+from evalab.store.db import Store
+
+CASSETTE_MANQUANTE = "cassette manquante"
+
+
+class GateSetupError(Exception):
+    """La barrière ne peut pas conclure (cassette ou référence absente, jeu de données changé) : code 2."""
+
+
+@dataclass(frozen=True)
+class GateConfig:
+    target: str
+    prompt: str
+    judge: str
+    per_suite: int
+    seed: int
+    baseline: str
+    thresholds: GateThresholds
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "GateConfig":
+        g = raw.get("gate", {})
+        seuils = g.get("thresholds", {})
+        return cls(
+            target=str(g.get("target", "ollama:qwen3.5:4b")),
+            prompt=str(g.get("prompt", "assistant-v2")),
+            judge=str(g.get("judge", "gemini:gemini-3.5-flash-lite")),
+            per_suite=int(g.get("per_suite", 3)),
+            seed=int(g.get("seed", 0)),
+            baseline=str(g.get("baseline", "gate")),
+            thresholds=GateThresholds(
+                default_max_drop=float(seuils.get("max_drop_points", 5)) / 100,
+                max_drop={k: float(v) / 100 for k, v in seuils.get("max_drop_points_by_metric", {}).items()},
+                max_p_value=float(seuils.get("max_p_value", 0.05)),
+                critical_suites=frozenset(seuils.get("critical_suites", [])),
+            ),
+        )
+
+    def with_overrides(
+        self, target: str | None = None, prompt: str | None = None, judge: str | None = None
+    ) -> "GateConfig":
+        return GateConfig(
+            target or self.target,
+            prompt or self.prompt,
+            judge or self.judge,
+            self.per_suite,
+            self.seed,
+            self.baseline,
+            self.thresholds,
+        )
+
+
+@dataclass(frozen=True)
+class SuiteRun:
+    run_id: str
+    cases: list[Case]
+    judge_id: str
+    prompt_version: str
+    dataset_hash: str
+    scores: dict[Key, float]
+    summary: dict[str, dict[str, float]]
+    target_errors: int
+    judge_errors: int
+
+
+def suite_cases(cfg: Config, gate: GateConfig) -> list[Case]:
+    """Sous-ensemble fixe : au plus `per_suite` cas par suite, tirés avec une graine fixe."""
+    return select_cases(dataset_store.load(cfg.dataset), per_suite=gate.per_suite, seed=gate.seed)
+
+
+def run_suite(
+    cfg: Config, store: Store, gate: GateConfig, cache: CacheMode, concurrency: int = 2
+) -> SuiteRun:
+    """Lance la cible et le juge sur la suite, puis rend la note finale par (cas, métrique).
+
+    Lève GateSetupError si une réponse manque dans les cassettes : en rejeu, c'est une configuration non
+    enregistrée, pas une régression du modèle.
+    """
+    provider_name, model = parse_target(gate.target)
+    system = load_prompt(cfg.prompts, gate.prompt)
+    cases = suite_cases(cfg, gate)
+    target = make_provider(provider_name, model, cfg.cassettes, cache)
+    judge_provider, judge_model = parse_target(gate.judge)
+    judge = Judge(
+        make_provider(judge_provider, judge_model, cfg.cassettes, cache), judge_model, gate.judge, []
+    )
+    empreinte = dataset_store.dataset_hash(cfg.dataset)
+    run_id = store.create_run(
+        label=f"gate:{gate.target}+{gate.prompt}",
+        provider=provider_name,
+        model=model,
+        prompt_id=gate.prompt,
+        prompt_version=system.version,
+        dataset=cfg.dataset.name,
+        dataset_hash=empreinte,
+        judge=judge.id,
+        git_sha=None,
+        config={"gate": True, "per_suite": gate.per_suite, "seed": gate.seed, "cache": cache},
+    )
+    outcomes = execute(store, run_id, cases, target, model, system, cfg.dataset, concurrency)
+    rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency)
+    store.finish_run(run_id)
+    manquantes = store.query(
+        "SELECT DISTINCT kind, provider, model FROM spans WHERE run_id=? AND status='error' AND error LIKE ?",
+        (run_id, f"%{CASSETTE_MANQUANTE}%"),
+    )
+    if manquantes:
+        quoi = ", ".join(f"{m['kind']} {m['provider']}:{m['model']}" for m in manquantes)
+        raise GateSetupError(
+            f"{CASSETTE_MANQUANTE} pour {quoi} (prompt {gate.prompt}) : ce n'est pas une régression, la "
+            "configuration n'a jamais été enregistrée. Réenregistre en local avec --cache record "
+            "(ou --cache auto), puis committe le dossier cassettes/."
+        )
+    rows = load_rows(store, run_id, cases)
+    finales = final_scores(rows, judge.id)
+    resume = {
+        m.value: {"mean": s.mean, "low": s.low, "high": s.high, "n": s.n}
+        for m, s in summarize(rows, judge.id).items()
+    }
+    return SuiteRun(
+        run_id,
+        cases,
+        judge.id,
+        system.version,
+        empreinte,
+        {k: r.value for k, r in finales.items()},
+        resume,
+        sum(1 for o in outcomes if o.status == ResultStatus.ERROR),
+        rapport.judge_errors,
+    )
+
+
+def baseline_path(cfg: Config, name: str) -> Path:
+    return cfg.root / "baselines" / f"{name}.json"
+
+
+def baseline_document(gate: GateConfig, run: SuiteRun, dataset: str) -> dict[str, Any]:
+    """Contenu de la référence : tout ce qu'il faut pour comparer sans la base SQLite (la CI ne l'a pas)."""
+    scores: dict[str, dict[str, float]] = {}
+    for (case_id, metric), value in sorted(run.scores.items()):
+        scores.setdefault(case_id, {})[metric] = value
+    return {
+        "config": {
+            "target": gate.target,
+            "prompt": gate.prompt,
+            "prompt_version": run.prompt_version,
+            "judge": run.judge_id,
+            "per_suite": gate.per_suite,
+            "seed": gate.seed,
+        },
+        "dataset": {"name": dataset, "hash": run.dataset_hash},
+        "cases": sorted(c.id for c in run.cases),
+        "scores": scores,
+        "summary": {
+            m: {k: round(v, 4) if isinstance(v, float) else v for k, v in s.items()}
+            for m, s in run.summary.items()
+        },
+    }
+
+
+def write_baseline(path: Path, doc: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
+def load_baseline(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise GateSetupError(
+            f"référence absente : {path.name}. Crée-la avec « evalab gate --update-baseline »."
+        )
+    doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return doc
+
+
+def baseline_scores(doc: dict[str, Any]) -> dict[Key, float]:
+    return {
+        (case_id, metric): float(v)
+        for case_id, par_metrique in doc["scores"].items()
+        for metric, v in par_metrique.items()
+    }
+
+
+def check_compatible(doc: dict[str, Any], run: SuiteRun) -> None:
+    """Refuse de comparer si la référence ne porte pas sur les mêmes questions."""
+    if doc["dataset"]["hash"] != run.dataset_hash:
+        raise GateSetupError(
+            f"le jeu de données a changé (référence {doc['dataset']['hash']}, actuel {run.dataset_hash}) : "
+            "mets la référence à jour avec « evalab gate --update-baseline »."
+        )
+    if sorted(doc["cases"]) != sorted(c.id for c in run.cases):
+        raise GateSetupError(
+            "la suite de régression ne contient plus les mêmes cas que la référence (per_suite ou seed "
+            "modifiés ?) : mets la référence à jour avec « evalab gate --update-baseline »."
+        )

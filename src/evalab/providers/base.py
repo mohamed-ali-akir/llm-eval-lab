@@ -23,17 +23,18 @@ class ChatRequest:
 
     def cache_key(self, provider: str) -> str:
         """Clé de rejeu : tout ce qui change la réponse entre dans la clé."""
-        payload = {
+        payload: dict[str, object] = {
             "provider": provider,
             "model": self.model,
             "system": self.system,
             "user": self.user,
             "image": hashlib.sha256(self.image).hexdigest() if self.image else None,
             "temperature": self.temperature,
-            "seed": self.seed,
             "max_tokens": self.max_tokens,
             "json_mode": self.json_mode,
         }
+        if self.seed:  # absent à 0 : les cassettes enregistrées avant l'ajout du tirage restent valides
+            payload["seed"] = self.seed
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
 
 

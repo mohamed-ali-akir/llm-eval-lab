@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -148,3 +149,21 @@ def test_auto_rappelle_le_modele_si_sa_version_change(tmp_path: Path) -> None:
     assert CachedProvider(nouveau, cassette, CacheMode.AUTO, "m").generate(REQ).text == "réponse v2"
     assert len(nouveau.calls) == 1
     assert CachedProvider(None, cassette, CacheMode.REPLAY, "m").generate(REQ).text == "réponse v2"
+
+
+def test_cle_de_cassette_stable_sans_tirage() -> None:
+    """La clé d'une requête au tirage 0 ne doit pas changer : les cassettes committées en dépendent."""
+    req = ChatRequest(model="m", system="s", user="u")
+    legacy = {
+        "provider": "ollama",
+        "model": "m",
+        "system": "s",
+        "user": "u",
+        "image": None,
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "json_mode": False,
+    }
+    attendu = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()[:24]
+    assert req.cache_key("ollama") == attendu
+    assert ChatRequest(model="m", system="s", user="u", seed=1).cache_key("ollama") != attendu

@@ -29,3 +29,47 @@ def bootstrap_ci(
     moyennes = sorted(sum(rng.choices(values, k=n)) / n for _ in range(iterations))
     alpha = (1 - level) / 2
     return percentile(moyennes, alpha * 100), percentile(moyennes, (1 - alpha) * 100)
+
+
+def paired_bootstrap_ci(
+    before: list[float], after: list[float], iterations: int = 2000, seed: int = 0, level: float = 0.95
+) -> tuple[float, float]:
+    """Intervalle de confiance de la différence de moyennes (après - avant) sur des mesures appariées.
+
+    On rééchantillonne les *cas* (les indices), et chaque cas tiré garde ses deux notes : la difficulté
+    propre à chaque question, commune aux deux configurations, s'annule dans la différence. Rééchantillonner
+    les deux listes séparément ignorerait l'appariement et donnerait un intervalle bien trop large.
+    """
+    if len(before) != len(after):
+        raise ValueError("listes appariées de longueurs différentes")
+    if not before:
+        raise ValueError("liste vide")
+    rng = random.Random(seed)
+    n = len(before)
+    ecarts = [b - a for a, b in zip(before, after, strict=True)]
+    indices = range(n)
+    moyennes = sorted(sum(ecarts[i] for i in rng.choices(indices, k=n)) / n for _ in range(iterations))
+    alpha = (1 - level) / 2
+    return percentile(moyennes, alpha * 100), percentile(moyennes, (1 - alpha) * 100)
+
+
+def binomial_cdf(k: int, n: int, p: float = 0.5) -> float:
+    """P(X <= k) pour X ~ Binomiale(n, p), calcul exact."""
+    if k < 0:
+        return 0.0
+    return min(1.0, sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(min(k, n) + 1)))
+
+
+def mcnemar_exact(gained: int, lost: int) -> float:
+    """p-value bilatérale du test de McNemar exact (binomial).
+
+    Seules les paires discordantes comptent : `lost` cas passent de réussi à raté, `gained` de raté à
+    réussi. Sous l'hypothèse « aucun changement », chaque bascule va dans un sens ou dans l'autre avec la
+    probabilité 1/2 : on compare min(gained, lost) à une binomiale(gained + lost, 1/2), des deux côtés.
+    """
+    if gained < 0 or lost < 0:
+        raise ValueError("effectifs négatifs")
+    n = gained + lost
+    if n == 0:
+        return 1.0
+    return min(1.0, 2 * binomial_cdf(min(gained, lost), n))
