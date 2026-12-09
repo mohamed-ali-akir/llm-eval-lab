@@ -1,0 +1,67 @@
+:root {
+  --fond: #15171c;
+  --carte: #22252c;
+  --ligne: #343843;
+  --texte: #e8eaee;
+  --muet: #9298a4;
+  --bon: #6ee7c2;
+  --mauvais: #f59e8b;
+  --juge: #9db4ff;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: var(--texte);
+  background: var(--fond);
+}
+body { margin: 0; }
+nav { display: flex; gap: 1.5rem; align-items: center; padding: 0.8rem 1.5rem; border-bottom: 1px solid var(--ligne); }
+nav a { color: var(--muet); text-decoration: none; }
+nav a.actif { color: var(--texte); border-bottom: 2px solid var(--bon); }
+main { padding: 1.5rem; max-width: 1500px; margin: 0 auto; }
+h2 { margin-top: 0; }
+.muet { color: var(--muet); }
+.erreur { color: var(--mauvais); }
+.bon { color: var(--bon); }
+.mauvais { color: var(--mauvais); }
+code { font-family: Consolas, monospace; font-size: 0.85em; }
+table { border-collapse: collapse; width: 100%; margin-bottom: 1.5rem; }
+th { text-align: left; color: var(--muet); font-weight: 500; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+th, td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--ligne); vertical-align: top; }
+table.compacte td { padding: 0.3rem 0.5rem; font-size: 0.9rem; }
+td.nombre { text-align: right; font-variant-numeric: tabular-nums; }
+tr.cliquable { cursor: pointer; }
+tr.cliquable:hover { background: var(--carte); }
+tr.ligne-erreur td { color: var(--mauvais); }
+.extrait { color: var(--muet); font-size: 0.85rem; }
+.grille { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; }
+.barre-outils { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+select, input, button { background: var(--carte); color: var(--texte); border: 1px solid var(--ligne); border-radius: 6px; padding: 0.35rem 0.6rem; font: inherit; }
+button { cursor: pointer; }
+button.actif { background: var(--bon); color: #10201b; }
+button:disabled { opacity: 0.4; cursor: default; }
+.carte { background: var(--carte); border: 1px solid var(--ligne); border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1.2rem; }
+.scores header { display: flex; justify-content: space-between; font-weight: 700; letter-spacing: 0.08em; margin-bottom: 0.6rem; border-bottom: 1px solid var(--ligne); padding-bottom: 0.5rem; }
+.ligne-score { display: grid; grid-template-columns: 14rem 1fr 3.5rem; align-items: center; gap: 1rem; padding: 0.45rem 0; }
+.ligne-score .nom { font-weight: 700; letter-spacing: 0.05em; font-size: 0.95rem; }
+.ligne-score .nom small { color: var(--muet); font-weight: 400; }
+.piste { position: relative; height: 10px; background: #2f333c; border-radius: 5px; }
+.piste .barre { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; }
+.piste .barre.bon { background: var(--bon); }
+.piste .barre.mauvais { background: var(--mauvais); }
+.piste .ic { position: absolute; top: -3px; bottom: -3px; border: 1px solid #ffffff40; border-radius: 4px; }
+.ligne-score .valeur { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pastilles { white-space: nowrap; text-align: right; }
+.pastille { display: inline-block; width: 1.3rem; text-align: center; font-weight: 700; }
+.tiroir { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 95vw); overflow-y: auto; background: var(--fond); border-left: 1px solid var(--ligne); padding: 1.2rem 1.5rem; box-shadow: -10px 0 30px #0008; }
+.tiroir img, .carte img { max-width: 100%; border-radius: 6px; border: 1px solid var(--ligne); }
+.fermer { float: right; font-size: 1.3rem; }
+blockquote { border-left: 3px solid var(--juge); margin: 0.5rem 0; padding: 0.3rem 0.8rem; color: var(--muet); }
+.reponse { background: var(--carte); border-radius: 8px; padding: 0.8rem; white-space: pre-wrap; }
+.relecture { display: flex; flex-direction: column; gap: 0.5rem; border-top: 1px solid var(--ligne); padding-top: 0.8rem; }
+.relecture .choix { display: flex; gap: 0.4rem; align-items: center; }
+.relecture .choix span { width: 9rem; }
+.histo { display: flex; align-items: flex-end; gap: 1px; height: 140px; background: var(--carte); padding: 0.5rem; border-radius: 8px; }
+.histo span { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; }
+.histo .cible, .legende .cible { background: var(--bon); }
+.histo .juge, .legende .juge { background: var(--juge); }
+.histo .rejoue, .legende .rejoue { background: #4b5160; }
+.histo .mauvais, .legende .mauvais { background: var(--mauvais); }
+.legende span { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; margin: 0 0.3rem 0 0.8rem; vertical-align: middle; }

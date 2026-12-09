@@ -1,3 +1,48 @@
+import { useEffect, useState } from "react";
+import { Campagne, Campagnes, Etalonnage, Observabilite, Relecture } from "./pages";
+import "./style.css";
+
+type Route = { page: string; id: string | null };
+
+function lireRoute(): Route {
+  const [page = "campagnes", id = null] = window.location.hash.replace(/^#\/?/, "").split("/");
+  return { page: page || "campagnes", id };
+}
+
+const ONGLETS: [string, string][] = [
+  ["campagnes", "Campagnes"],
+  ["relecture", "Relecture humaine"],
+  ["etalonnage", "Étalonnage des juges"],
+  ["observabilite", "Observabilité"],
+];
+
 export function App() {
-  return <h1>llm-eval-lab</h1>;
+  const [route, setRoute] = useState<Route>(lireRoute());
+  useEffect(() => {
+    const maj = () => setRoute(lireRoute());
+    window.addEventListener("hashchange", maj);
+    return () => window.removeEventListener("hashchange", maj);
+  }, []);
+  const aller = (page: string, id?: string) => {
+    window.location.hash = id ? `/${page}/${id}` : `/${page}`;
+  };
+  return (
+    <>
+      <nav>
+        <b>llm-eval-lab</b>
+        {ONGLETS.map(([cle, nom]) => (
+          <a key={cle} className={route.page === cle || (cle === "campagnes" && route.page === "campagne") ? "actif" : ""} href={`#/${cle}`}>
+            {nom}
+          </a>
+        ))}
+      </nav>
+      <main>
+        {route.page === "campagnes" && <Campagnes ouvrir={(id) => aller("campagne", id)} />}
+        {route.page === "campagne" && route.id && <Campagne id={route.id} />}
+        {route.page === "relecture" && <Relecture runId={route.id} />}
+        {route.page === "etalonnage" && <Etalonnage />}
+        {route.page === "observabilite" && <Observabilite />}
+      </main>
+    </>
+  );
 }
