@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from PIL import Image, ImageChops
+
 from evalab.core.models import Expected
 from evalab.core.selection import select_cases
 from evalab.dataset import store as ds
@@ -7,10 +9,27 @@ from evalab.dataset import store as ds
 RACINE = Path(__file__).resolve().parent.parent
 
 
+def _ecart_pixels(a: Path, b: Path) -> float:
+    """Part des pixels qui diffèrent nettement (l'anticrénelage des polices varie selon FreeType)."""
+    ia, ib = Image.open(a).convert("RGB"), Image.open(b).convert("RGB")
+    assert ia.size == ib.size
+    diff = ImageChops.difference(ia, ib).convert("L").point(lambda v: 255 if v > 64 else 0)
+    return diff.histogram()[255] / (ia.size[0] * ia.size[1])
+
+
 def test_jeu_versionne_a_jour_et_deterministe(tmp_path: Path) -> None:
-    """Le jeu commité doit être exactement ce que produit le générateur : sinon, régénérer et commiter."""
+    """Le jeu commité doit correspondre au générateur : sinon, `evalab dataset build` puis commit.
+
+    Le texte est comparé à l'octet près. Les images commitées font foi (les cassettes en dépendent) ; une
+    régénération sur une autre machine peut différer de quelques pixels de police, pas davantage.
+    """
     ds.build(tmp_path)
-    assert ds.dataset_hash(tmp_path) == ds.dataset_hash(RACINE / "datasets" / "v1")
+    v1 = RACINE / "datasets" / "v1"
+    assert (tmp_path / "cases.jsonl").read_bytes() == (v1 / "cases.jsonl").read_bytes()
+    images = sorted(p.name for p in (v1 / "images").glob("*.png"))
+    assert images == sorted(p.name for p in (tmp_path / "images").glob("*.png"))
+    pires = max(_ecart_pixels(v1 / "images" / n, tmp_path / "images" / n) for n in images)
+    assert pires < 0.01
 
 
 def test_volume_et_couverture() -> None:
