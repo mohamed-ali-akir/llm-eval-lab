@@ -128,3 +128,34 @@ def judge_id(model_spec: str, examples: list[JudgeExample] | None) -> str:
     empreinte = hashlib.sha256(json.dumps([e.__dict__ for e in examples or []], sort_keys=True).encode())
     suffixe = f"+fewshot{len(examples)}-{empreinte.hexdigest()[:6]}" if examples else ""
     return f"judge:{model_spec}@{JUDGE_VERSION}{suffixe}"
+
+
+PAIRWISE_SYSTEM = (
+    "Tu compares deux réponses d'un assistant à la même question. Tu choisis la plus correcte, sans tenir compte "
+    "de leur ordre, de leur longueur ni de leur style. Tu réponds uniquement par un objet JSON."
+)
+
+
+def pairwise_prompt(case: Case, first: str, second: str) -> str:
+    parts = ["## Question", case.question]
+    if case.context:
+        parts += ["", "## Document fourni", case.context]
+    parts += ["", "## Comportement attendu", ATTENDU[case.expected]]
+    if case.reference:
+        parts += ["", "## Référence", case.reference]
+    parts += ["", "## Réponse 1", first, "", "## Réponse 2", second, ""]
+    parts.append('Format exact : {"raisonnement": "...", "meilleure": 1 ou 2}')
+    return "\n".join(parts)
+
+
+def parse_pairwise(text: str) -> int:
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        raise JudgeParseError("aucun objet JSON dans la comparaison")
+    try:
+        choix = json.loads(m.group(0)).get("meilleure")
+    except json.JSONDecodeError as e:
+        raise JudgeParseError("JSON de comparaison invalide") from e
+    if choix not in (1, 2):
+        raise JudgeParseError(f"choix invalide : {choix}")
+    return int(choix)

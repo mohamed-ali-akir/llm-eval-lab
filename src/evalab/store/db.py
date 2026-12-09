@@ -57,6 +57,27 @@ MIGRATIONS: list[str] = [
     DROP TABLE scores;
     ALTER TABLE scores_v2 RENAME TO scores;
     """,
+    # 3 : une relecture humaine porte sur un texte de réponse, pas sur une campagne. Elle resservira dans
+    # toute campagne où la même réponse réapparaît (rejeu, autre juge). Ajout des rapports d'étalonnage.
+    """
+    CREATE TABLE reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT NOT NULL, response TEXT NOT NULL, metric TEXT NOT NULL,
+      value REAL NOT NULL, reviewer TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+      UNIQUE (case_id, response, metric, reviewer)
+    );
+    -- Aucune relecture perdue : réponse introuvable conservée avec un texte de remplacement, et en cas de
+    -- doublon (même relecteur, même texte, deux campagnes) la plus récente l'emporte.
+    INSERT OR REPLACE INTO reviews (case_id, response, metric, value, reviewer, note, created_at)
+      SELECT h.case_id, COALESCE(r.response, '[réponse introuvable, campagne ' || h.run_id || ']'), h.metric,
+             h.value, h.reviewer, h.note, h.created_at
+      FROM human_labels h LEFT JOIN results r ON r.run_id = h.run_id AND r.case_id = h.case_id
+      ORDER BY h.created_at;
+    DROP TABLE human_labels;
+    CREATE TABLE calibrations (
+      id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL, report TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -210,16 +231,34 @@ class Store:
                 ),
             )
 
-    def save_human_label(
-        self, run_id: str, case_id: str, metric: str, value: float, reviewer: str, note: str = ""
+    def save_review(
+        self, case_id: str, response: str, metric: str, value: float, reviewer: str, note: str = ""
     ) -> None:
         with self._tx() as c:
             c.execute(
-                "INSERT INTO human_labels (run_id, case_id, metric, value, reviewer, note, created_at)"
-                " VALUES (?,?,?,?,?,?,?) ON CONFLICT (run_id, case_id, metric, reviewer)"
+                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at)"
+                " VALUES (?,?,?,?,?,?,?) ON CONFLICT (case_id, response, metric, reviewer)"
                 " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at",
-                (run_id, case_id, metric, value, reviewer, note, now()),
+                (case_id, response, metric, value, reviewer, note, now()),
             )
+
+    def reviews_for_run(self, run_id: str) -> list[dict[str, Any]]:
+        """Relectures dont le texte correspond à une réponse de cette campagne (moyenne si plusieurs relecteurs)."""
+        return self.query(
+            "SELECT v.case_id, v.metric, AVG(v.value) AS value FROM reviews v"
+            " JOIN results r ON r.case_id = v.case_id AND r.response = v.response"
+            " WHERE r.run_id = ? GROUP BY v.case_id, v.metric",
+            (run_id,),
+        )
+
+    def save_calibration(self, run_id: str, report: dict[str, Any]) -> str:
+        cal_id = uuid.uuid4().hex[:12]
+        with self._tx() as c:
+            c.execute(
+                "INSERT INTO calibrations (id, run_id, created_at, report) VALUES (?,?,?,?)",
+                (cal_id, run_id, now(), json.dumps(report, ensure_ascii=False)),
+            )
+        return cal_id
 
     def query(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
         return [dict(r) for r in self.conn.execute(sql, params).fetchall()]

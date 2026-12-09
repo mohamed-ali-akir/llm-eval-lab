@@ -1,13 +1,16 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
 import subprocess
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from evalab import __version__
+from evalab import __version__, cli_review
+from evalab.calibrate import human_examples
 from evalab.config import Config, load_config
 from evalab.core.aggregate import summarize
+from evalab.core.judge import JudgeExample
 from evalab.core.models import Metric, ResultStatus
 from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
@@ -22,6 +25,7 @@ from evalab.store.db import Store
 app = typer.Typer(help="Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité.")
 dataset_app = typer.Typer(help="Construire et inspecter le jeu de données.")
 app.add_typer(dataset_app, name="dataset")
+cli_review.register(app)
 
 
 def _cfg() -> Config:
@@ -117,22 +121,38 @@ def run(
         f"Terminé : {compte[ResultStatus.OK]} ok, {compte[ResultStatus.ERROR]} erreurs, "
         f"{compte[ResultStatus.SKIPPED]} ignorés."
     )
-    if judge:
-        _score(cfg, store, run_id, judge, cache, concurrency)
+    _score(cfg, store, run_id, judge, cache, concurrency)
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id)
 
 
-def _make_judge(cfg: Config, spec: str, cache: CacheMode) -> Judge:
+def _make_judge(
+    cfg: Config,
+    spec: str,
+    cache: CacheMode,
+    fewshot: int = 0,
+    store: Store | None = None,
+    run_id: str | None = None,
+) -> Judge:
     provider_name, model = parse_target(spec)
-    return Judge(make_provider(provider_name, model, cfg.cassettes, cache), model, spec, examples=[])
+    examples: list[JudgeExample] = []
+    if fewshot and store:
+        exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
+        examples = human_examples(store, dataset_store.load(cfg.dataset), fewshot, exclude)
+    return Judge(make_provider(provider_name, model, cfg.cassettes, cache), model, spec, examples)
 
 
 def _score(
-    cfg: Config, store: Store, run_id: str, judge_spec: str | None, cache: CacheMode, concurrency: int
+    cfg: Config,
+    store: Store,
+    run_id: str,
+    judge_spec: str | None,
+    cache: CacheMode,
+    concurrency: int,
+    fewshot: int = 0,
 ) -> None:
     cases = dataset_store.load(cfg.dataset)
-    judge = _make_judge(cfg, judge_spec, cache) if judge_spec else None
+    judge = _make_judge(cfg, judge_spec, cache, fewshot, store, run_id) if judge_spec else None
     print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
     rep = score_run(store, run_id, cases, cfg.dataset, judge, concurrency)
     if judge:
@@ -150,12 +170,13 @@ def score(
     ] = None,
     cache: Cache = CacheMode.AUTO,
     concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 4,
+    fewshot: Annotated[int, typer.Option(help="Montrer au juge N exemples relus par un humain.")] = 0,
 ) -> None:
     """(Re)note une campagne existante, sans rappeler la cible. Plusieurs juges peuvent coexister."""
     cfg = _cfg()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    _score(cfg, store, run_id, judge, cache, concurrency)
+    _score(cfg, store, run_id, judge, cache, concurrency, fewshot)
     _print_report(cfg, store, run_id)
 
 
@@ -192,6 +213,23 @@ def _print_report(cfg: Config, store: Store, run_id: str) -> None:
         print(
             f"  {NOMS[m]:<15} {barre:<30} {s.mean:>4.0%}  [{s.low:.0%}-{s.high:.0%}]  n={s.n:<4} ({sources}){sens}"
         )
+
+
+@app.command()
+def serve(
+    port: Annotated[int, typer.Option(help="Port HTTP.")] = 8777,
+    root: Annotated[Path | None, typer.Option(help="Racine du projet (dossier de evalab.toml).")] = None,
+    host: Annotated[
+        str, typer.Option(help="Interface d'écoute (127.0.0.1 = cette machine seulement).")
+    ] = "127.0.0.1",
+) -> None:
+    """Lance l'API et le tableau de bord (construire d'abord web/ avec npm run build)."""
+    import uvicorn
+
+    from evalab.api.app import create_app
+
+    print(f"Tableau de bord : http://{host}:{port}")
+    uvicorn.run(create_app(load_config(root)), host=host, port=port, log_level="warning")
 
 
 @app.command()

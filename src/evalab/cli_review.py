@@ -1,0 +1,132 @@
+"""Commandes de relecture humaine et d'étalonnage des juges."""
+
+import json
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from evalab.calibrate import calibrate, human_examples
+from evalab.config import load_config
+from evalab.core.models import ResultStatus
+from evalab.dataset import store as dataset_store
+from evalab.providers.cache import CacheMode
+from evalab.providers.factory import make_provider, parse_target
+from evalab.review import ask_labels, pick_for_review
+from evalab.scorer import Judge, load_rows
+from evalab.store.db import Store
+
+FICHIER_RELECTURES = Path("data") / "reviews.jsonl"
+RunRef = Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")]
+
+
+def review(
+    run_ref: RunRef = "last",
+    n: Annotated[int, typer.Option("-n", help="Nombre de réponses à relire.")] = 10,
+    reviewer: Annotated[str, typer.Option(help="Ton nom ou tes initiales.")] = "moi",
+) -> None:
+    """Relis des réponses dans le terminal. Les désaccords entre juge et règles passent en premier."""
+    cfg = load_config()
+    store = Store(cfg.db)
+    run_id = store.resolve_run(run_ref)
+    cases = dataset_store.load(cfg.dataset)
+    reponses = {
+        r["case_id"]: r["response"]
+        for r in store.query(
+            "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
+        )
+    }
+    deja = {(r["case_id"], r["response"]) for r in store.query("SELECT case_id, response FROM reviews")}
+    judge = (store.run(run_id) or {}).get("judge")
+    items = pick_for_review(cases, reponses, load_rows(store, run_id, cases), judge, deja, n)
+    if not items:
+        print("Rien à relire : aucune réponse en désaccord ou notée par le seul juge.")
+        return
+    print(f"{len(items)} réponses à relire. Entrée vide = passer la métrique ; Ctrl+C pour arrêter.")
+    for item in items:
+        notes = ask_labels(item, input, print)
+        note = input("  Commentaire (facultatif, sera montré au juge) > ").strip() if notes else ""
+        for metric, valeur in notes.items():
+            store.save_review(item.case.id, item.response, metric, valeur, reviewer, note)
+    print(
+        f"Relectures enregistrées. Pense à `evalab labels export` pour les versionner dans {FICHIER_RELECTURES}."
+    )
+
+
+labels_app = typer.Typer(help="Exporter ou importer les relectures humaines (fichier versionné).")
+
+
+@labels_app.command("export")
+def labels_export() -> None:
+    """Écrit toutes les relectures dans data/reviews.jsonl (à commiter)."""
+    cfg = load_config()
+    rows = Store(cfg.db).query(
+        "SELECT case_id, response, metric, value, reviewer, note, created_at FROM reviews ORDER BY case_id, metric"
+    )
+    chemin = cfg.root / FICHIER_RELECTURES
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8", newline="\n"
+    )
+    print(f"{len(rows)} relectures écrites dans {chemin}")
+
+
+@labels_app.command("import")
+def labels_import() -> None:
+    """Charge data/reviews.jsonl dans la base (par exemple sur une autre machine)."""
+    cfg = load_config()
+    store = Store(cfg.db)
+    chemin = cfg.root / FICHIER_RELECTURES
+    lignes = [json.loads(ligne) for ligne in chemin.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+    for r in lignes:
+        store.save_review(
+            r["case_id"], r["response"], r["metric"], r["value"], r["reviewer"], r.get("note", "")
+        )
+    print(f"{len(lignes)} relectures importées")
+
+
+def _fmt_accord(a: dict[str, Any] | None) -> str:
+    if not a:
+        return "—"
+    kappa = "—" if a["kappa"] is None else f"{a['kappa']:.2f}"
+    return f"{a['accord']:.0%} (κ {kappa}, {a['lecture']}, n={a['n']}, FP {a['faux_positifs']} / FN {a['faux_negatifs']})"
+
+
+def calibrate_cmd(
+    run_ref: RunRef = "last",
+    judge: Annotated[list[str], typer.Option("--judge", "-j", help="Juge à évaluer (répétable).")] = [],  # noqa: B006
+    perturb: Annotated[int, typer.Option(help="Cas par test de biais (0 = aucun).")] = 10,
+    fewshot: Annotated[int, typer.Option(help="Exemples relus par un humain montrés au juge.")] = 0,
+    cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
+    concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
+) -> None:
+    """Mesure la fiabilité d'un ou plusieurs juges avant de leur faire confiance."""
+    if not judge:
+        raise typer.BadParameter("indique au moins un juge avec --judge")
+    cfg = load_config()
+    store = Store(cfg.db)
+    run_id = store.resolve_run(run_ref)
+    cases = dataset_store.load(cfg.dataset)
+    exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
+    exemples = human_examples(store, cases, fewshot, exclude) if fewshot else []
+    juges = []
+    for spec in judge:
+        provider_name, model = parse_target(spec)
+        juges.append(Judge(make_provider(provider_name, model, cfg.cassettes, cache), model, spec, exemples))
+    rapport = calibrate(store, run_id, cases, cfg.dataset, juges, perturb, concurrency)
+    print(f"\nÉTALONNAGE de {run_id} (relectures humaines correspondantes : {rapport['humain']})")
+    for jid, r in rapport["juges"].items():
+        print(f"\n{jid}  ({r['notes']} cas notés, {r['erreurs']} erreurs)")
+        print(f"  accord avec la vérité exacte (exactitude) : {_fmt_accord(r['vs_exact'])}")
+        print(f"  accord avec les humains (toutes métriques) : {_fmt_accord(r['vs_humain'])}")
+        print(f"  accord avec les règles à motifs          : {_fmt_accord(r['vs_regles'])}")
+        for nom, b in r["biais"].items():
+            taux = "—" if b["taux_correct"] is None else f"{b['taux_correct']:.0%}"
+            print(f"  biais « {nom} » ({b['attendu']}) : {taux} de verdicts corrects sur {b['n']}")
+    print(f"\nRapport enregistré : {rapport['id']}")
+
+
+def register(app: typer.Typer) -> None:
+    app.command("review")(review)
+    app.command("calibrate")(calibrate_cmd)
+    app.add_typer(labels_app, name="labels")

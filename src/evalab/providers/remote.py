@@ -67,7 +67,11 @@ class OllamaProvider:
             "messages": [{"role": "system", "content": request.system}, user],
             "stream": False,
             "think": False,
-            "options": {"temperature": request.temperature, "num_predict": request.max_tokens, "seed": 0},
+            "options": {
+                "temperature": request.temperature,
+                "num_predict": request.max_tokens,
+                "seed": request.seed,
+            },
         }
         if request.json_mode:
             body["format"] = "json"
@@ -120,7 +124,11 @@ class GeminiProvider:
             parts.append(
                 {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(request.image).decode()}}
             )
-        config: dict[str, Any] = {"temperature": request.temperature, "maxOutputTokens": request.max_tokens}
+        config: dict[str, Any] = {
+            "temperature": request.temperature,
+            "maxOutputTokens": request.max_tokens,
+            "seed": request.seed,
+        }
         if request.json_mode:
             config["responseMimeType"] = "application/json"
         body = {

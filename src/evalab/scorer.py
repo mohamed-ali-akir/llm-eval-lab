@@ -7,7 +7,7 @@ from pathlib import Path
 
 from evalab.core.aggregate import ScoreRow
 from evalab.core.judge import SYSTEM, JudgeExample, JudgeParseError, judge_id, judge_prompt, parse_verdict
-from evalab.core.models import Case, ResultStatus
+from evalab.core.models import Case, ResultStatus, Score
 from evalab.core.scoring import SOURCE, SOURCE_RULE, exact_scores
 from evalab.providers.base import ChatProvider, ChatRequest
 from evalab.runner import traced_call
@@ -36,9 +36,17 @@ class ScoringReport:
     judge_errors: int = 0
 
 
-def judge_case(
-    store: Store, run_id: str, judge: Judge, case: Case, response: str, image: bytes | None
-) -> None:
+def ask_judge(
+    store: Store,
+    run_id: str,
+    judge: Judge,
+    case: Case,
+    response: str,
+    image: bytes | None,
+    kind: str = "judge",
+    temperature: float = 0.0,
+    seed: int = 0,
+) -> list[Score]:
     """Un appel au juge, une nouvelle tentative si le JSON est illisible ; les deux sont tracés."""
     prompt = judge_prompt(case, response, judge.examples, image_sent=image is not None)
     for tentative in range(2):
@@ -47,19 +55,31 @@ def judge_case(
             system=SYSTEM,
             user=prompt + (RAPPEL_JSON if tentative else ""),
             image=image,
+            temperature=temperature,
+            seed=seed,
             max_tokens=400,
             json_mode=True,
         )
-        r = traced_call(store, judge.provider, req, run_id, case.id, "judge")
+        r = traced_call(store, judge.provider, req, run_id, case.id, kind)
         try:
-            scores = parse_verdict(r.text, case, judge.id)
+            return parse_verdict(r.text, case, judge.id)
         except JudgeParseError:
             if tentative == 1:
                 raise
-            continue
-        for s in scores:
-            store.save_score(run_id, case.id, s.metric, s.value, s.source, s.rationale)
-        return
+    raise AssertionError("inatteignable")
+
+
+def judge_case(
+    store: Store,
+    run_id: str,
+    judge: Judge,
+    case: Case,
+    response: str,
+    image: bytes | None,
+    kind: str = "judge",
+) -> None:
+    for s in ask_judge(store, run_id, judge, case, response, image, kind):
+        store.save_score(run_id, case.id, s.metric, s.value, s.source, s.rationale)
 
 
 def score_run(
@@ -70,7 +90,10 @@ def score_run(
     judge: Judge | None,
     concurrency: int = 4,
     on_progress: Callable[[int, int], None] | None = None,
+    official: bool = True,
 ) -> ScoringReport:
+    """Note une campagne. `official=False` (étalonnage) : le juge ne devient pas celui de la campagne et ses
+    appels sont tracés à part, pour ne pas fausser le coût et la latence de la campagne."""
     par_id = {c.id: c for c in cases}
     resultats = store.query(
         "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
@@ -84,7 +107,9 @@ def score_run(
             store.save_score(run_id, r["case_id"], s.metric, s.value, s.source, s.rationale)
     if judge is None:
         return report
-    store.set_judge(run_id, judge.id)
+    if official:
+        store.set_judge(run_id, judge.id)
+    kind = "judge" if official else "calibration"
 
     def one(r: dict[str, str]) -> bool:
         case = par_id[r["case_id"]]
@@ -94,10 +119,9 @@ def score_run(
                 if case.image and judge.provider.supports_images
                 else None
             )
-            judge_case(store, run_id, judge, case, r["response"] or "", image)
-        except (
-            Exception
-        ):  # erreur réseau, JSON illisible, image absente : un cas perdu, pas toute la notation
+            judge_case(store, run_id, judge, case, r["response"] or "", image, kind)
+        # Erreur réseau, JSON illisible, image absente : un cas perdu, pas toute la notation.
+        except Exception:
             return False
         return True
 
@@ -118,6 +142,6 @@ def load_rows(store: Store, run_id: str, cases: list[Case]) -> list[ScoreRow]:
     ]
     rows += [
         ScoreRow(r["case_id"], r["metric"], r["value"], "human", suites.get(r["case_id"], ""))
-        for r in store.query("SELECT * FROM human_labels WHERE run_id=?", (run_id,))
+        for r in store.reviews_for_run(run_id)
     ]
     return rows

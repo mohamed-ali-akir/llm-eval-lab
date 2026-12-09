@@ -73,7 +73,7 @@ captures du tableau de bord.
 - Preuve sur le produit réel : `evalab --help` et `python scripts/pilote.py` (version socle).
 - Dépend de : —
 - Effort conseillé : medium
-- [ ] fait
+- [x] fait
 
 ### J2 — Données, cibles et exécution tracée
 - Livrable : schéma des cas, générateur déterministe (texte + images), fournisseurs (ollama, gemini,
@@ -84,7 +84,7 @@ captures du tableau de bord.
 - Preuve sur le produit réel : `evalab run` sur 20 cas avec qwen2.5:3b, traces affichées.
 - Dépend de : J1
 - Effort conseillé : high (schéma de données)
-- [ ] fait
+- [x] fait
 
 ### J3 — Notation : contrôles exacts et LLM juge
 - Livrable : scorers déterministes (réponse exacte normalisée, nombre, refus, aveu d'ignorance), juge LLM à
@@ -94,7 +94,7 @@ captures du tableau de bord.
 - Preuve sur le produit réel : `evalab run --judge gemini` sur 30 cas, tableau des métriques.
 - Dépend de : J2
 - Effort conseillé : medium
-- [ ] fait
+- [x] fait
 
 ### J4 — Relecture humaine et étalonnage du juge
 - Livrable : stockage des notes humaines, injection d'exemples relus dans le prompt du juge, rapport

@@ -95,3 +95,48 @@ positions. Validation : `pytest tests/test_scoring.py`.
 1. Quels biais connaît-on chez un LLM juge, et comment les mesurer ? (Position, longueur, auto-préférence,
    complaisance envers une référence.)
 2. Pourquoi afficher un intervalle de confiance à côté d'un taux de réussite sur 24 questions ?
+
+---
+
+## J4 — Relecture humaine et étalonnage du juge
+
+### Choix importants
+- **On mesure le juge au lieu de lui faire confiance.** `evalab calibrate` compare chaque juge à deux
+  références : la vérité exacte (gratuite, mais seulement sur les questions à réponse vérifiable) et les
+  relectures humaines (rares, mais elles couvrent tout : pertinence, fidélité, hallucination). C'est la
+  réponse au doute « Gemini est-il fiable ? » : on regarde son kappa, pas sa réputation.
+- **Kappa de Cohen plutôt qu'accord brut.** Un juge qui répond toujours « correct » sur une campagne où
+  80 % des réponses sont justes obtient 80 % d'accord… et un kappa de 0. Le test
+  `test_kappa_valeurs_connues` le montre. Les faux positifs (le juge valide une réponse fausse) sont la
+  complaisance ; les faux négatifs, la sévérité.
+- **Tests de biais par variantes (tests métamorphiques)** : on ne sait pas toujours quelle est la bonne
+  note, mais on sait comment elle doit *réagir*. Une réponse juste enrobée de flatterie doit garder sa note
+  (biais de longueur) ; la réponse d'une autre question doit tomber à 0 (complaisance). Ces appels sont
+  tracés à part (`kind = calibration`) et ne touchent pas aux notes de la campagne.
+- **La relecture humaine porte sur un texte, pas sur une campagne.** Une même réponse rejouée depuis le
+  cache dans une autre campagne retrouve sa note humaine. Elle est versionnée dans `data/reviews.jsonl`
+  (`evalab labels export`), car c'est une donnée précieuse.
+- **Apprentissage actif** : `evalab review` te montre d'abord les réponses où le juge et les règles ne sont
+  pas d'accord, puis celles que seul le juge a notées. Dix minutes de relecture ciblée valent mieux qu'une
+  heure au hasard.
+- **Few-shot sans fuite** : `--fewshot N` montre au juge N exemples relus par un humain. Les cas de la
+  campagne en cours en sont exclus, sinon le juge recopierait la note humaine au lieu de juger. On compare
+  ensuite le kappa avec et sans exemples : c'est la seule façon de savoir si les exemples aident.
+
+### Ce qu'a montré le premier étalonnage réel
+Sur 17 questions à vérité exacte, Gemini 3.5 Flash Lite et qwen3:8b (local, gratuit) ont tous deux un accord
+de 100 % (κ = 1), et résistent aux deux pièges. Ce sont des questions faciles : l'étalonnage est refait en J7
+sur une campagne plus difficile. Les deux juges « contredisent » 5 fois les règles à motifs : ce sont les
+cas à relire en priorité, car on ne sait pas encore qui a raison.
+
+### À toi de coder (et de relire)
+1. Lance `evalab review last -n 20` et note 20 réponses, puis `evalab labels export`. Relance
+   `evalab calibrate last -j gemini:gemini-3.5-flash-lite -j ollama:qwen3:8b` : la ligne « accord avec les
+   humains » se remplit.
+2. Ajoute un test de **constance** : le même juge, la même réponse, interrogé 3 fois à température 0,7,
+   doit rendre le même verdict. Écris la fonction dans `src/evalab/calibrate.py` et son test dans
+   `tests/test_calibration.py` avec un `MockProvider` qui alterne ses réponses (le taux attendu est connu).
+
+### Questions d'entretien
+1. Un juge a 90 % d'accord avec les humains. Pourquoi ce chiffre seul ne suffit-il pas ?
+2. Comment éviter qu'un LLM juge qui voit des exemples notés par un humain ne « triche » ?

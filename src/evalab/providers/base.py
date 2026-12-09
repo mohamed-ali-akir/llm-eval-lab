@@ -17,6 +17,7 @@ class ChatRequest:
     user: str
     image: bytes | None = None
     temperature: float = 0.0
+    seed: int = 0  # varie pour obtenir des tirages distincts (et rejouables) à température > 0
     max_tokens: int = 512
     json_mode: bool = False
 
@@ -29,6 +30,7 @@ class ChatRequest:
             "user": self.user,
             "image": hashlib.sha256(self.image).hexdigest() if self.image else None,
             "temperature": self.temperature,
+            "seed": self.seed,
             "max_tokens": self.max_tokens,
             "json_mode": self.json_mode,
         }
