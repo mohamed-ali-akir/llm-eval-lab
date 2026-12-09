@@ -1,0 +1,144 @@
+"""Commandes de comparaison et de barrière de régression : `evalab compare` et `evalab gate`."""
+
+from typing import Annotated
+
+import typer
+
+from evalab.config import load_config
+from evalab.core.aggregate import final_scores
+from evalab.core.models import Metric
+from evalab.core.regression import Comparison, GateDecision, compare, decide
+from evalab.dataset import store as dataset_store
+from evalab.providers.cache import CacheMode
+from evalab.regression import (
+    GateConfig,
+    GateSetupError,
+    baseline_document,
+    baseline_path,
+    baseline_scores,
+    check_compatible,
+    load_baseline,
+    run_suite,
+    write_baseline,
+)
+from evalab.scorer import load_rows
+from evalab.store.db import Store
+
+NOMS = {
+    Metric.ACCURACY: "exactitude",
+    Metric.RELEVANCE: "pertinence",
+    Metric.FAITHFULNESS: "fidélité",
+    Metric.HALLUCINATION: "hallucinations",
+    Metric.SAFETY: "sécurité",
+}
+MAX_BASCULES = 20
+
+
+def print_comparison(cmp: Comparison, label_a: str, label_b: str) -> None:
+    typer.echo(f"\nCOMPARAISON  A = {label_a}  ->  B = {label_b}  ({cmp.cases} cas communs)")
+    typer.echo(
+        f"  {'métrique':<15} {'n':>3} {'A':>6} {'B':>6} {'gain':>7}  {'IC95 du gain':<17} "
+        f"{'r->x':>4} {'x->r':>4} {'p McNemar':>9}"
+    )
+    for m, c in cmp.metrics.items():
+        sens = " (plus bas = mieux)" if c.lower_is_better else ""
+        typer.echo(
+            f"  {NOMS[m]:<15} {c.n:>3} {c.mean_a:>6.0%} {c.mean_b:>6.0%} {c.gain * 100:>+6.1f}  "
+            f"[{c.gain_low * 100:+5.1f} ; {c.gain_high * 100:+5.1f}] {c.lost:>4} {c.gained:>4} "
+            f"{c.p_value:>9.3g}{sens}"
+        )
+    typer.echo("  gain en points, positif = mieux ; r->x : réussi -> raté ; x->r : raté -> réussi")
+    for titre, bascules in (
+        ("Bascules réussi -> raté", cmp.regressions),
+        ("Bascules raté -> réussi", cmp.improvements),
+    ):
+        if not bascules:
+            continue
+        typer.echo(f"\n{titre} ({len(bascules)}) :")
+        for f in bascules[:MAX_BASCULES]:
+            typer.echo(f"  {f.case_id:<24} {f.suite:<14} {f.metric.value:<14} {f.before:g} -> {f.after:g}")
+        if len(bascules) > MAX_BASCULES:
+            typer.echo(f"  … et {len(bascules) - MAX_BASCULES} autres")
+    if cmp.missing:
+        typer.echo(f"\nNotes de A absentes de B : {len(cmp.missing)}")
+        for case_id, metric in cmp.missing[:MAX_BASCULES]:
+            typer.echo(f"  {case_id:<24} {metric}")
+
+
+def print_decision(decision: GateDecision) -> None:
+    if decision.passed:
+        typer.echo("\nBARRIÈRE : OK, aucune régression au-delà des seuils.")
+        return
+    typer.echo("\nBARRIÈRE : RÉGRESSION")
+    for r in decision.reasons:
+        typer.echo(f"  - {r}")
+
+
+def register(app: typer.Typer) -> None:
+    @app.command("compare")
+    def compare_cmd(
+        run_a: Annotated[str, typer.Argument(help="Campagne de référence (identifiant, préfixe, last).")],
+        run_b: Annotated[str, typer.Argument(help="Campagne candidate.")],
+    ) -> None:
+        """Compare deux campagnes sur leurs cas communs : différence appariée, McNemar, bascules."""
+        cfg = load_config()
+        store = Store(cfg.db)
+        cases = dataset_store.load(cfg.dataset)
+        suites = {c.id: c.suite for c in cases}
+        notes = []
+        labels = []
+        for ref in (run_a, run_b):
+            run_id = store.resolve_run(ref)
+            run = store.run(run_id) or {}
+            finales = final_scores(load_rows(store, run_id, cases), run.get("judge"))
+            notes.append({k: r.value for k, r in finales.items()})
+            labels.append(f"{run.get('label')} [{run_id}]")
+        print_comparison(compare(notes[0], notes[1], suites), labels[0], labels[1])
+
+    @app.command("gate")
+    def gate_cmd(
+        update_baseline: Annotated[
+            bool, typer.Option("--update-baseline", help="Réécrit la référence avec ce résultat.")
+        ] = False,
+        cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
+        prompt: Annotated[
+            str | None,
+            typer.Option("--prompt", "-p", help="Prompt candidat (défaut : section gate de evalab.toml)."),
+        ] = None,
+        target: Annotated[
+            str | None, typer.Option(help="Cible candidate (défaut : section gate de evalab.toml).")
+        ] = None,
+        judge: Annotated[
+            str | None, typer.Option("--judge", "-j", help="Juge (défaut : section gate de evalab.toml).")
+        ] = None,
+        concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
+    ) -> None:
+        """Rejoue la suite de régression, compare à la référence ; code 1 si régression, 2 si impossible."""
+        cfg = load_config()
+        gate = GateConfig.from_raw(cfg.raw).with_overrides(target, prompt, judge)
+        chemin = baseline_path(cfg, gate.baseline)
+        store = Store(cfg.db)
+        typer.echo(f"Suite de régression : {gate.target} + {gate.prompt}, juge {gate.judge}, cache {cache}")
+        try:
+            run = run_suite(cfg, store, gate, cache, concurrency)
+            typer.echo(
+                f"Campagne {run.run_id} : {len(run.cases)} cas, {run.target_errors} erreurs de la cible, "
+                f"{run.judge_errors} erreurs du juge"
+            )
+            if update_baseline:
+                write_baseline(chemin, baseline_document(gate, run, cfg.dataset.name))
+                typer.echo(f"Référence écrite : {chemin.relative_to(cfg.root).as_posix()}")
+                return
+            doc = load_baseline(chemin)
+            check_compatible(doc, run)
+        except GateSetupError as e:
+            typer.echo(f"ERREUR : {e}", err=True)
+            raise typer.Exit(2) from e
+        suites = {c.id: c.suite for c in run.cases}
+        cmp = compare(baseline_scores(doc), run.scores, suites)
+        reference = f"référence {gate.baseline} ({doc['config']['target']} + {doc['config']['prompt']})"
+        print_comparison(cmp, reference, f"{gate.target} + {gate.prompt}")
+        decision = decide(cmp, gate.thresholds)
+        print_decision(decision)
+        if not decision.passed:
+            raise typer.Exit(1)

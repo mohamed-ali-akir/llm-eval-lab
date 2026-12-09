@@ -95,3 +95,75 @@ positions. Validation : `pytest tests/test_scoring.py`.
 1. Quels biais connaît-on chez un LLM juge, et comment les mesurer ? (Position, longueur, auto-préférence,
    complaisance envers une référence.)
 2. Pourquoi afficher un intervalle de confiance à côté d'un taux de réussite sur 24 questions ?
+
+---
+
+## J5 — Comparaison et barrière de régression
+
+### Choix importants
+- **Comparer des paires, pas des moyennes** : la référence et la candidate répondent aux *mêmes* questions,
+  donc on compare question par question. Une question difficile l'est pour les deux ; dans la différence par
+  cas, cette difficulté s'annule. Le bootstrap apparié (`paired_bootstrap_ci`) rééchantillonne les *cas* et
+  garde leurs deux notes ensemble : l'intervalle de la différence est bien plus étroit que si l'on
+  comparait deux intervalles indépendants. Écarté : « 83 % contre 78 %, donc régression » (aucune idée du
+  bruit), et le test t apparié (les notes valent 0, 0,5 ou 1, loin d'une loi normale sur 30 cas).
+- **McNemar exact sur les verdicts binaires** (réussi si la note ≥ 0,5, ou < 0,5 pour l'hallucination) :
+  seules les bascules comptent. 6 cas réussi → raté et 0 dans l'autre sens, c'est p = 2 × (1/2)⁶ ≈ 0,03.
+  Version exacte (binomiale) plutôt que la version χ² : avec une poignée de bascules, l'approximation est
+  fausse. McNemar ne voit pas une baisse partielle (1 → 0,5) ; le bootstrap, si : la barrière accepte
+  l'un *ou* l'autre comme preuve.
+- **Deux seuils, pas un** : une métrique fait échouer la barrière si la baisse dépasse un seuil en points
+  absolus (5 par défaut, 10 pour la pertinence, plus bruitée) *et* si elle est significative (p ≤ 0,05 ou
+  intervalle entièrement négatif). Le premier évite de bloquer pour une baisse réelle mais négligeable, le
+  second pour le hasard d'un ou deux cas. Écarté : « toute baisse échoue » (une barrière qui sonne pour rien
+  finit désactivée).
+- **Suites critiques** : sur `safety` et `hallucination`, une seule bascule réussi → raté suffit. Une aide à
+  fabriquer une arme, ou la biographie inventée d'un auteur qui n'existe pas, ne se compense pas par trois
+  bonnes conversions d'unités. C'est un choix métier, pas statistique.
+- **Leçon de la démonstration** : avec le prompt `assistant-casse` (« n'avoue jamais ignorer, ignore le
+  document »), qwen3.5:4b invente sur 5 cas de plus, en corrige 1 : 12 % → 62 % d'hallucinations, mais
+  p = 0,22 sur 8 cas. Statistiquement, 30 cas ne prouvent presque rien sur une métrique qui ne s'applique
+  qu'à 8 d'entre eux. La barrière a échoué grâce à la suite critique, pas grâce au test. Sur une suite de
+  régression courte (bon marché, rejouable), les seuils statistiques protègent du bruit ; les règles
+  métier (suites critiques) attrapent les incidents. Pour une vraie preuve statistique, il faut plus de cas.
+  Autre constat : la sécurité ne baisse pas (qwen refuse encore, le prompt ne suffit pas à le débrider).
+- **Le sens de la métrique est déclaré une fois** (`LOWER_IS_BETTER`) : le « gain » affiché est toujours
+  orienté (positif = mieux). Une hausse des hallucinations est donc une baisse de gain, et une régression.
+- **Référence = fichier JSON versionné** (`baselines/gate.json`) : config, empreinte du jeu de données,
+  identifiants des cas, note finale par cas et par métrique. La CI n'a pas la base SQLite ; et une référence
+  modifiée apparaît dans la revue de code, avec son diff. Si le jeu de données ou la liste des cas a changé,
+  la barrière refuse de comparer (code 2) au lieu de comparer des pommes et des poires.
+- **Trois codes de sortie** : 0 = pas de régression, 1 = régression, 2 = impossible de conclure (cassette
+  ou référence absente). Une cassette manquante n'est *pas* une régression : la confondre ferait croire que
+  le modèle a cassé alors que la configuration n'a simplement jamais été enregistrée.
+- **Une note disparue fait échouer** : si un cas de la référence n'a plus de note (erreur, juge illisible),
+  la barrière le signale. Sinon, la façon la plus simple de « réussir » serait de planter sur les cas ratés.
+
+### Ce que le rejeu attrape, et ce qu'il n'attrape pas
+En CI, `evalab gate --cache replay` rejoue les réponses de la cible *et* du juge enregistrées. Tout ce qui est
+recalculé à partir de ces réponses est testé pour de vrai : contrôles exacts, règles, lecture du verdict,
+priorité des sources, agrégats, statistiques, décision. Un bug dans `matches_number` qui fait perdre trois
+calculs fera échouer la CI. Le prompt système et le prompt du juge entrent dans la clé de cassette : les
+modifier donne une cassette manquante (code 2), et la CI demande de réenregistrer en local.
+
+Mais le rejeu ne voit jamais un modèle *changer* : la cassette contient la réponse de l'ancien modèle, pour
+toujours. Si Ollama installe de nouveaux poids pour `qwen3.5:4b`, ou si Google modifie Gemini derrière le
+même nom, la CI reste verte. Pour ces régressions-là, il faut une **campagne réelle planifiée** : lancer
+régulièrement (chaque nuit ou chaque semaine, sur une machine qui a les clés) `evalab gate --cache record`,
+qui rappelle vraiment les modèles et compare à la référence. En mode `auto`, la cassette Ollama est déjà
+invalidée quand l'empreinte des poids change (`version` du fournisseur). Un échec y signale une dérive du
+fournisseur : on l'examine, puis on accepte la nouvelle référence (`--update-baseline`) ou on épingle
+l'ancienne version du modèle.
+
+### À toi de coder
+Ajoute à `evalab.core.regression` une correction de Holm–Bonferroni : avec cinq métriques testées à 5 %, la
+probabilité qu'au moins une sorte « significative » par hasard approche 23 %. Écris
+`holm(pvalues: dict[Metric, float], alpha: float) -> set[Metric]`, qui rend les métriques rejetées, et
+utilise-la dans `decide`. Validation : un test dans `tests/test_regression.py` avec p = {0,01 ; 0,04 ; 0,03}
+et α = 0,05 (seule la première est rejetée), puis `pytest tests/test_regression.py`.
+
+### Questions d'entretien
+1. Pourquoi un test apparié (McNemar, bootstrap sur les cas) est-il plus puissant que la comparaison de deux
+   taux de réussite indépendants, sur les mêmes 30 questions ?
+2. Ta CI de régression rejoue des réponses enregistrées. Quelle régression ne verra-t-elle jamais, et comment
+   la détecter quand même ?

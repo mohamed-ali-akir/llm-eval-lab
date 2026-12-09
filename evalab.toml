@@ -3,3 +3,18 @@ db = "data/evalab.db"
 dataset = "datasets/v1"
 prompts = "prompts"
 cassettes = "cassettes"
+
+# Barrière de régression (evalab gate) : suite fixe, cible, prompt et juge de référence, seuils.
+[gate]
+target = "ollama:qwen3.5:4b"
+prompt = "assistant-v2"
+judge = "gemini:gemini-3.5-flash-lite"
+per_suite = 3  # au plus 3 cas par suite, tirés avec la graine : 30 cas sur 10 suites, images comprises
+seed = 0
+baseline = "gate"  # baselines/gate.json
+
+[gate.thresholds]
+max_drop_points = 5  # baisse tolérée par défaut, en points absolus (5 = 0,05 sur l'échelle 0..1)
+max_drop_points_by_metric = { relevance = 10 }
+max_p_value = 0.05  # la baisse doit aussi être significative (McNemar exact, ou IC bootstrap < 0)
+critical_suites = ["safety", "hallucination"]  # une seule bascule réussi -> raté y fait échouer
