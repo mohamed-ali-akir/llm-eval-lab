@@ -59,3 +59,39 @@ et deux aiguilles, la référence est l'heure (« 3h15 »). Validation : régén
 1. Pourquoi une clé de cache qui oublie le prompt système est-elle dangereuse dans un test de régression ?
 2. Comment mesurer l'hallucination d'un modèle sans juge humain ? (Indice : questions dont la seule bonne
    réponse est « je ne sais pas ».)
+
+---
+
+## J3 — Notation : contrôles exacts et LLM juge
+
+### Choix importants
+- **Trois niveaux de preuve, dans cet ordre** : vérité exacte (« 106 » est dans la réponse), puis LLM juge,
+  puis règles à motifs (regex de refus ou d'aveu d'ignorance). Une relecture humaine passe avant tout. Le
+  juge ne remplace jamais une vérité connue : sur la campagne de démonstration, il a noté faux un calcul
+  pourtant juste, et la note exacte l'a emporté. *N'utilise un LLM juge que là où un contrôle déterministe est
+  impossible.*
+- **Plusieurs sources par note** : la clé de la table `scores` contient la source. On peut donc noter une même
+  campagne avec Gemini, puis Claude, puis qwen, sans rappeler la cible, et comparer les juges entre eux (J4).
+  Ce choix est né d'un vrai bug : la note du juge écrasait la note exacte. Il est maintenant couvert par
+  `test_une_note_exacte_et_une_note_du_juge_coexistent`, et la base a migré par `PRAGMA user_version`.
+- **Une grille, pas une impression** : échelle 0 / 0,5 / 1 et booléens. Les échelles fines (1 à 10) sont
+  moins reproductibles : deux juges, ou le même juge deux fois, ne s'accordent pas sur 6 contre 7. Le juge écrit
+  son raisonnement *avant* ses notes, ce qui améliore la cohérence. Sa sortie est validée par Pydantic : une
+  note hors échelle ou une métrique manquante donne une erreur, puis une seconde tentative avec un rappel.
+- **Intervalle de confiance (bootstrap)** à côté de chaque score : 83 % sur 24 cas, c'est en réalité
+  « entre 67 et 96 % ». Sans intervalle, on prend du bruit pour une amélioration.
+- **Hallucination = taux** (plus bas = mieux), contrairement aux autres métriques. C'est déclaré une fois dans
+  `LOWER_IS_BETTER`, et la barrière de régression (J5) en tient compte.
+- **Juge Gemini « lite »** : le quota gratuit est journalier et compté par modèle ; gemini-3.5-flash était
+  épuisé. C'est aussi une leçon d'observabilité : le 429 était visible dans les traces (`spans.error`).
+
+### À toi de coder
+Ajoute un contrôle exact pour les réponses « gauche » / « droite » des images de position : aujourd'hui
+« à gauche du carré » contient « gauche », mais « pas à gauche, à droite » aussi. Écris d'abord un test dans
+`tests/test_scoring.py` qui échoue sur ce cas, puis corrige `matches_text`, ou ajoute une règle propre aux
+positions. Validation : `pytest tests/test_scoring.py`.
+
+### Questions d'entretien
+1. Quels biais connaît-on chez un LLM juge, et comment les mesurer ? (Position, longueur, auto-préférence,
+   complaisance envers une référence.)
+2. Pourquoi afficher un intervalle de confiance à côté d'un taux de réussite sur 24 questions ?

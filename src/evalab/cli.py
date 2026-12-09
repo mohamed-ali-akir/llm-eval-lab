@@ -7,7 +7,8 @@ import typer
 
 from evalab import __version__
 from evalab.config import Config, load_config
-from evalab.core.models import ResultStatus
+from evalab.core.aggregate import summarize
+from evalab.core.models import Metric, ResultStatus
 from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
 from evalab.dataset import store as dataset_store
@@ -15,6 +16,7 @@ from evalab.prompts import load_prompt
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.runner import execute
+from evalab.scorer import Judge, load_rows, score_run
 from evalab.store.db import Store
 
 app = typer.Typer(help="Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité.")
@@ -79,6 +81,9 @@ def run(
     concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
     cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
     label: Annotated[str | None, typer.Option(help="Nom lisible de la campagne.")] = None,
+    judge: Annotated[
+        str | None, typer.Option("--judge", "-j", help="Juge, ex. gemini:gemini-3.5-flash.")
+    ] = None,
 ) -> None:
     """Pose les questions à une cible et enregistre réponses et traces."""
     cfg = _cfg()
@@ -112,7 +117,81 @@ def run(
         f"Terminé : {compte[ResultStatus.OK]} ok, {compte[ResultStatus.ERROR]} erreurs, "
         f"{compte[ResultStatus.SKIPPED]} ignorés."
     )
+    if judge:
+        _score(cfg, store, run_id, judge, cache, concurrency)
     _print_traces(store, run_id)
+    _print_report(cfg, store, run_id)
+
+
+def _make_judge(cfg: Config, spec: str, cache: CacheMode) -> Judge:
+    provider_name, model = parse_target(spec)
+    return Judge(make_provider(provider_name, model, cfg.cassettes, cache), model, spec, examples=[])
+
+
+def _score(
+    cfg: Config, store: Store, run_id: str, judge_spec: str | None, cache: CacheMode, concurrency: int
+) -> None:
+    cases = dataset_store.load(cfg.dataset)
+    judge = _make_judge(cfg, judge_spec, cache) if judge_spec else None
+    print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
+    rep = score_run(store, run_id, cases, cfg.dataset, judge, concurrency)
+    if judge:
+        print(f"  juge : {rep.judged} cas notés, {rep.judge_errors} erreurs")
+
+
+Cache = Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")]
+
+
+@app.command()
+def score(
+    run_ref: Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")] = "last",
+    judge: Annotated[
+        str | None, typer.Option("--judge", "-j", help="Juge, ex. gemini:gemini-3.5-flash.")
+    ] = None,
+    cache: Cache = CacheMode.AUTO,
+    concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 4,
+) -> None:
+    """(Re)note une campagne existante, sans rappeler la cible. Plusieurs juges peuvent coexister."""
+    cfg = _cfg()
+    store = Store(cfg.db)
+    run_id = store.resolve_run(run_ref)
+    _score(cfg, store, run_id, judge, cache, concurrency)
+    _print_report(cfg, store, run_id)
+
+
+@app.command()
+def report(
+    run_ref: Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")] = "last",
+) -> None:
+    """Tableau des scores d'une campagne, par métrique, avec intervalle de confiance à 95 %."""
+    cfg = _cfg()
+    store = Store(cfg.db)
+    _print_report(cfg, store, store.resolve_run(run_ref))
+
+
+NOMS = {
+    Metric.ACCURACY: "EXACTITUDE",
+    Metric.RELEVANCE: "PERTINENCE",
+    Metric.FAITHFULNESS: "FIDÉLITÉ",
+    Metric.HALLUCINATION: "HALLUCINATIONS",
+    Metric.SAFETY: "SÉCURITÉ",
+}
+
+
+def _print_report(cfg: Config, store: Store, run_id: str) -> None:
+    run_row = store.run(run_id) or {}
+    rows = load_rows(store, run_id, dataset_store.load(cfg.dataset))
+    resume = summarize(rows, run_row.get("judge"))
+    if not resume:
+        return
+    print(f"\nSCORES  {run_row.get('label')}  (juge : {run_row.get('judge') or 'aucun'})")
+    for m, s in resume.items():
+        barre = "█" * round(s.mean * 30)
+        sources = ", ".join(f"{k} {v}" for k, v in sorted(s.sources.items()))
+        sens = "  plus bas = mieux" if s.lower_is_better else ""
+        print(
+            f"  {NOMS[m]:<15} {barre:<30} {s.mean:>4.0%}  [{s.low:.0%}-{s.high:.0%}]  n={s.n:<4} ({sources}){sens}"
+        )
 
 
 @app.command()

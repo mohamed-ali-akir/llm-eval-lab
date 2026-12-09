@@ -1,0 +1,123 @@
+"""Note une campagne : contrôles exacts, puis LLM juge (optionnel). Rejouable avec un autre juge."""
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from evalab.core.aggregate import ScoreRow
+from evalab.core.judge import SYSTEM, JudgeExample, JudgeParseError, judge_id, judge_prompt, parse_verdict
+from evalab.core.models import Case, ResultStatus
+from evalab.core.scoring import SOURCE, SOURCE_RULE, exact_scores
+from evalab.providers.base import ChatProvider, ChatRequest
+from evalab.runner import traced_call
+from evalab.store.db import Store
+
+RAPPEL_JSON = (
+    "\n\nTa réponse précédente n'était pas un JSON valide. Réponds uniquement par l'objet JSON demandé."
+)
+
+
+@dataclass
+class Judge:
+    provider: ChatProvider
+    model: str
+    spec: str  # « gemini:gemini-3.5-flash »
+    examples: list[JudgeExample]
+
+    @property
+    def id(self) -> str:
+        return judge_id(self.spec, self.examples)
+
+
+@dataclass
+class ScoringReport:
+    judged: int = 0
+    judge_errors: int = 0
+
+
+def judge_case(
+    store: Store, run_id: str, judge: Judge, case: Case, response: str, image: bytes | None
+) -> None:
+    """Un appel au juge, une nouvelle tentative si le JSON est illisible ; les deux sont tracés."""
+    prompt = judge_prompt(case, response, judge.examples, image_sent=image is not None)
+    for tentative in range(2):
+        req = ChatRequest(
+            model=judge.model,
+            system=SYSTEM,
+            user=prompt + (RAPPEL_JSON if tentative else ""),
+            image=image,
+            max_tokens=400,
+            json_mode=True,
+        )
+        r = traced_call(store, judge.provider, req, run_id, case.id, "judge")
+        try:
+            scores = parse_verdict(r.text, case, judge.id)
+        except JudgeParseError:
+            if tentative == 1:
+                raise
+            continue
+        for s in scores:
+            store.save_score(run_id, case.id, s.metric, s.value, s.source, s.rationale)
+        return
+
+
+def score_run(
+    store: Store,
+    run_id: str,
+    cases: list[Case],
+    dataset_dir: Path,
+    judge: Judge | None,
+    concurrency: int = 4,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> ScoringReport:
+    par_id = {c.id: c for c in cases}
+    resultats = store.query(
+        "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
+    )
+    resultats = [r for r in resultats if r["case_id"] in par_id]
+    report = ScoringReport()
+    # Les contrôles déterministes sont recalculés à chaque fois : une règle corrigée ne laisse pas d'anciennes notes.
+    store.delete_scores(run_id, (SOURCE, SOURCE_RULE))
+    for r in resultats:
+        for s in exact_scores(par_id[r["case_id"]], r["response"] or ""):
+            store.save_score(run_id, r["case_id"], s.metric, s.value, s.source, s.rationale)
+    if judge is None:
+        return report
+    store.set_judge(run_id, judge.id)
+
+    def one(r: dict[str, str]) -> bool:
+        case = par_id[r["case_id"]]
+        try:
+            image = (
+                (dataset_dir / case.image).read_bytes()
+                if case.image and judge.provider.supports_images
+                else None
+            )
+            judge_case(store, run_id, judge, case, r["response"] or "", image)
+        except (
+            Exception
+        ):  # erreur réseau, JSON illisible, image absente : un cas perdu, pas toute la notation
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        for i, ok in enumerate(pool.map(one, resultats), start=1):
+            report.judged += ok
+            report.judge_errors += not ok
+            if on_progress:
+                on_progress(i, len(resultats))
+    return report
+
+
+def load_rows(store: Store, run_id: str, cases: list[Case]) -> list[ScoreRow]:
+    suites = {c.id: c.suite for c in cases}
+    rows = [
+        ScoreRow(r["case_id"], r["metric"], r["value"], r["source"], suites.get(r["case_id"], ""))
+        for r in store.query("SELECT * FROM scores WHERE run_id=?", (run_id,))
+    ]
+    rows += [
+        ScoreRow(r["case_id"], r["metric"], r["value"], "human", suites.get(r["case_id"], ""))
+        for r in store.query("SELECT * FROM human_labels WHERE run_id=?", (run_id,))
+    ]
+    return rows

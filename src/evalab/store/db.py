@@ -42,6 +42,23 @@ CREATE TABLE IF NOT EXISTS human_labels (
 );
 """
 
+# Migrations appliquées dans l'ordre ; PRAGMA user_version retient la dernière appliquée.
+# Ne jamais modifier une migration publiée : en ajouter une nouvelle.
+MIGRATIONS: list[str] = [
+    SCHEMA,
+    # 2 : plusieurs sources (exact, règles, plusieurs juges) peuvent noter la même métrique d'un même cas.
+    """
+    CREATE TABLE scores_v2 (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, case_id TEXT NOT NULL, metric TEXT NOT NULL,
+      value REAL NOT NULL, source TEXT NOT NULL, rationale TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (run_id, case_id, metric, source)
+    );
+    INSERT INTO scores_v2 SELECT run_id, case_id, metric, value, source, rationale FROM scores;
+    DROP TABLE scores;
+    ALTER TABLE scores_v2 RENAME TO scores;
+    """,
+]
+
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
@@ -73,8 +90,18 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._write_lock = threading.Lock()
-        with self._tx() as c:
-            c.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        with self._write_lock:
+            c = self.conn
+            version = c.execute("PRAGMA user_version").fetchone()[0]
+            for numero, script in enumerate(MIGRATIONS[version:], start=version + 1):
+                c.executescript(f"BEGIN; {script}; PRAGMA user_version = {numero}; COMMIT;")
+
+    @property
+    def schema_version(self) -> int:
+        return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -155,9 +182,10 @@ class Store:
                 (run_id, case_id, metric, value, source, rationale),
             )
 
-    def clear_scores(self, run_id: str) -> None:
+    def delete_scores(self, run_id: str, sources: tuple[str, ...]) -> None:
+        marques = ",".join("?" for _ in sources)
         with self._tx() as c:
-            c.execute("DELETE FROM scores WHERE run_id=?", (run_id,))
+            c.execute(f"DELETE FROM scores WHERE run_id=? AND source IN ({marques})", (run_id, *sources))
 
     def save_span(self, s: Span) -> None:
         with self._tx() as c:
