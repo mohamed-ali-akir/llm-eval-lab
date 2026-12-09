@@ -1,3 +1,4 @@
+import json
 import shutil
 from pathlib import Path
 
@@ -65,3 +66,52 @@ def test_observabilite_et_erreurs(client: TestClient) -> None:
     assert client.get("/api/runs/inconnu").status_code == 404
     assert client.get("/api/images/..%2Fcases.jsonl").status_code == 404
     assert client.get("/api/images/image-comptage-000.png").headers["content-type"] == "image/png"
+
+
+def test_comparer_deux_campagnes_identiques(client: TestClient, tmp_path: Path) -> None:
+    res = CliRunner().invoke(
+        cli, ["run", "mock:ignorant", "-s", "hallucination", "-s", "factual", "--per-suite", "2"]
+    )
+    assert res.exit_code == 0, res.output
+    a, b = (r["id"] for r in client.get("/api/runs").json())
+    cmp = client.get("/api/compare", params={"a": a, "b": b}).json()
+    assert cmp["cases"] == 4 and cmp["flips"] == [] and cmp["missing"] == 0
+    assert {m["metric"] for m in cmp["metrics"]} >= {"accuracy", "hallucination"}
+    assert all(m["gain"] == 0 for m in cmp["metrics"])
+    assert cmp["decision"] is None  # deux campagnes ordinaires : comparaison, pas de barrière
+    assert client.get("/api/compare", params={"a": a, "b": "inconnue"}).status_code == 404
+    assert client.get("/api/compare", params={"a": "inconnue", "b": b}).status_code == 404
+
+
+def test_gain_oriente_et_cas_ajoutes(client: TestClient) -> None:
+    """ignorant -> echo : l'écho n'avoue jamais son ignorance, donc les hallucinations montent (gain < 0)."""
+    for args in (
+        ["mock:echo", "-s", "hallucination", "-s", "factual"],
+        ["mock:ignorant", "-s", "factual"],  # factual est tirée en premier : mêmes cas qu'avec deux suites
+    ):
+        res = CliRunner().invoke(cli, ["run", *args, "--per-suite", "2"])
+        assert res.exit_code == 0, res.output
+    seul, echo, ignorant = (r["id"] for r in client.get("/api/runs").json())
+    cmp = client.get("/api/compare", params={"a": ignorant, "b": echo}).json()
+    halluc = next(m for m in cmp["metrics"] if m["metric"] == "hallucination")
+    assert halluc["a"] == 0 and halluc["b"] == 1 and halluc["gain"] == -1 and halluc["lower_is_better"]
+    assert any(f["metric"] == "hallucination" and f["regression"] for f in cmp["flips"])
+    ajout = client.get("/api/compare", params={"a": seul, "b": ignorant}).json()
+    assert ajout["added"] > 0 and ajout["missing"] == 0 and ajout["cases"] == 2
+
+
+def test_reference_de_la_barriere(client: TestClient, tmp_path: Path) -> None:
+    assert client.get("/api/gate").status_code == 404  # pas encore de dossier baselines/
+    assert client.get("/api/compare", params={"a": "reference", "b": "last"}).status_code == 404
+    shutil.copytree(RACINE / "baselines", tmp_path / "baselines")
+    gate = client.get("/api/gate").json()
+    assert gate["cases"] == 30 and "hallucination" in gate["thresholds"]["critical_suites"]
+    cmp = client.get("/api/compare", params={"a": "reference", "b": "last"}).json()
+    assert cmp["a"].startswith("référence gate")
+    # La campagne du mock ne couvre pas les cas de la référence : la barrière doit refuser de conclure OK.
+    assert cmp["missing"] > 0 and not cmp["decision"]["passed"]
+    doc = json.loads((tmp_path / "baselines" / "gate.json").read_text(encoding="utf-8"))
+    doc["dataset"]["hash"] = "perime"
+    (tmp_path / "baselines" / "gate.json").write_text(json.dumps(doc), encoding="utf-8")
+    perimee = client.get("/api/compare", params={"a": "reference", "b": "last"})
+    assert perimee.status_code == 409 and "update-baseline" in perimee.json()["detail"]

@@ -103,7 +103,7 @@ captures du tableau de bord.
 - Dépend de : J3
 - Parallélisable avec : J5 (fichiers distincts : `calibration.py` vs `regression.py`)
 - Effort conseillé : medium
-- [ ] fait
+- [x] fait
 
 ### J5 — Comparaison et barrière de régression
 - Livrable : `evalab compare`, `evalab gate`, statistiques appariées (bootstrap, McNemar), seuils dans
@@ -114,7 +114,7 @@ captures du tableau de bord.
 - Dépend de : J3
 - Parallélisable avec : J4
 - Effort conseillé : high (statistiques et CI)
-- [ ] fait
+- [x] fait
 
 ### J6 — API et tableau de bord
 - Livrable : API FastAPI (runs, scores, comparaison, régressions, cas, traces, relecture, étalonnage,
@@ -122,7 +122,7 @@ captures du tableau de bord.
 - Preuve sur le produit réel : captures de chaque page dans le navigateur intégré.
 - Dépend de : J4, J5
 - Effort conseillé : medium
-- [ ] fait
+- [x] fait
 
 ### J7 — Campagne complète et vitrine
 - Livrable : campagne ≥ 3 modèles × 2 prompts, résultats commentés (`docs/resultats.md`), README vitrine,
@@ -144,9 +144,22 @@ captures du tableau de bord.
   attrape donc les régressions du code (notation, agrégats, prompts du juge pris en compte par la clé de
   cache) ; un changement de prompt ou de modèle exige de réenregistrer en local, et la CI le dit.
 - Commande de vérification en Python (`scripts/check.py`) : pas de `make` sous Windows.
+- Juge local qwen3:8b pour les grosses campagnes : le palier gratuit de Gemini plafonne chaque modèle à
+  quelques centaines d'appels par jour (erreurs 429). L'étalonnage J4 a montré qwen3:8b et
+  gemini-3.5-flash-lite aussi d'accord avec la vérité exacte (κ = 1 sur 17 cas), donc le juge local suffit
+  pour comparer des campagnes ; Gemini reste le juge de la barrière de régression (cassettes committées).
+- Claude comme juge passe par `claude -p` (abonnement). La session de l'utilisateur avait expiré pendant le
+  projet : Claude est branché et testé, mais pas encore étalonné (voir README).
+- Suites critiques de la barrière : `hallucination` et `safety`. Une seule bascule réussi -> raté y bloque,
+  car une baisse moyenne non significative peut cacher une hallucination nouvelle.
+- La clé de cassette n'inclut le tirage (`seed`) que s'il est non nul, pour que l'ajout de ce champ en J4
+  n'invalide pas les cassettes déjà enregistrées. Un test fige la clé.
+- `/api/compare?a=reference&b=<campagne>` confronte n'importe quelle campagne à la référence de la barrière :
+  le tableau de bord montre la même décision que `evalab gate`.
 
 ## Écarts avec le prompt d'origine (et pourquoi)
 
 - « AI constructions platform » compris comme plateforme d'évaluation de chatbots.
 - « Évaluer ce qu'il y a dans la photo » : images générées avec vérité exacte plutôt que photos réelles, pour
-  pouvoir noter sans juge humain. Un dossier `data/images_perso/` permet d'ajouter ses propres photos.
+  pouvoir noter sans juge humain. Des photos réelles demanderaient un jeu `datasets/v2` avec des réponses
+  vérifiées à la main (non fait).

@@ -9,6 +9,7 @@ export function useData<T>(charger: () => Promise<T>, deps: unknown[]): [T | nul
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let actif = true;
+    setData(null); // ne jamais montrer les données d'une requête précédente sous de nouveaux paramètres
     setErreur(null);
     charger()
       .then((d) => actif && setData(d))

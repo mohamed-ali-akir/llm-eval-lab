@@ -65,3 +65,11 @@ blockquote { border-left: 3px solid var(--juge); margin: 0.5rem 0; padding: 0.3r
 .histo .rejoue, .legende .rejoue { background: #4b5160; }
 .histo .mauvais, .legende .mauvais { background: var(--mauvais); }
 .legende span { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; margin: 0 0.3rem 0 0.8rem; vertical-align: middle; }
+main > .choix, main > label.choix { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.choix label, label.choix { display: flex; gap: 0.5rem; align-items: center; }
+.verdict { border-radius: 10px; padding: 0.8rem 1.2rem; margin-bottom: 1rem; border: 1px solid; }
+.verdict.ok { border-color: var(--bon); color: var(--bon); }
+.verdict.ko { border-color: var(--mauvais); color: var(--mauvais); }
+.verdict ul { margin: 0.4rem 0 0; color: var(--texte); }
+tr.regression td:first-child { box-shadow: inset 3px 0 0 var(--mauvais); }
+td.ic, td.nombre { white-space: nowrap; }

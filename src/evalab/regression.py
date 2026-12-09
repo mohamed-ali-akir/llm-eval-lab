@@ -216,3 +216,10 @@ def check_compatible(doc: dict[str, Any], run: SuiteRun) -> None:
             "la suite de régression ne contient plus les mêmes cas que la référence (per_suite ou seed "
             "modifiés ?) : mets la référence à jour avec « evalab gate --update-baseline »."
         )
+
+
+def run_scores(store: Store, run_id: str, cases: list[Case]) -> dict[Key, float]:
+    """Notes finales d'une campagne enregistrée, avec le juge qui était officiel pour elle."""
+    run = store.run(run_id) or {}
+    finales = final_scores(load_rows(store, run_id, cases), run.get("judge"))
+    return {k: r.value for k, r in finales.items()}

@@ -26,3 +26,10 @@ export function ms(valeur: number | null): string {
 export function dateCourte(iso: string): string {
   return iso.slice(0, 16).replace("T", " ");
 }
+
+/** Écart en points de pourcentage, signé : « +6,2 pts ». Positif = mieux (déjà orienté par l'API). */
+export function points(gain: number): string {
+  const v = Math.round(gain * 1000) / 10;
+  const signe = v > 0 ? "+" : v < 0 ? "−" : "±";
+  return `${signe}${Math.abs(v).toFixed(1).replace(".", ",")} pts`;
+}

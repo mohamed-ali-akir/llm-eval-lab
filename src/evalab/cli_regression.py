@@ -5,7 +5,6 @@ from typing import Annotated
 import typer
 
 from evalab.config import load_config
-from evalab.core.aggregate import final_scores
 from evalab.core.models import Metric
 from evalab.core.regression import Comparison, GateDecision, compare, decide
 from evalab.dataset import store as dataset_store
@@ -18,10 +17,10 @@ from evalab.regression import (
     baseline_scores,
     check_compatible,
     load_baseline,
+    run_scores,
     run_suite,
     write_baseline,
 )
-from evalab.scorer import load_rows
 from evalab.store.db import Store
 
 NOMS = {
@@ -90,8 +89,7 @@ def register(app: typer.Typer) -> None:
         for ref in (run_a, run_b):
             run_id = store.resolve_run(ref)
             run = store.run(run_id) or {}
-            finales = final_scores(load_rows(store, run_id, cases), run.get("judge"))
-            notes.append({k: r.value for k, r in finales.items()})
+            notes.append(run_scores(store, run_id, cases))
             labels.append(f"{run.get('label')} [{run_id}]")
         print_comparison(compare(notes[0], notes[1], suites), labels[0], labels[1])
 

@@ -141,3 +141,42 @@ export const api = {
     if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   },
 };
+
+export interface MetricComparison {
+  metric: Metric;
+  n: number;
+  a: number;
+  b: number;
+  gain: number;
+  gain_low: number;
+  gain_high: number;
+  gained: number;
+  lost: number;
+  p_value: number;
+  lower_is_better: boolean;
+}
+
+export interface Comparison {
+  a: string;
+  b: string;
+  cases: number;
+  metrics: MetricComparison[];
+  flips: { case_id: string; suite: string; metric: Metric; before: number; after: number; regression: boolean }[];
+  missing: number;
+  added: number;
+  /** Présente seulement quand A est la référence de la barrière. */
+  decision: { passed: boolean; reasons: string[]; regressed: Metric[] } | null;
+}
+
+export interface GateInfo {
+  baseline: string;
+  config: { target: string; prompt: string; prompt_version: string; judge: string; per_suite: number };
+  dataset: { name: string; hash: string };
+  cases: number;
+  thresholds: { max_drop: number; max_drop_by_metric: Record<string, number>; max_p_value: number; critical_suites: string[] };
+}
+
+export const apiRegression = {
+  compare: (a: string, b: string) => get<Comparison>(`/api/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+  gate: () => get<GateInfo>("/api/gate"),
+};

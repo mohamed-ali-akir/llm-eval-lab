@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Campagne, Campagnes, Etalonnage, Observabilite, Relecture } from "./pages";
+import { Comparer, Regressions } from "./regression";
 import "./style.css";
 
 type Route = { page: string; id: string | null };
@@ -11,6 +12,8 @@ function lireRoute(): Route {
 
 const ONGLETS: [string, string][] = [
   ["campagnes", "Campagnes"],
+  ["comparer", "Comparer"],
+  ["regressions", "Régressions"],
   ["relecture", "Relecture humaine"],
   ["etalonnage", "Étalonnage des juges"],
   ["observabilite", "Observabilité"],
@@ -39,6 +42,8 @@ export function App() {
       <main>
         {route.page === "campagnes" && <Campagnes ouvrir={(id) => aller("campagne", id)} />}
         {route.page === "campagne" && route.id && <Campagne id={route.id} />}
+        {route.page === "comparer" && <Comparer />}
+        {route.page === "regressions" && <Regressions />}
         {route.page === "relecture" && <Relecture runId={route.id} />}
         {route.page === "etalonnage" && <Etalonnage />}
         {route.page === "observabilite" && <Observabilite />}

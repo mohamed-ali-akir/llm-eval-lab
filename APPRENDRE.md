@@ -210,3 +210,33 @@ et α = 0,05 (seule la première est rejetée), puis `pytest tests/test_regressi
    taux de réussite indépendants, sur les mêmes 30 questions ?
 2. Ta CI de régression rejoue des réponses enregistrées. Quelle régression ne verra-t-elle jamais, et comment
    la détecter quand même ?
+
+## J6 — API et tableau de bord
+
+### Choix importants
+- **Le tableau de bord ne calcule rien.** Toutes les notes finales, comparaisons et décisions viennent de
+  l'API, qui réutilise exactement le code de la CLI (`run_scores`, `compare`, `decide`). Alternative écartée :
+  recalculer les moyennes en TypeScript. Deux implémentations finissent toujours par diverger, et un écran qui
+  dit « OK » quand la CI dit « régression » détruit la confiance dans l'outil.
+- **La référence est une campagne comme les autres.** `/api/compare?a=reference&b=<id>` accepte le mot
+  `reference` à la place d'un identifiant : la page Régressions n'est que la page Comparer avec A fixé. Une
+  seule table, un seul composant, une seule sémantique.
+- **Observabilité par les spans.** Chaque appel (cible, juge, étalonnage) laisse une ligne : latence,
+  jetons, coût, cache, erreur. Les pages Observabilité et Traces n'en sont que des agrégats (p50, p95, taux
+  d'erreur). Alternative écartée : un outil externe (Langfuse, Phoenix). Il apporte plus, mais cache ce
+  qu'on veut apprendre : ce qu'il faut tracer et pourquoi.
+- **Hash routing, pas de routeur.** Le serveur FastAPI sert `web/dist` et renvoie l'index pour toute route
+  qui n'est pas sous `/api/`. Six pages ne justifient pas une dépendance.
+
+### À toi de coder
+Ajoute un filtre par suite à la page Comparer : `/api/compare?a=…&b=…&suite=vision` ne compare que les cas de
+cette suite. Côté Python, filtre les deux dictionnaires de notes avant `compare` ; renvoie 422 si la suite
+n'existe pas. Validation : un test dans `tests/test_api.py` qui compare deux campagnes du mock sur
+`suite=factual` (seulement 2 cas communs) et vérifie le 422 sur `suite=inconnue`, puis
+`pytest tests/test_api.py`.
+
+### Questions d'entretien
+1. Ton tableau de bord affiche 83 % d'exactitude. Qu'est-ce qu'un lecteur doit voir à côté pour ne pas
+   surinterpréter ce chiffre ? (Pense intervalle, n, provenance des notes, juge.)
+2. Quelles métriques d'observabilité suivrais-tu en production pour un chatbot, en plus de la qualité des
+   réponses, et lesquelles déclenchent une alerte ?

@@ -11,8 +11,17 @@ from pydantic import BaseModel, Field
 
 from evalab.config import Config
 from evalab.core.models import Case, Metric, ResultStatus
+from evalab.core.regression import compare, decide
 from evalab.dataset import store as dataset_store
-from evalab.reporting import case_detail, case_rows, run_summary, traces_summary
+from evalab.regression import (
+    GateConfig,
+    GateSetupError,
+    baseline_path,
+    baseline_scores,
+    load_baseline,
+    run_scores,
+)
+from evalab.reporting import case_detail, case_rows, comparison_payload, run_summary, traces_summary
 from evalab.review import pick_for_review
 from evalab.scorer import load_rows
 from evalab.store.db import Store
@@ -112,6 +121,61 @@ def create_app(cfg: Config) -> FastAPI:
             "SELECT id, run_id, created_at, report FROM calibrations ORDER BY created_at DESC"
         )
         return [{**ligne, "report": json.loads(ligne["report"])} for ligne in lignes]
+
+    gate = GateConfig.from_raw(cfg.raw)
+
+    def reference() -> dict[str, Any]:
+        try:
+            return load_baseline(baseline_path(cfg, gate.baseline))
+        except GateSetupError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.get("/api/gate")
+    def gate_info() -> dict[str, Any]:
+        doc = reference()
+        t = gate.thresholds
+        return {
+            "baseline": gate.baseline,
+            "config": doc["config"],
+            "dataset": doc["dataset"],
+            "cases": len(doc["cases"]),
+            "summary": doc["summary"],
+            "thresholds": {
+                "max_drop": t.default_max_drop,
+                "max_drop_by_metric": dict(t.max_drop),
+                "max_p_value": t.max_p_value,
+                "critical_suites": sorted(t.critical_suites),
+            },
+        }
+
+    @app.get("/api/compare")
+    def compare_runs(a: str, b: str) -> dict[str, Any]:
+        """Compare la campagne b à a. Avec a = « reference », confronte b à la référence de la barrière et
+        rend la décision de `evalab gate` ; entre deux campagnes ordinaires, pas de décision (comme
+        `evalab compare`)."""
+        notes = []
+        etiquettes = []
+        for ref in (a, b):
+            if ref == "reference":
+                doc = reference()
+                empreinte = dataset_store.dataset_hash(cfg.dataset)
+                if doc["dataset"]["hash"] != empreinte:
+                    raise HTTPException(
+                        409,
+                        f"le jeu de données a changé (référence {doc['dataset']['hash']}, actuel {empreinte}) : "
+                        "mets la référence à jour avec « evalab gate --update-baseline ».",
+                    )
+                notes.append(baseline_scores(doc))
+                etiquettes.append(
+                    f"référence {gate.baseline} ({doc['config']['target']} + {doc['config']['prompt']})"
+                )
+            else:
+                rid = run_id(ref)
+                notes.append(run_scores(store, rid, cases))
+                etiquettes.append(f"{(store.run(rid) or {}).get('label') or rid} [{rid}]")
+        cmp = compare(notes[0], notes[1], {c.id: c.suite for c in cases})
+        decision = decide(cmp, gate.thresholds) if a == "reference" else None
+        return {"a": etiquettes[0], "b": etiquettes[1], **comparison_payload(cmp, decision)}
 
     @app.get("/api/images/{name}")
     def image(name: str) -> FileResponse:
