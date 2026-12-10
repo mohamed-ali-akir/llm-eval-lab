@@ -240,3 +240,31 @@ n'existe pas. Validation : un test dans `tests/test_api.py` qui compare deux cam
    surinterpréter ce chiffre ? (Pense intervalle, n, provenance des notes, juge.)
 2. Quelles métriques d'observabilité suivrais-tu en production pour un chatbot, en plus de la qualité des
    réponses, et lesquelles déclenchent une alerte ?
+
+## J7 — Campagne complète et vitrine
+
+### Choix importants
+- **Même sous-ensemble, même juge, mêmes graines pour tous les runs.** Comparer deux modèles évalués sur des
+  questions différentes, ou par des juges différents, mesure le tirage autant que le modèle. La campagne fixe
+  tout sauf le couple (modèle, prompt), puis compare par paires.
+- **Juge local pour la campagne, juge distant pour la barrière.** 720 verdicts dépassent le quota gratuit de
+  Gemini. L'étalonnage J4 ayant montré qwen3:8b aussi fiable que Gemini sur la vérité exacte, la campagne
+  l'utilise ; la barrière garde Gemini, figé dans les cassettes.
+- **Rapport généré, interprétation écrite à la main.** `scripts/resultats.py` régénère `docs/resultats.md`
+  depuis la base : aucun chiffre recopié, donc aucun chiffre périmé. Les conclusions du README sont écrites à
+  la main, chacune avec le chiffre qui la porte.
+- **Vérifier une anomalie avant de la publier.** 0 % sur la suite « dates » ressemblait à un bug de notation.
+  Les références ont été recalculées avec `datetime` : elles sont justes, ce sont les modèles qui échouent.
+
+### À toi de coder
+Ajoute au rapport une section « Coût de la qualité » : pour chaque run, les points d'exactitude gagnés par
+seconde de latence médiane par rapport au run le plus lent du même modèle. Écris une fonction pure
+`efficacite(runs: list[tuple[float, float]]) -> list[float]` (exactitude, latence p50 en secondes) dans
+`evalab/resultats.py`, et un test avec [(0,66 ; 3,4), (0,71 ; 0,2)] dans `tests/test_resultats.py`. Validation :
+`pytest tests/test_resultats.py`, puis `python scripts/resultats.py` et relis le tableau.
+
+### Questions d'entretien
+1. Ton prompt v2 fait passer les hallucinations de 12 % à 0 % sur 34 cas. Comment présentes-tu ce résultat à
+   un responsable produit, et qu'est-ce qui te manque pour l'affirmer en production ?
+2. Une campagne montre qu'un modèle de 7 milliards de paramètres bat un modèle de 4 milliards sur l'exactitude
+   mais pas sur les hallucinations. Comment choisis-tu, et quelles autres mesures regardes-tu ?
