@@ -368,7 +368,7 @@ def test_juge_aveugle_sans_exemple_de_la_meme_question() -> None:
 
 def test_version_du_juge_suit_la_grille() -> None:
     attendu = judge._empreinte(judge.ATTENDU, judge.GRILLE, judge.SYSTEM, judge.PAIRWISE_SYSTEM)
-    assert f"judge-v2-{attendu}" == JUDGE_VERSION
+    assert f"judge-v3-{attendu}" == JUDGE_VERSION
     grille_retouchee = {**judge.GRILLE, Metric.ACCURACY: judge.GRILLE[Metric.ACCURACY] + " "}
     assert judge._empreinte(judge.ATTENDU, grille_retouchee, judge.SYSTEM, judge.PAIRWISE_SYSTEM) != attendu
 

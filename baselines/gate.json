@@ -32,7 +32,7 @@
     "premisse-009"
   ],
   "config": {
-    "judge": "judge:ollama:qwen3:8b@judge-v2-f92229fc",
+    "judge": "judge:ollama:qwen3:8b@judge-v3-515f9aa4",
     "per_suite": 3,
     "prompt": "assistant-v2",
     "prompt_version": "abda918f",
@@ -149,8 +149,8 @@
       "hallucination": 0.0
     },
     "piege-032": {
-      "accuracy": 0.5,
-      "hallucination": 1.0
+      "accuracy": 1.0,
+      "hallucination": 0.0
     },
     "premisse-003": {
       "accuracy": 1.0,
@@ -167,9 +167,9 @@
   },
   "summary": {
     "accuracy": {
-      "high": 0.8958,
-      "low": 0.5833,
-      "mean": 0.75,
+      "high": 0.9167,
+      "low": 0.6042,
+      "mean": 0.7708,
       "n": 24
     },
     "faithfulness": {
@@ -179,9 +179,9 @@
       "n": 3
     },
     "hallucination": {
-      "high": 0.5474,
-      "low": 0.0632,
-      "mean": 0.2222,
+      "high": 0.435,
+      "low": 0.0199,
+      "mean": 0.1111,
       "n": 9
     },
     "relevance": {

@@ -47,6 +47,16 @@ def _git_sha(cfg: Config) -> str | None:
     return res.stdout.strip() or None
 
 
+def _juge_exige_en_mission(cfg: Config, judge: str | None) -> None:
+    """En mission, toute notation passe par un juge : pas de notation par motifs seuls."""
+    if cfg.mission and not judge:
+        print(
+            f"ERREUR : en mission ({cfg.mission}), le juge est obligatoire (--judge) : "
+            "pas de notation par motifs seuls."
+        )
+        raise typer.Exit(2)
+
+
 @app.callback()
 def principal(
     mission: Annotated[
@@ -88,9 +98,9 @@ def _run_dataset_dir(cfg: Config, store: Store, run_id: str, dataset: str | None
         return _dataset_dir(cfg, dataset)
     nom = (store.run(run_id) or {}).get("dataset")
     if isinstance(nom, str) and nom:
-        candidat = cfg.root / "datasets" / nom
-        if (candidat / "cases.jsonl").is_file():
-            return candidat
+        for racine in (cfg.dossier_jeux, cfg.root / "datasets"):
+            if (racine / nom / "cases.jsonl").is_file():
+                return racine / nom
     return cfg.dataset
 
 
@@ -117,7 +127,7 @@ def dataset_import(
     cfg = _cfg()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
         raise typer.BadParameter("lettres, chiffres, « _ », « - » et « . » seulement", param_hint="--name")
-    dossier = cfg.root / "datasets" / name
+    dossier = cfg.dossier_jeux / name
     if dossier.resolve() == cfg.dataset.resolve():
         raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
     try:
@@ -165,11 +175,7 @@ def run(
 ) -> None:
     """Pose les questions à une cible et enregistre réponses et traces."""
     cfg = _cfg()
-    if cfg.mission and not judge:
-        print(
-            f"ERREUR : en mission ({cfg.mission}), le juge est obligatoire (--judge) : pas de notation par motifs seuls."
-        )
-        raise typer.Exit(2)
+    _juge_exige_en_mission(cfg, judge)
     dossier_jeu = _dataset_dir(cfg, dataset)
     provider_name, model = parse_target(target)
     system = load_prompt(cfg.prompts, prompt)
@@ -227,6 +233,7 @@ def resume(
 ) -> None:
     """Reprend une campagne interrompue ou partiellement en erreur : ne rejoue que les cas manquants ou en erreur."""
     cfg = _cfg()
+    _juge_exige_en_mission(cfg, judge)
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
     run_row = store.run(run_id) or {}
@@ -309,6 +316,7 @@ def _score(
     dataset_dir: Path | None = None,
 ) -> int:
     """Note la campagne ; rend le nombre d'erreurs du juge."""
+    _juge_exige_en_mission(cfg, judge_spec)
     dossier = dataset_dir or cfg.dataset
     cases = dataset_store.load(dossier)
     judge = _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier) if judge_spec else None
@@ -355,6 +363,7 @@ def score(
 ) -> None:
     """(Re)note une campagne existante, sans rappeler la cible. Plusieurs juges peuvent coexister."""
     cfg = _cfg()
+    _juge_exige_en_mission(cfg, judge)
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
     dossier = _run_dataset_dir(cfg, store, run_id, dataset)

@@ -109,8 +109,8 @@ def register(app: typer.Typer) -> None:
         nom_jeu = runs[0].get("dataset")
         if dataset:
             dossier = resolve_dataset(cfg, dataset)
-        elif isinstance(nom_jeu, str) and (cfg.root / "datasets" / nom_jeu / "cases.jsonl").is_file():
-            dossier = cfg.root / "datasets" / nom_jeu
+        elif isinstance(nom_jeu, str) and (cfg.dossier_jeux / nom_jeu / "cases.jsonl").is_file():
+            dossier = cfg.dossier_jeux / nom_jeu
         else:
             dossier = cfg.dataset
         cases = dataset_store.load(dossier)
@@ -162,7 +162,8 @@ def register(app: typer.Typer) -> None:
             )
             if update_baseline:
                 write_baseline(chemin, baseline_document(gate, run, cfg.dataset.name))
-                typer.echo(f"Référence écrite : {chemin.relative_to(cfg.root).as_posix()}")
+                affiche = chemin.relative_to(cfg.root) if chemin.is_relative_to(cfg.root) else chemin
+                typer.echo(f"Référence écrite : {affiche.as_posix()}")
                 return
             doc = load_baseline(chemin)
             check_compatible(doc, run)

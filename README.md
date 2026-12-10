@@ -147,9 +147,10 @@ evalab --mission acme run openai:gpt-4o-mini -j ollama:qwen3:8b
 evalab mission purge acme --yes                    # efface base, cassettes, rapports et jeux du client
 ```
 
-Avec `--mission`, base SQLite et cassettes sont celles de l'espace du client, jamais celles du projet ;
-l'espace est refusé s'il se trouve dans un dépôt git, le juge est obligatoire (pas de notation par motifs
-seuls), et les données plus anciennes que la durée de conservation sont effacées au lancement de chaque
+Avec `--mission`, tout ce qui s'écrit va dans l'espace du client, jamais dans le projet : base SQLite,
+cassettes, jeux importés (`jeux/`), références de la barrière (`baselines/`) et exports de relectures
+(`exports/`). L'espace est refusé s'il se trouve dans un dépôt git ; le juge est obligatoire pour `run`,
+`resume` et `score` (code 2 sinon : pas de notation par motifs seuls) ; et les données plus anciennes que la durée de conservation sont effacées au lancement de chaque
 commande. Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
 `baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
 (`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).

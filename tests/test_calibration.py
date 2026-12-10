@@ -67,15 +67,15 @@ def _campagne(store: Store, bonnes: set[int]) -> str:
 
 
 def _texte_encadre(prompt: str, titre: str) -> str:
-    """Texte placé entre les balises REPONSE qui suivent un titre du prompt du juge."""
+    """Première ligne du texte encadré (balises <<<NATURE-jeton>>>) qui suit un titre du prompt du juge."""
     bloc = prompt.split(titre + "\n")[1].split("\n")
-    assert bloc[0].startswith("<<<REPONSE-")
+    assert bloc[0].startswith("<<<") and not bloc[0].startswith("<<<FIN-")
     return bloc[1]
 
 
 def _juge_qui_sait(r: ChatRequest) -> str:
     """Juge factice compétent : connaît la bonne réponse (« Qi ? » -> i) sans avoir besoin de la référence."""
-    verite = r.user.split("## Question\nQ")[1].split(" ")[0]
+    verite = _texte_encadre(r.user, "## Question")[1:].split(" ")[0]
     if "## Réponse 1" in r.user:  # comparaison par paires
         premiere = _texte_encadre(r.user, "## Réponse 1")
         return json.dumps({"meilleure": 1 if premiere.split()[-1].rstrip(".") == verite else 2})
@@ -90,7 +90,7 @@ def _juge_qui_recopie(r: ChatRequest) -> str:
     """Juge factice incompétent : recopie la référence quand on la lui donne, dit « juste » sinon."""
     if "## Référence\n" not in r.user:
         return '{"accuracy": 1}'
-    ref = r.user.split("## Référence\n")[1].split("\n")[0]
+    ref = _texte_encadre(r.user, "## Référence")
     reponse = _texte_encadre(r.user, "## Réponse de l'assistant")
     return json.dumps({"accuracy": 1 if reponse.split()[-1].rstrip(".") == ref else 0})
 
@@ -253,7 +253,7 @@ def test_leurre_jamais_equivalent_a_la_bonne_reponse(store: Store, tmp_path: Pat
 
     def juge(r: ChatRequest) -> str:
         if "## Réponse de l'assistant" in r.user:
-            q = r.user.split("## Question\n")[1].split("\n")[0]
+            q = _texte_encadre(r.user, "## Question")
             vus.add((q, _texte_encadre(r.user, "## Réponse de l'assistant")))
         return '{"accuracy": 1, "meilleure": 1}'
 

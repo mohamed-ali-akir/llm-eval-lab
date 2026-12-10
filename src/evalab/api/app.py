@@ -176,7 +176,14 @@ def create_app(cfg: Config) -> FastAPI:
         if not name or name == cfg.dataset.name:
             return default_cases
         if name not in dataset_cache:
-            candidat = cfg.root / "datasets" / name
+            candidat = next(
+                (
+                    d / name
+                    for d in (cfg.dossier_jeux, cfg.root / "datasets")
+                    if (d / name / "cases.jsonl").is_file()
+                ),
+                cfg.root / "datasets" / name,
+            )
             if (candidat / "cases.jsonl").is_file():
                 dataset_cache[name] = dataset_store.load(candidat)
             else:
@@ -462,8 +469,15 @@ def create_app(cfg: Config) -> FastAPI:
                         "la campagne ne porte pas sur le même jeu que la référence : passe force=true pour comparer quand même.",
                     )
             ref_judge = ref_doc["config"].get("judge")
-            if ref_judge and cand.get("judge") and cand.get("judge") != ref_judge:
-                warnings.append(f"juges différents ({ref_judge} contre {cand.get('judge')})")
+            if ref_judge and cand.get("judge") != ref_judge:
+                # Une campagne sans juge (motifs seuls) ou notée par un autre juge ne mesure pas la même chose :
+                # la barrière ne peut pas conclure sur elle, comme `evalab gate`.
+                warnings.append(f"juges différents ({ref_judge} contre {cand.get('judge') or 'aucun juge'})")
+                if not force:
+                    raise HTTPException(
+                        409,
+                        "la campagne n'est pas notée par le juge de la référence : passe force=true pour comparer quand même.",
+                    )
         cmp = compare(notes[0], notes[1], {c.id: c.suite for c in cases_compare})
         decision = decide(cmp, gate.thresholds) if a == "reference" else None
         return {

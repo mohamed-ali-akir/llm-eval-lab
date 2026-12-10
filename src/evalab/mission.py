@@ -46,6 +46,18 @@ class Mission:
     def jeux(self) -> Path:
         return self.dossier / "jeux"
 
+    @property
+    def baselines(self) -> Path:
+        return self.dossier / "baselines"
+
+    @property
+    def exports(self) -> Path:
+        return self.dossier / "exports"
+
+    @property
+    def sous_dossiers(self) -> tuple[Path, ...]:
+        return (self.cassettes, self.rapports, self.jeux, self.baselines, self.exports)
+
 
 @dataclass(frozen=True)
 class BilanPurge:
@@ -92,7 +104,7 @@ def init_mission(
     if dossier.exists():
         raise MissionError(f"la mission {nom} existe déjà : {dossier}")
     mission = Mission(nom, dossier, conservation_jours)
-    for sous in (mission.cassettes, mission.rapports, mission.jeux):
+    for sous in mission.sous_dossiers:
         sous.mkdir(parents=True)
     (dossier / MARQUEUR).write_text("evalab-mission\n", encoding="utf-8")
     (dossier / "mission.toml").write_text(
@@ -132,7 +144,7 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
         finally:
             store.close()
     fichiers = 0
-    for sous in (mission.cassettes, mission.rapports, mission.jeux):
+    for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
                 f.unlink()
