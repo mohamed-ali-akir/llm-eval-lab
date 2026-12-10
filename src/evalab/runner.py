@@ -39,6 +39,7 @@ def traced_call(
                 (time.perf_counter() - t0) * 1000,
                 status="error",
                 error=str(e)[:500],
+                attempt=e.attempts if isinstance(e, ProviderError) else 1,
             )
         )
         raise
@@ -55,6 +56,7 @@ def traced_call(
             r.output_tokens,
             r.cost_usd,
             r.cached,
+            attempt=r.attempts,
         )
     )
     return r

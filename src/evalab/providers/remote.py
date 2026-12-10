@@ -2,19 +2,19 @@
 
 import base64
 import json
-import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
-import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
+from evalab.providers.retry import RetryPolicy, TransientError, post_json, with_retries
 
 # Prix indicatifs en dollars par million de tokens (entrée, sortie). Servent à estimer, pas à facturer.
 GEMINI_PRIX = {
@@ -24,6 +24,8 @@ GEMINI_PRIX = {
     "gemini-3.5-flash": (0.50, 3.00),
 }
 VISION_OLLAMA = ("qwen3.5", "llava", "gemma3", "qwen2.5vl", "llama3.2-vision")
+# Erreurs passagères rapportées par claude -p (« API Error: 529 … », « Connection error », délai dépassé).
+ERREUR_PASSAGERE_CLAUDE = re.compile(r"API Error: (429|5\d\d)|connection error|timed out", re.IGNORECASE)
 
 
 class OllamaProvider:
@@ -35,7 +37,9 @@ class OllamaProvider:
         base_url: str = "http://127.0.0.1:11434",
         timeout: float = 300.0,
         transport: httpx.BaseTransport | None = None,
+        retry: RetryPolicy | None = None,
     ) -> None:
+        self._retry = retry or RetryPolicy()
         self.supports_images = self.supports_images_for(model)
         self._client = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
         self._model = model
@@ -76,19 +80,19 @@ class OllamaProvider:
         }
         if request.json_mode:
             body["format"] = "json"
-        t0 = time.perf_counter()
+        return with_retries(lambda: self._attempt(body), self._retry)
+
+    def _attempt(self, body: dict[str, Any]) -> ChatResponse:
+        data = post_json(self._client, "/api/chat", body, "ollama")
         try:
-            r = self._client.post("/api/chat", json=body)
-            r.raise_for_status()
-            data = r.json()
             text = data["message"]["content"]
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        except (KeyError, TypeError) as e:
             raise ProviderError(f"ollama : {type(e).__name__} {e}") from e
         return ChatResponse(
             text=text,
             input_tokens=data.get("prompt_eval_count", 0),
             output_tokens=data.get("eval_count", 0),
-            latency_ms=(time.perf_counter() - t0) * 1000,
+            truncated=data.get("done_reason") == "length",
         )
 
 
@@ -100,10 +104,8 @@ class GeminiProvider:
         self,
         model: str,
         timeout: float = 120.0,
-        retries: int = 3,
         transport: httpx.BaseTransport | None = None,
-        backoff: float = 2.0,
-        sleep: Callable[[float], None] = time.sleep,
+        retry: RetryPolicy | None = None,
     ) -> None:
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
@@ -114,9 +116,7 @@ class GeminiProvider:
             timeout=timeout,
             transport=transport,
         )
-        self._retries = retries
-        self._backoff = backoff
-        self._sleep = sleep
+        self._retry = retry or RetryPolicy()
         self._prix = GEMINI_PRIX.get(model, (0.0, 0.0))
         # Un nom figé (gemini-3.5-flash) désigne une version stable ; un alias (*-latest) change sans prévenir.
         self.version = model
@@ -139,8 +139,10 @@ class GeminiProvider:
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": config,
         }
-        t0 = time.perf_counter()
-        data = self._post(f"/models/{request.model}:generateContent", body)
+        path = f"/models/{request.model}:generateContent"
+        return with_retries(lambda: self._read(post_json(self._client, path, body, "gemini")), self._retry)
+
+    def _read(self, data: dict[str, Any]) -> ChatResponse:
         try:
             text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         except (KeyError, IndexError, TypeError, AttributeError) as e:
@@ -153,53 +155,12 @@ class GeminiProvider:
             else:
                 raise ProviderError(f"gemini : réponse sans texte ({raison})") from e
         usage = data.get("usageMetadata", {})
-        tin, tout = usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0)
+        tin = usage.get("promptTokenCount", 0)
+        # Les jetons de réflexion sont facturés au prix de la sortie.
+        tout = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
         cost = (tin * self._prix[0] + tout * self._prix[1]) / 1_000_000
-        return ChatResponse(text, tin, tout, cost, (time.perf_counter() - t0) * 1000)
-
-    def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        """Réessaie sur 429 et 5xx : attend ce que demande Retry-After (plafonné), sinon une durée
-        exponentielle ; abandonne proprement ensuite."""
-        for tentative in range(self._retries + 1):
-            attente = self._backoff**tentative if self._backoff else 0
-            try:
-                r = self._client.post(path, json=body)
-            except httpx.HTTPError as e:
-                if tentative == self._retries:
-                    raise ProviderError(f"gemini : {e}") from e
-            else:
-                if r.status_code < 400:
-                    try:
-                        result: dict[str, Any] = r.json()
-                    except ValueError as e:
-                        raise ProviderError(f"gemini : réponse non JSON {r.text[:200]}") from e
-                    return result
-                if r.status_code not in (429, 500, 502, 503, 504) or tentative == self._retries:
-                    raise ProviderError(f"gemini : HTTP {r.status_code} {r.text[:200]}")
-                demande = retry_after_seconds(r.headers.get("Retry-After"))
-                if demande is not None:
-                    attente = demande
-            self._sleep(attente)
-        raise ProviderError("gemini : tentatives épuisées")
-
-
-RETRY_AFTER_MAX = 60.0
-
-
-def retry_after_seconds(valeur: str | None) -> float | None:
-    """Attente demandée par l'en-tête Retry-After, en secondes, plafonnée à RETRY_AFTER_MAX.
-
-    Rend None si l'en-tête manque ou n'est pas un nombre de secondes (la forme date HTTP n'est pas suivie).
-    """
-    if valeur is None:
-        return None
-    try:
-        secondes = float(valeur)
-    except ValueError:
-        return None
-    if math.isnan(secondes) or secondes < 0:
-        return None
-    return min(secondes, RETRY_AFTER_MAX)
+        tronque = (data.get("candidates") or [{}])[0].get("finishReason") == "MAX_TOKENS"
+        return ChatResponse(text, tin, tout, cost, truncated=tronque)
 
 
 class ClaudeCliProvider:
@@ -208,16 +169,20 @@ class ClaudeCliProvider:
     name = "claude"
     supports_images = True
 
-    def __init__(self, model: str, timeout: float = 300.0) -> None:
+    def __init__(self, model: str, timeout: float = 300.0, retry: RetryPolicy | None = None) -> None:
         exe = shutil.which("claude")
         if not exe:
             raise ProviderError("commande claude introuvable")
         self._exe = exe
         self._timeout = timeout
+        self._retry = retry or RetryPolicy()
         # Préférer un identifiant complet (claude-haiku-4-5) à un alias (haiku), qui peut changer de modèle.
         self.version = model
 
     def generate(self, request: ChatRequest) -> ChatResponse:
+        return with_retries(lambda: self._attempt(request), self._retry)
+
+    def _attempt(self, request: ChatRequest) -> ChatResponse:
         env = subscription_env(os.environ)
         with tempfile.TemporaryDirectory() as tmp:
             # Le prompt système passe par un fichier : un retour à la ligne dans un argument casserait claude.CMD.
@@ -242,7 +207,6 @@ class ClaudeCliProvider:
                 str(fichier_systeme),
                 *outils,
             ]
-            t0 = time.perf_counter()
             try:
                 res = subprocess.run(
                     cmd,
@@ -256,7 +220,7 @@ class ClaudeCliProvider:
                     check=False,
                 )
             except subprocess.TimeoutExpired as e:
-                raise ProviderError("claude : délai dépassé") from e
+                raise TransientError("claude : délai dépassé") from e
             except OSError as e:
                 raise ProviderError(f"claude : lancement impossible {e}") from e
         try:
@@ -264,14 +228,16 @@ class ClaudeCliProvider:
         except json.JSONDecodeError as e:
             raise ProviderError(f"claude : code {res.returncode} {(res.stderr or res.stdout)[:200]}") from e
         if data.get("is_error"):
-            raise ProviderError(f"claude : {data.get('result', '')[:200]}")
+            message = f"claude : {data.get('result', '')[:200]}"
+            if ERREUR_PASSAGERE_CLAUDE.search(str(data.get("result", ""))):
+                raise TransientError(message)
+            raise ProviderError(message)
         usage = data.get("usage", {})
         return ChatResponse(
             text=data.get("result", ""),
             input_tokens=usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0),
             output_tokens=usage.get("output_tokens", 0),
             cost_usd=float(data.get("total_cost_usd", 0.0)),  # équivalent API, payé par l'abonnement
-            latency_ms=(time.perf_counter() - t0) * 1000,
         )
 
 

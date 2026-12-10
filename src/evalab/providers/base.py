@@ -9,6 +9,8 @@ from typing import Protocol
 class ProviderError(Exception):
     """Échec d'un appel (réseau, quota, réponse invalide). L'exécuteur le transforme en résultat « erreur »."""
 
+    attempts: int = 1  # tentatives faites avant d'abandonner (renseigné par la politique de réessai)
+
 
 @dataclass(frozen=True)
 class ChatRequest:
@@ -47,6 +49,8 @@ class ChatResponse:
     latency_ms: float = 0.0
     cached: bool = False
     meta: dict[str, str] = field(default_factory=dict)
+    truncated: bool = False  # réponse coupée par la limite de jetons (max_tokens)
+    attempts: int = 1  # tentatives faites, réessais compris (1 pour une réponse rejouée)
 
 
 class ChatProvider(Protocol):
