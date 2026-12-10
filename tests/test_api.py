@@ -200,5 +200,21 @@ def test_jeton_exige_pour_les_ecritures(
     assert protege.post("/api/reviews", json=review, headers=bon).status_code == 201
 
 
+def test_file_de_relecture_marque_le_hasard(client: TestClient) -> None:
+    file = client.get("/api/runs/last/review-queue", params={"n": 4}).json()
+    assert {i["sampling"] for i in file} >= {"random"}
+    item = next(i for i in file if i["sampling"] == "random")
+    review = {
+        "case_id": item["case"]["id"],
+        "response": item["response"],
+        "metric": item["case"]["metrics"][0],
+        "value": 1,
+        "reviewer": "ali",
+        "sampling": item["sampling"],
+    }
+    assert client.post("/api/reviews", json=review).status_code == 201
+    assert client.post("/api/reviews", json={**review, "sampling": "autre"}).status_code == 422
+
+
 def test_sans_jeton_les_ecritures_restent_libres(client: TestClient) -> None:
     assert client.post("/api/reviews", json=_relecture(client)).status_code == 201

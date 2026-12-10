@@ -78,6 +78,11 @@ MIGRATIONS: list[str] = [
       created_at TEXT NOT NULL, report TEXT NOT NULL
     );
     """,
+    # 4 : origine de la relecture dans la file. « random » = tirée au hasard (seule part qui mesure l'accord
+    # juge-humain sans biais), « priority » = désaccord ou juge seul, '' = choisie à la main ou ancienne.
+    """
+    ALTER TABLE reviews ADD COLUMN sampling TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -244,23 +249,36 @@ class Store:
             )
 
     def save_review(
-        self, case_id: str, response: str, metric: str, value: float, reviewer: str, note: str = ""
+        self,
+        case_id: str,
+        response: str,
+        metric: str,
+        value: float,
+        reviewer: str,
+        note: str = "",
+        sampling: str = "",
     ) -> None:
         with self._tx() as c:
             c.execute(
-                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at)"
-                " VALUES (?,?,?,?,?,?,?) ON CONFLICT (case_id, response, metric, reviewer)"
-                " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at",
-                (case_id, response, metric, value, reviewer, note, now()),
+                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at, sampling)"
+                " VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (case_id, response, metric, reviewer)"
+                " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at,"
+                " sampling=excluded.sampling",
+                (case_id, response, metric, value, reviewer, note, now(), sampling),
             )
 
-    def reviews_for_run(self, run_id: str) -> list[dict[str, Any]]:
-        """Relectures dont le texte correspond à une réponse de cette campagne (moyenne si plusieurs relecteurs)."""
+    def reviews_for_run(self, run_id: str, sampling: str | None = None) -> list[dict[str, Any]]:
+        """Relectures dont le texte correspond à une réponse de cette campagne (moyenne si plusieurs relecteurs).
+
+        `sampling="random"` ne garde que les relectures tirées au hasard : la base d'un kappa juge-humain
+        sans le biais de la file prioritaire.
+        """
+        filtre, params = ("", (run_id,)) if sampling is None else (" AND v.sampling = ?", (run_id, sampling))
         return self.query(
             "SELECT v.case_id, v.metric, AVG(v.value) AS value FROM reviews v"
             " JOIN results r ON r.case_id = v.case_id AND r.response = v.response"
-            " WHERE r.run_id = ? GROUP BY v.case_id, v.metric",
-            (run_id,),
+            f" WHERE r.run_id = ?{filtre} GROUP BY v.case_id, v.metric",
+            params,
         )
 
     def save_calibration(self, run_id: str, report: dict[str, Any]) -> str:

@@ -5,7 +5,7 @@ import json
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -38,6 +38,7 @@ class ReviewIn(BaseModel):
     value: float = Field(ge=0, le=1)
     reviewer: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=500)
+    sampling: Literal["", "random", "priority"] = ""  # origine dans la file, voir review.ReviewItem
 
 
 # Hôtes acceptés par défaut : l'API n'écoute qu'en local, un autre Host trahit un rebinding DNS.
@@ -142,7 +143,13 @@ def create_app(cfg: Config) -> FastAPI:
         judge = (store.run(rid) or {}).get("judge")
         items = pick_for_review(cases, reponses, load_rows(store, rid, cases), judge, deja, n)
         return [
-            {"case": i.case.model_dump(), "response": i.response, "reason": i.reason, "priority": i.priority}
+            {
+                "case": i.case.model_dump(),
+                "response": i.response,
+                "reason": i.reason,
+                "priority": i.priority,
+                "sampling": i.sampling,
+            }
             for i in items
         ]
 
@@ -157,7 +164,13 @@ def create_app(cfg: Config) -> FastAPI:
         ):
             raise HTTPException(404, f"aucune réponse enregistrée avec ce texte pour le cas {review.case_id}")
         store.save_review(
-            review.case_id, review.response, review.metric, review.value, review.reviewer, review.note
+            review.case_id,
+            review.response,
+            review.metric,
+            review.value,
+            review.reviewer,
+            review.note,
+            review.sampling,
         )
         return {"status": "ok"}
 

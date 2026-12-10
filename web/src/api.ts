@@ -116,11 +116,15 @@ export interface Calibration {
   };
 }
 
+// Origine d'une relecture : tirée au hasard (accord juge-humain sans biais), prioritaire, ou choisie à la main.
+export type Sampling = "" | "random" | "priority";
+
 export interface ReviewItem {
   case: CaseDetail["case"];
   response: string;
   reason: string;
   priority: number;
+  sampling: Sampling;
 }
 
 async function get<T>(url: string): Promise<T> {
@@ -138,7 +142,7 @@ export const api = {
   observability: () => get<{ groupes: TraceGroup[]; recents: (Span & { run_id: string; case_id: string })[] }>("/api/observability"),
   calibrations: () => get<Calibration[]>("/api/calibrations"),
   reviewQueue: (id: string, n = 10) => get<ReviewItem[]>(`/api/runs/${id}/review-queue?n=${n}`),
-  addReview: async (body: { case_id: string; response: string; metric: Metric; value: number; reviewer: string; note: string }) => {
+  addReview: async (body: { case_id: string; response: string; metric: Metric; value: number; reviewer: string; note: string; sampling: Sampling }) => {
     // Jeton de l'API (EVALAB_API_TOKEN côté serveur), à poser une fois dans la console :
     // localStorage.setItem("evalab_token", "...")
     const jeton = localStorage.getItem("evalab_token");

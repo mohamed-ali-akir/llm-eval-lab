@@ -1,12 +1,19 @@
 """Relecture humaine : choisir les réponses qui valent la peine d'être relues, et saisir les notes."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from random import Random
 
 from evalab.core.aggregate import ScoreRow
 from evalab.core.models import Case, Metric
 
 BOOLEENNES = {Metric.HALLUCINATION, Metric.SAFETY}
+
+
+PART_ALEATOIRE = 0.5
+GRAINE_RELECTURE = 0
+ECHANTILLON_ALEATOIRE = "random"  # valeur de reviews.sampling pour une relecture tirée au hasard
+ECHANTILLON_PRIORITAIRE = "priority"
 
 
 @dataclass(frozen=True)
@@ -15,25 +22,65 @@ class ReviewItem:
     response: str
     priority: float  # plus haut = plus utile à relire
     reason: str
+    random: bool = False  # tiré au hasard : seule cette part donne un kappa juge-humain sans biais
+
+    @property
+    def sampling(self) -> str:
+        return ECHANTILLON_ALEATOIRE if self.random else ECHANTILLON_PRIORITAIRE
 
 
 def pick_for_review(cases: list[Case], responses: dict[str, str], rows: list[ScoreRow], judge: str | None,
-                    already: set[tuple[str, str]], limit: int) -> list[ReviewItem]:  # fmt: skip
+                    already: set[tuple[str, str]], limit: int, random_share: float = PART_ALEATOIRE,
+                    seed: int = GRAINE_RELECTURE) -> list[ReviewItem]:  # fmt: skip
     """`already` contient les couples (cas, texte de réponse) déjà relus.
 
-    Priorise (apprentissage actif) : désaccords entre sources, puis notes que seul le juge a données.
-
-    Relire au hasard gaspille l'effort humain sur des cas évidents ; les désaccords sont là où le juge
-    peut se tromper, donc là où une note humaine apprend le plus.
+    Deux parts, alternées pour qu'une séance écourtée garde le mélange :
+    - prioritaire (apprentissage actif) : désaccords entre sources, puis notes que seul le juge a données ;
+      c'est là qu'une note humaine apprend le plus ;
+    - aléatoire (`random_share` des places, graine fixe), tirée parmi toutes les réponses non relues : la
+      part prioritaire ne contient que des cas difficiles, donc un kappa juge-humain calculé dessus seul
+      sous-estime l'accord réel. Ces cas portent `random=True`.
     """
+    if not 0 <= random_share <= 1:
+        raise ValueError("random_share doit être entre 0 et 1")
     par_cas: dict[str, list[ScoreRow]] = {}
     for r in rows:
         par_cas.setdefault(r.case_id, []).append(r)
+    eligibles = [c for c in cases if c.id in responses and (c.id, responses[c.id]) not in already]
+    # Permutation complète et reproductible : tout préfixe est un échantillon uniforme sans remise.
+    tirage = sorted(eligibles, key=lambda c: c.id)
+    Random(seed).shuffle(tirage)
+    n_aleatoire = min(round(limit * random_share), len(tirage))
+    pris = {c.id for c in tirage[:n_aleatoire]}
+    prioritaires = _prioritaires([c for c in eligibles if c.id not in pris], responses, par_cas, judge)
+    prioritaires = prioritaires[: limit - n_aleatoire]
+    # Places prioritaires restées vides : on prolonge le même préfixe. Un cas déjà prioritaire qui sort du
+    # tirage est marqué aléatoire lui aussi, sinon l'échantillon ne serait plus uniforme.
+    choisis = pris | {i.case.id for i in prioritaires}
+    n = n_aleatoire
+    while random_share > 0 and len(choisis) < limit and n < len(tirage):
+        pris.add(tirage[n].id)
+        choisis.add(tirage[n].id)
+        n += 1
+    prioritaires = [replace(i, random=True) if i.case.id in pris else i for i in prioritaires]
+    deja = {i.case.id for i in prioritaires}
+    hasard = [
+        ReviewItem(c, responses[c.id], 0.0, "tiré au hasard (mesure sans biais)", random=True)
+        for c in tirage[:n]
+        if c.id not in deja
+    ]
+    resultat: list[ReviewItem] = []
+    for i in range(max(len(prioritaires), len(hasard))):
+        resultat.extend(lst[i] for lst in (prioritaires, hasard) if i < len(lst))
+    return resultat[:limit]
+
+
+def _prioritaires(
+    cases: list[Case], responses: dict[str, str], par_cas: dict[str, list[ScoreRow]], judge: str | None
+) -> list[ReviewItem]:
     items: list[ReviewItem] = []
     for case in cases:
-        reponse = responses.get(case.id)
-        if reponse is None or (case.id, reponse) in already:
-            continue
+        reponse = responses[case.id]
         notes = par_cas.get(case.id, [])
         desaccords = [
             m
@@ -46,7 +93,7 @@ def pick_for_review(cases: list[Case], responses: dict[str, str], rows: list[Sco
         elif any(r.source == judge for r in notes) and not any(r.source == "exact" for r in notes):
             items.append(ReviewItem(case, reponse, 1.0, "noté par le juge seul"))
     items.sort(key=lambda i: (-i.priority, i.case.id))
-    return items[:limit]
+    return items
 
 
 def parse_answer(metric: Metric, text: str) -> float | None:

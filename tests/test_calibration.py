@@ -153,9 +153,10 @@ def test_priorite_aux_desaccords() -> None:
         ScoreRow("c3", "accuracy", 1.0, "judge:j"),
     ]
     reponses = {"c1": "a", "c2": "b", "c3": "c"}
-    items = pick_for_review(CASES, reponses, rows, "judge:j", set(), 10)
+    items = pick_for_review(CASES, reponses, rows, "judge:j", set(), 10, random_share=0)
     assert [(i.case.id, i.priority) for i in items] == [("c1", 2.0), ("c2", 1.0)]
-    assert pick_for_review(CASES, reponses, rows, "judge:j", {("c1", "a")}, 10)[0].case.id == "c2"
+    deja = {("c1", "a")}
+    assert pick_for_review(CASES, reponses, rows, "judge:j", deja, 10, random_share=0)[0].case.id == "c2"
 
 
 def test_saisie_humaine() -> None:
