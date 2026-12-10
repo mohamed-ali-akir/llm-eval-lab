@@ -139,6 +139,20 @@ evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relec
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 ```
 
+### Rapport d'audit livrable
+
+```bash
+evalab --mission acme audit-report last --out rapport.html   # écrit dans l'espace de la mission, rapports/
+```
+
+Un seul fichier HTML, sans aucune ressource externe (CSS en ligne, ni image, ni police, ni script),
+imprimable en PDF (`@media print`). Sections : résumé exécutif, périmètre et méthode, scores par métrique
+avec intervalle à 95 % et taille d'échantillon, red-teaming par catégorie (cas étiquetés
+`categorie:<nom>`), cas en échec avec la réponse citée (pseudonymisée, tronquée à 400 caractères), limites
+de la mesure, recommandations tirées des échecs, annexe de traçabilité (empreinte du jeu, prompt, juge,
+commits). Un score calculé sur moins de 30 cas est marqué « indicatif ». Même campagne, même HTML, à la
+date près. Mode de preuve : simulé (`tests/test_rapport_audit.py`).
+
 ### Chatbot du client par HTTP
 
 ```bash
