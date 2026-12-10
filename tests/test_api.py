@@ -23,7 +23,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         cli, ["run", "mock:ignorant", "-s", "hallucination", "-s", "factual", "--per-suite", "2"]
     )
     assert res.exit_code == 0, res.output
-    return TestClient(create_app(load_config(tmp_path)))
+    return TestClient(create_app(load_config(tmp_path)), base_url="http://localhost")
 
 
 def test_campagne_resume_et_cas(client: TestClient) -> None:

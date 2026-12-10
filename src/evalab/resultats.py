@@ -11,6 +11,7 @@ from typing import Any
 
 from evalab.core.models import Case, Metric
 from evalab.core.regression import compare
+from evalab.core.stats import mean_ci
 from evalab.regression import run_scores
 from evalab.reporting import run_summary, traces_summary
 from evalab.store.db import Store
@@ -55,7 +56,9 @@ def rapport(store: Store, cases: list[Case], prefixe: str = "campagne") -> str:
         "",
         f"{len(runs)} runs, {len({r['model'] for r in runs})} modèles, "
         f"{len({r['prompt_id'] for r in runs})} prompts, juge : {', '.join(juges)}. "
-        "Moyennes avec intervalle de confiance bootstrap à 95 % ; ↓ = plus bas vaut mieux.",
+        "Moyennes avec intervalle de confiance à 95 % (Wilson pour les notes binaires, bootstrap sinon) ; "
+        "↓ = plus bas vaut mieux. Les runs n'ont pas tous le même n (un modèle sans vision saute les images) : "
+        "pour classer les modèles, lire le tableau « cas communs ».",
         "",
         "## Scores par modèle et par prompt",
         "",
@@ -70,6 +73,28 @@ def rapport(store: Store, cases: list[Case], prefixe: str = "campagne") -> str:
             cellules.append(
                 "—" if x is None else f"{_pc(x['mean'])} [{_pc(x['low'])}–{_pc(x['high'])}] (n={x['n']})"
             )
+        lignes.append(f"| {r['provider']}:{r['model']} | {r['prompt_id']} | " + " | ".join(cellules) + " |")
+
+    notes = {r["id"]: run_scores(store, r["id"], cases) for r in runs}
+    lignes += [
+        "",
+        "## Sur les cas communs à tous les runs",
+        "",
+        "Seuls les couples (cas, métrique) notés dans chaque run comptent : la comparaison porte sur les mêmes questions.",
+        "",
+        "| Cible | Prompt | " + " | ".join(NOMS[m] for m in ORDRE) + " |",
+        "|---|---|" + "---|" * len(ORDRE),
+    ]
+    communs = set.intersection(*(set(n) for n in notes.values()))
+    for r in runs:
+        cellules = []
+        for m in ORDRE:
+            valeurs = [v for (cid, met), v in notes[r["id"]].items() if met == m and (cid, met) in communs]
+            if not valeurs:
+                cellules.append("—")
+                continue
+            bas, haut = mean_ci(valeurs)
+            cellules.append(f"{_pc(sum(valeurs) / len(valeurs))} [{_pc(bas)}–{_pc(haut)}] (n={len(valeurs)})")
         lignes.append(f"| {r['provider']}:{r['model']} | {r['prompt_id']} | " + " | ".join(cellules) + " |")
 
     suites = sorted({c.suite for c in cases})
@@ -92,7 +117,9 @@ def rapport(store: Store, cases: list[Case], prefixe: str = "campagne") -> str:
         "",
         "## Effet du prompt (comparaison appariée sur les mêmes cas)",
         "",
-        "Gain en points, positif = mieux, avec IC 95 % bootstrap apparié et p de McNemar exact.",
+        "Gain en points, positif = mieux, avec IC 95 % bootstrap apparié et p de McNemar exact. Ce tableau "
+        "contient de nombreux tests : à 5 %, environ un sur vingt sort « significatif » par hasard. Un effet "
+        "n'est établi que si p reste petit après correction (Holm) et si l'IC exclut 0.",
         "",
         "| Cible | De → à | Métrique | n | Gain | IC 95 % | Bascules −/+ | p |",
         "|---|---|---|---|---|---|---|---|",

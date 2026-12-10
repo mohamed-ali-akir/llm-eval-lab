@@ -61,3 +61,20 @@ def test_suite_de_regression_interrompue(
     with pytest.raises(type(exc)):
         run_suite(cfg, Store(cfg.db), GateConfig.from_raw(cfg.raw), CacheMode.REPLAY)
     assert _statuts(projet) == [attendu]
+
+
+def test_reference_refusee_si_erreurs() -> None:
+    gate = GateConfig.from_raw({})
+    run = regression.SuiteRun(
+        run_id="r",
+        cases=[],
+        judge_id="j",
+        prompt_version="v",
+        dataset_hash="h",
+        scores={},
+        summary={},
+        target_errors=0,
+        judge_errors=2,
+    )
+    with pytest.raises(regression.GateSetupError, match="2 du juge"):
+        regression.baseline_document(gate, run, "v1")

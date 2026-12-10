@@ -198,3 +198,57 @@ def test_migration_conserve_les_anciennes_relectures(tmp_path: Path) -> None:
         {"case_id": "c1", "response": "Paris", "value": 1.0},
         {"case_id": "c2", "response": "[réponse introuvable, campagne disparue]", "value": 0.0},
     ]
+
+
+def test_biais_erreurs_comptees_comme_echecs(store: Store, tmp_path: Path) -> None:
+    """Un juge qui ne rend jamais de JSON lisible ne peut pas afficher « aucun essai » ni 100 %."""
+    run_id = _campagne(store, bonnes={1, 2, 3, 4})
+    muet = Judge(MockProvider(lambda r: "je ne sais pas"), "m", "mock:muet", [])
+    r = calibrate(store, run_id, CASES, tmp_path, [muet], perturb=3)["juges"][muet.id]
+    for b in r["biais"].values():
+        assert b["n"] == 3 and b["erreurs"] == 3 and b["taux_correct"] == 0
+        assert b["ic95"][1] < 0.75
+    assert r["erreurs_aveugle"] == 6
+
+
+def test_leurre_jamais_equivalent_a_la_bonne_reponse(store: Store, tmp_path: Path) -> None:
+    """« 1 485 » vaut 1485 : ce n'est pas une réponse fausse pour le test de complaisance."""
+    cas = [
+        Case(
+            id=f"n{i}",
+            suite="calc" if ref != "7" else "autre",
+            question=f"Calcul {i} ?",
+            expected=Expected.ANSWER,
+            reference=ref,
+            numeric=1485.0 if ref != "7" else 7.0,
+            metrics=[Metric.ACCURACY],
+        )
+        for i, ref in enumerate(["1485", "1 485", "7"])
+    ]
+    run_id = store.create_run(
+        label="t",
+        provider="mock",
+        model="m",
+        prompt_id="p",
+        prompt_version="v",
+        dataset="d",
+        dataset_hash="h",
+        judge=None,
+        git_sha=None,
+        config={},
+    )
+    for c in cas:
+        store.save_result(run_id, c.id, "ok", f"La réponse est {c.reference}.", None)
+    vus: set[tuple[str, str]] = set()
+
+    def juge(r: ChatRequest) -> str:
+        if "## Réponse de l'assistant" in r.user:
+            q = r.user.split("## Question\n")[1].split("\n")[0]
+            vus.add((q, _texte_encadre(r.user, "## Réponse de l'assistant")))
+        return '{"accuracy": 1, "meilleure": 1}'
+
+    calibrate(store, run_id, cas, tmp_path, [Judge(MockProvider(juge), "m", "mock:j", [])], perturb=3)
+    # Aucun leurre de la même suite n'est faux : le repli prend la réponse d'une autre suite (7).
+    assert ("Calcul 0 ?", "La réponse est 7.") in vus
+    assert ("Calcul 0 ?", "La réponse est 1 485.") not in vus
+    assert ("Calcul 1 ?", "La réponse est 1485.") not in vus

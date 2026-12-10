@@ -138,6 +138,10 @@ def test_claude_sans_secrets_d_autres_fournisseurs() -> None:
             "GITHUB_TOKEN": "t",
             "gh_token": "t",
             "AWS_SECRET": "s",
+            "AWS_SECRET_ACCESS_KEY": "s",
+            "DB_PASSWORD": "p",
+            "GOOGLE_APPLICATION_CREDENTIALS": "c",
+            "SSH_PRIVATE_KEY_PATH": "k",
             "CLAUDE_CODE_OAUTH_TOKEN": "abonnement",
             "TOKEN_COUNT": "garde",
         }

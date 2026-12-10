@@ -286,7 +286,9 @@ VARIABLES_FACTURATION_API = (
 
 
 # Suffixes des secrets des autres services (GEMINI_API_KEY, GITHUB_TOKEN…) : claude -p n'en a pas besoin.
-SUFFIXES_SECRETS = ("_API_KEY", "_TOKEN", "_SECRET")
+SUFFIXES_SECRETS = ("_API_KEY", "_TOKEN", "_KEY")
+# Mots qui signalent un secret où qu'ils soient dans le nom (AWS_SECRET_ACCESS_KEY, DB_PASSWORD…).
+MOTS_SECRETS = ("SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE")
 # Seul secret utile à claude -p : le jeton OAuth de l'abonnement (claude setup-token).
 SECRETS_ABONNEMENT = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
 
@@ -298,6 +300,8 @@ def subscription_env(environ: Mapping[str, str]) -> dict[str, str]:
         majuscules = nom.upper()
         if majuscules in VARIABLES_FACTURATION_API:
             return False
-        return majuscules in SECRETS_ABONNEMENT or not majuscules.endswith(SUFFIXES_SECRETS)
+        if majuscules in SECRETS_ABONNEMENT:
+            return True
+        return not majuscules.endswith(SUFFIXES_SECRETS) and not any(m in majuscules for m in MOTS_SECRETS)
 
     return {k: v for k, v in environ.items() if garde(k)}

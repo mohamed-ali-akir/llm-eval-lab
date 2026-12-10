@@ -38,7 +38,7 @@ class ReviewIn(BaseModel):
 
 
 # Hôtes acceptés par défaut : l'API n'écoute qu'en local, un autre Host trahit un rebinding DNS.
-HOTES_PAR_DEFAUT = ("localhost", "127.0.0.1", "testserver")
+HOTES_PAR_DEFAUT = ("localhost", "127.0.0.1")
 
 
 def allowed_hosts(cfg: Config) -> list[str]:

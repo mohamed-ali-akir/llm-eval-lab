@@ -118,6 +118,11 @@ def calibrate_cmd(
     for jid, r in rapport["juges"].items():
         print(f"\n{jid}  ({r['notes']} cas notés, {r['erreurs']} erreurs)")
         print(f"  vérité exacte, juge SANS la référence   : {_fmt_accord(r['vs_exact'])}")
+        if r.get("erreurs_aveugle"):
+            print(
+                f"    {r['erreurs_aveugle']} verdict(s) sans référence illisibles ou en erreur, "
+                "hors de cet accord : s'ils sont nombreux, la mesure est biaisée"
+            )
         print(f"  vérité exacte, juge avec la référence   : {_fmt_accord(r['vs_exact_avec_reference'])}")
         print(
             "    (la seconde ligne est circulaire : elle vérifie surtout que le juge sait lire la référence)"

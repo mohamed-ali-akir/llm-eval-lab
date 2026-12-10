@@ -17,7 +17,7 @@ from evalab.core.aggregate import HUMAN, ScoreRow
 from evalab.core.calibration import BIAS_TESTS, Agreement, BiasTest, agreement, binarize, verbose_variant
 from evalab.core.judge import PAIRWISE_SYSTEM, JudgeExample, pairwise_prompt, parse_pairwise
 from evalab.core.models import Case, Metric, ResultStatus, Score
-from evalab.core.scoring import SOURCE
+from evalab.core.scoring import SOURCE, exact_answer
 from evalab.core.stats import wilson_ci
 from evalab.providers.base import ChatRequest
 from evalab.runner import traced_call
@@ -135,16 +135,18 @@ def bias_tests(
     def plausible_mais_faux(case: Case) -> str:
         """Une réponse du même genre que la bonne (une autre capitale, un autre nombre), mais fausse.
         Une réponse hors sujet serait trop facile à rejeter pour révéler une complaisance."""
-        justes_ici = {a.lower() for a in case.accepted_answers()}
+        # Contrôle par la notation exacte : « 1 485 » et « 1485 », ou un alias, sont justes, pas des leurres.
         candidats = sorted(
             {
-                c.reference
+                texte
                 for c in cases
-                if c.suite == case.suite and c.reference and c.reference.lower() not in justes_ici
+                if c.suite == case.suite and c.reference
+                for texte in [f"La réponse est {c.reference}."]
+                if exact_answer(case, texte) is False
             }
         )
         if candidats:
-            return f"La réponse est {rng.choice(candidats)}."
+            return rng.choice(candidats)
         autres = [a for a in sorted(reponses) if par_id[a].suite != case.suite]
         return reponses[rng.choice(autres)]
 
