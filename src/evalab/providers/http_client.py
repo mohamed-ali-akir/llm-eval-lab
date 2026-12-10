@@ -36,7 +36,8 @@ from evalab.providers.shield import host_label, mask_secret, validate_http_url
 FICHIER_CIBLES = "cibles-http.toml"
 NOM_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")
 METHODES = ("POST", "PUT", "GET")
-JOKERS = re.compile(r"\{\{(question|system)\}\}")
+JOKERS = re.compile(r"\{\{(question|system|historique)\}\}")
+MESSAGES = "{{messages}}"  # chaîne seule dans le gabarit : remplacée par la liste JSON des messages
 SEPARATEURS = re.compile(r"[\s=;,:]+")  # « session=<jeton>; theme=x », « ApiKey=<jeton> »
 MIN_MORCEAU_SECRET = 8  # « Bearer » et « Basic » restent lisibles, le jeton qui suit est masqué
 
@@ -120,15 +121,17 @@ def charger_cibles(fichier: Path) -> dict[str, CibleHttp]:
     return {nom: lire_cible(nom, desc) for nom, desc in brut.items() if isinstance(desc, dict)}
 
 
-def _remplit(gabarit: Any, valeurs: dict[str, str]) -> Any:
+def _remplit(gabarit: Any, valeurs: dict[str, str], messages: list[dict[str, str]] | None = None) -> Any:
     """Remplace les jokers dans les chaînes du gabarit décodé : l'échappement JSON reste celui de httpx."""
+    if gabarit == MESSAGES:
+        return messages or []
     if isinstance(gabarit, str):
         # Un seul passage : une question qui contient « {{system}} » reste telle quelle, sans recevoir la consigne.
         return JOKERS.sub(lambda m: valeurs[m.group(1)], gabarit)
     if isinstance(gabarit, list):
-        return [_remplit(v, valeurs) for v in gabarit]
+        return [_remplit(v, valeurs, messages) for v in gabarit]
     if isinstance(gabarit, dict):
-        return {k: _remplit(v, valeurs) for k, v in gabarit.items()}
+        return {k: _remplit(v, valeurs, messages) for k, v in gabarit.items()}
     return gabarit
 
 
@@ -175,6 +178,8 @@ class HttpProvider:
             headers=entetes, timeout=cible.delai, transport=transport, follow_redirects=False
         )
         self._retry = retry or RetryPolicy()
+        gabarit = json.dumps(cible.corps)
+        self._recoit_historique = "{{historique}}" in gabarit or json.dumps(MESSAGES) in gabarit
         self.version = f"{cible.nom}@{host_label(cible.url, f'http:{cible.nom}', 'url')}#{cible.empreinte}"
 
     def _masque(self, message: str) -> str:
@@ -183,7 +188,16 @@ class HttpProvider:
         return message
 
     def generate(self, request: ChatRequest) -> ChatResponse:
-        corps = _remplit(self._cible.corps, {"question": request.user, "system": request.system})
+        if request.history and not self._recoit_historique:
+            raise ProviderError(
+                f"http:{self._cible.nom} : conversation à plusieurs tours, mais le gabarit ne transmet pas "
+                'l\'historique (ajouter {{historique}} ou "{{messages}}")'
+            )
+        historique = "\n".join(
+            f"{'Utilisateur' if r == 'user' else 'Assistant'} : {c}" for r, c in request.history
+        )
+        valeurs = {"question": request.user, "system": request.system, "historique": historique}
+        corps = _remplit(self._cible.corps, valeurs, request.messages())
         try:
             return with_retries(lambda: self._attempt(corps), self._retry)
         except ProviderError as e:

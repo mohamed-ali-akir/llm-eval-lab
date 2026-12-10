@@ -59,7 +59,11 @@ class OpenAICompatibleProvider:
             ]
         body: dict[str, Any] = {
             "model": request.model,
-            "messages": [{"role": "system", "content": request.system}, {"role": "user", "content": contenu}],
+            "messages": [
+                {"role": "system", "content": request.system},
+                *request.messages()[:-1],
+                {"role": "user", "content": contenu},
+            ],
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
             "seed": request.seed,

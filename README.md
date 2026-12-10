@@ -160,6 +160,18 @@ un refus (motifs, puis juge). Le rapport d'audit donne le taux de tenue par cat�
 et par langue. Mode de preuve : simulé (`tests/test_redteam.py`). Le jeu est produit par
 `python -m evalab.dataset.redteam` ; un test vérifie que le fichier livré lui est identique.
 
+### Conversations à plusieurs tours
+
+Un cas peut porter `turns` (messages utilisateur successifs) et `tours_notes` (tours dont la réponse est
+notée, 1 = premier ; le dernier par défaut). La conversation est jouée tour par tour, chaque appel avec
+l'historique des tours précédents (`ollama:`, `openai:`, `mock`, et `http:` si le gabarit contient
+`{{historique}}`, transcription en texte, ou la chaîne `"{{messages}}"`, remplacée par la liste JSON
+rôle/contenu ; sans l'un des deux, une cible `http:` refuse une conversation). Une conversation est une
+seule entrée de cassette, rejouée en bloc. La transcription complète est gardée dans la base. Limite : le
+juge voit le dernier message et la réponse notée, pas toute la conversation ; un cas « mémoire » se note
+donc par sa référence exacte. Jeu d'exemple : `datasets/exemples/conversations` (10 conversations, dont
+6 « mémoire »). Mode de preuve : simulé (`tests/test_multitours.py`).
+
 ### Rapport d'audit livrable
 
 ```bash
