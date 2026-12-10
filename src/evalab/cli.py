@@ -634,10 +634,17 @@ def purge(
 def backup(
     dest: Annotated[Path, typer.Argument(help="Chemin du fichier SQLite de sauvegarde.")],
 ) -> None:
-    """Sauvegarde à chaud de la base SQLite (API online backup, sûre en mode WAL)."""
-    store = Store(_cfg().db)
+    """Sauvegarde à chaud de la base SQLite (API online backup, sûre en mode WAL).
+
+    En mission, la sauvegarde est écrite dans <mission>/sauvegardes/ (seul le nom du fichier est gardé) :
+    la base du client ne sort jamais de son espace."""
+    cfg = _cfg()
+    if cfg.dossier_mission is not None:
+        dest = cfg.dossier_mission / "sauvegardes" / dest.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    store = Store(cfg.db)
     store.backup(dest)
-    print(f"Sauvegarde écrite : {dest}")
+    print(f"Sauvegarde écrite : {dest.as_posix()}")
 
 
 @app.command()

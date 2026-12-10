@@ -105,6 +105,8 @@ def rapport_audit(
     if run is None:
         raise KeyError(run_id)
     masque = pseudo or (lambda t: t)
+    # Libellé et modèle sont saisis par l'auditeur : ils peuvent contenir le nom du client ou d'un contact.
+    run = {**run, "label": masque(run["label"]), "model": masque(run["model"])}
     resume = summarize(load_rows(store, run_id, cases), run["judge"])
     lignes = case_rows(store, run_id, cases)
     par_id = {c.id: c for c in cases}
@@ -115,8 +117,8 @@ def rapport_audit(
         Echec(
             ligne["case_id"],
             ligne["suite"],
-            masque(_tronque(ligne["question"])),
-            masque(_tronque(ligne["response"])),
+            _tronque(masque(ligne["question"])),
+            _tronque(masque(ligne["response"])),
             sorted(
                 m
                 for m, n in ligne["scores"].items()

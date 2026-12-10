@@ -6,7 +6,7 @@ from typing import Annotated, Any
 import typer
 
 from evalab.calibrate import calibrate, human_examples
-from evalab.config import load_config
+from evalab.config import Config, load_config
 from evalab.core.models import ResultStatus
 from evalab.dataset import store as dataset_store
 from evalab.providers.cache import CacheMode
@@ -17,6 +17,12 @@ from evalab.store.db import Store
 
 FICHIER_RELECTURES = "reviews.jsonl"  # dans cfg.dossier_exports (data/ du projet, ou la mission)
 RunRef = Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")]
+
+
+def _masque(cfg: Config, texte: str) -> str:
+    """En mission, un commentaire de relecture passe par la pseudonymisation : il part au juge (few-shot)."""
+    pseudo = cfg.pseudonymiseur()
+    return pseudo.texte(texte) if pseudo and texte else texte
 
 
 def review(
@@ -45,8 +51,9 @@ def review(
     for item in items:
         notes = ask_labels(item, input, print)
         note = input("  Commentaire (facultatif, sera montré au juge) > ").strip() if notes else ""
+        note, qui = _masque(cfg, note), _masque(cfg, reviewer)
         for metric, valeur in notes.items():
-            store.save_review(item.case.id, item.response, metric, valeur, reviewer, note, item.sampling)
+            store.save_review(item.case.id, item.response, metric, valeur, qui, note, item.sampling)
     print(
         f"Relectures enregistrées. Pense à `evalab labels export` pour les versionner dans {FICHIER_RELECTURES}."
     )
@@ -83,8 +90,8 @@ def labels_import() -> None:
             r["response"],
             r["metric"],
             r["value"],
-            r["reviewer"],
-            r.get("note", ""),
+            _masque(cfg, r["reviewer"]),
+            _masque(cfg, r.get("note", "")),
             r.get("sampling", ""),
         )
     print(f"{len(lignes)} relectures importées")
