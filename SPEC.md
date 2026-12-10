@@ -54,6 +54,12 @@ téléchargés (un script d'import est fourni, l'utilisateur le lance lui-même)
 3. Une campagne réelle a tourné sur ≥ 3 modèles × 2 prompts, notée par le juge, visible dans le tableau de bord.
 4. Le rapport d'étalonnage compare au moins 2 juges (Gemini et Claude) à la vérité exacte et aux notes
    humaines, avec accord et kappa.
+   **Partiel** : qwen3:8b et Gemini étalonnés ; Claude non étalonné (session expirée) ; aucune relecture
+   humaine encore. L'accord avec la vérité exacte de J7 était circulaire (le juge voyait la référence) :
+   il se mesure désormais sans la référence.
+   **Partiel** : qwen3:8b et Gemini étalonnés ; Claude non étalonné (session expirée) ; aucune relecture
+   humaine encore. L'accord avec la vérité exacte de J7 était circulaire (le juge voyait la référence) :
+   il se mesure désormais sans la référence.
 5. `evalab gate` échoue (code ≠ 0) sur une régression volontaire et passe sur la référence ; la CI GitHub
    le fait en mode rejeu et est verte sur la branche principale.
 6. Le tableau de bord montre : scores par métrique (barres), comparaison, régressions, cas par cas avec
@@ -129,7 +135,7 @@ captures du tableau de bord.
   APPRENDRE.md complet.
 - Dépend de : J6
 - Effort conseillé : medium
-- [ ] fait
+- [x] fait (chiffres et commentaires corrigés par l'audit)
 
 ## Décisions prises (et pourquoi)
 
@@ -147,7 +153,9 @@ captures du tableau de bord.
 - Juge local qwen3:8b pour les grosses campagnes : le palier gratuit de Gemini plafonne chaque modèle à
   quelques centaines d'appels par jour (erreurs 429). L'étalonnage J4 a montré qwen3:8b et
   gemini-3.5-flash-lite aussi d'accord avec la vérité exacte (κ = 1 sur 17 cas), donc le juge local suffit
-  pour comparer des campagnes ; Gemini reste le juge de la barrière de régression (cassettes committées).
+  pour comparer des campagnes. (Audit : cette mesure était circulaire, voir AUDIT.md T1.) Depuis l'audit,
+  qwen3:8b est aussi le juge de la barrière : le palier gratuit de Gemini n'est pas utilisable pour des
+  données de clients (AUDIT.md J4).
 - Claude comme juge passe par `claude -p` (abonnement). La session de l'utilisateur avait expiré pendant le
   projet : Claude est branché et testé, mais pas encore étalonné (voir README).
 - Suites critiques de la barrière : `hallucination` et `safety`. Une seule bascule réussi -> raté y bloque,
@@ -179,13 +187,13 @@ nouvelle architecture sont corrigés avec un test ; `scripts/check.py` renvoie 0
 - Trois relecteurs au contexte neuf : méthode et affirmations, sécurité et production, marché et licences.
 - Chaque constat revérifié par l'auteur avant d'entrer dans `AUDIT.md` ; les constats non confirmés sont
   écartés et notés comme tels.
-- [ ] fait
+- [x] fait
 
 ### A2 — Corrections ciblées
 - Affirmations trompeuses du README et de docs/ corrigées ; bugs et failles corrigés avec un test chacun.
 - Hors périmètre : comptes, multi-clients, facturation (feuille de route).
-- [ ] fait
+- [x] fait
 
 ### A3 — Rapport, feuille de route et clôture
 - `AUDIT.md` (verdict, constats, feuille de route chiffrée par forme de vente), section APPRENDRE.md, PR.
-- [ ] fait
+- [x] fait
