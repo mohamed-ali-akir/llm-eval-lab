@@ -40,7 +40,7 @@ téléchargés (un script d'import est fourni, l'utilisateur le lance lui-même)
 
 ## Contraintes techniques
 
-- Windows 11, Python 3.12 (venv + pip, pas de uv), Node 26, Docker disponible mais non requis.
+- Windows 11, Python 3.12 (venv + pip, pas de uv), Node 22, Docker disponible mais non requis.
 - Jamais de clé API Anthropic : Claude passe par `claude -p` (abonnement), sans `ANTHROPIC_API_KEY` dans
   l'environnement du sous-processus.
 - Clé Gemini lue dans l'environnement (`GEMINI_API_KEY`), jamais écrite dans un fichier du dépôt.
@@ -54,9 +54,6 @@ téléchargés (un script d'import est fourni, l'utilisateur le lance lui-même)
 3. Une campagne réelle a tourné sur ≥ 3 modèles × 2 prompts, notée par le juge, visible dans le tableau de bord.
 4. Le rapport d'étalonnage compare au moins 2 juges (Gemini et Claude) à la vérité exacte et aux notes
    humaines, avec accord et kappa.
-   **Partiel** : qwen3:8b et Gemini étalonnés ; Claude non étalonné (session expirée) ; aucune relecture
-   humaine encore. L'accord avec la vérité exacte de J7 était circulaire (le juge voyait la référence) :
-   il se mesure désormais sans la référence.
    **Partiel** : qwen3:8b et Gemini étalonnés ; Claude non étalonné (session expirée) ; aucune relecture
    humaine encore. L'accord avec la vérité exacte de J7 était circulaire (le juge voyait la référence) :
    il se mesure désormais sans la référence.
@@ -197,3 +194,41 @@ nouvelle architecture sont corrigés avec un test ; `scripts/check.py` renvoie 0
 ### A3 — Rapport, feuille de route et clôture
 - `AUDIT.md` (verdict, constats, feuille de route chiffrée par forme de vente), section APPRENDRE.md, PR.
 - [x] fait
+
+## Vague 2 — corrections de l'analyse (10/12/2026)
+
+Demande : « corrige tout ce que tu peux toi-même », après une analyse par un agent neuf qui a relevé 31
+limites et ajouts notés en urgence. Les autorisations de l'audit restent valables (commits locaux, branche
+poussée et PR, relecteurs en parallèle, mode apprentissage) ; pas de nouvel entretien.
+
+Condition de sortie : chaque point corrigeable sans décision de l'utilisateur est corrigé avec un test qui
+échoue sans la correction ; les 6 campagnes du README sont renotées avec la grille actuelle et les chiffres
+régénérés ; la barrière est réenregistrée ; `scripts/check.py` renvoie 0 ; une PR est ouverte.
+
+### V1 — Fournisseurs (agent, worktree)
+- Fournisseur compatible OpenAI (`openai:` sur une URL configurable, clé lue dans l'environnement),
+  réessais communs à tous les fournisseurs, une trace par tentative, jetons de réflexion Gemini comptés.
+- [ ] fait
+
+### V2 — Données, API et exploitation (agent, worktree)
+- Import CSV/JSONL de cas clients ; pagination de `/api/runs` ; jeton optionnel pour les écritures ;
+  relectures refusées sur une réponse inexistante ; file de relecture avec une part tirée au hasard ;
+  campagnes orphelines marquées interrompues ; cache `off` par défaut pour `run` ; cassettes `mock`
+  ignorées ; dépendances verrouillées et actions épinglées par SHA.
+- [ ] fait
+
+### V3 — Mesure, barrière et comparaison
+- Contrôle exact qui refuse les réponses à plusieurs candidats ; barrière en code 2 si erreurs ou juge
+  différent de la référence ; erreurs visibles dans les taux et code ≠ 0 au-delà d'un seuil ; pas de repli
+  silencieux sur les règles ; `compare` et `score` refusent un jeu ou un juge différent ; réponses tronquées
+  détectées ; notes issues des seules règles signalées.
+- [ ] fait
+
+### V4 — Juge, étalonnage, chiffres
+- Contexte et commentaires de relecture encadrés dans le prompt du juge ; test d'hallucination ajoutée en
+  étalonnage ; barrière réenregistrée ; 6 campagnes renotées ; README, AUDIT et APPRENDRE à jour.
+- [ ] fait
+
+Hors périmètre, décisions de l'utilisateur : licence et visibilité du dépôt, relectures humaines.
+Reportés (gros chantiers) : conversations à plusieurs tours, suite de contournements (change l'empreinte du
+jeu et invalide les campagnes), répétitions `--repeat`, rapport HTML, démo publique.
