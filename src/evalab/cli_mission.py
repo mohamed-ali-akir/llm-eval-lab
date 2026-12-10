@@ -1,0 +1,83 @@
+"""Commandes `evalab mission …` et activation de l'option globale `--mission`."""
+
+from datetime import UTC, datetime
+from typing import Annotated
+
+import typer
+
+from evalab.config import EspaceMission, activer_mission
+from evalab.mission import (
+    CONSERVATION_DEFAUT,
+    MissionError,
+    charger_mission,
+    dossier_missions,
+    init_mission,
+    purger_echues,
+    purger_mission,
+)
+
+mission_app = typer.Typer(help="Espaces de mission : les données d'un client, hors du dépôt.")
+
+
+def activer(nom: str | None) -> None:
+    """Appelée avant chaque commande : active la mission (et purge ses données échues), ou le projet."""
+    activer_mission(None)
+    if nom is None:
+        return
+    try:
+        mission = charger_mission(nom)
+    except MissionError as e:
+        print(f"ERREUR : {e}")
+        raise typer.Exit(2) from e
+    bilan = purger_echues(mission, datetime.now(UTC))
+    if bilan.campagnes or bilan.relectures or bilan.fichiers:
+        print(
+            f"Conservation ({mission.conservation_jours} j) : {bilan.campagnes} campagne(s), "
+            f"{bilan.relectures} relecture(s) et {bilan.fichiers} fichier(s) échus effacés."
+        )
+    activer_mission(EspaceMission(mission.nom, mission.db, mission.cassettes))
+
+
+@mission_app.command("init")
+def init(
+    nom: Annotated[str, typer.Argument(help="Nom du client : minuscules, chiffres, tirets.")],
+    conservation: Annotated[
+        int, typer.Option("--conservation-jours", help="Durée de conservation des données du client.")
+    ] = CONSERVATION_DEFAUT,
+) -> None:
+    """Crée l'espace d'une mission hors du dépôt ($EVALAB_MISSIONS, sinon ~/evalab-missions)."""
+    try:
+        mission = init_mission(nom, conservation_jours=conservation)
+    except MissionError as e:
+        print(f"ERREUR : {e}")
+        raise typer.Exit(2) from e
+    print(f"Mission {mission.nom} créée : {mission.dossier} (conservation {mission.conservation_jours} j)")
+
+
+@mission_app.command("purge")
+def purge(
+    nom: Annotated[str, typer.Argument(help="Nom de la mission à effacer entièrement.")],
+    oui: Annotated[bool, typer.Option("--yes", help="Confirme l'effacement définitif.")] = False,
+) -> None:
+    """Efface définitivement tout l'espace d'une mission (base, cassettes, rapports, jeux)."""
+    if not oui:
+        print("Effacement définitif : relancer avec --yes pour confirmer.")
+        raise typer.Exit(2)
+    try:
+        dossier = purger_mission(nom)
+    except MissionError as e:
+        print(f"ERREUR : {e}")
+        raise typer.Exit(2) from e
+    print(f"Mission {nom} effacée : {dossier}")
+
+
+@mission_app.command("list")
+def lister() -> None:
+    """Liste les missions existantes."""
+    parent = dossier_missions()
+    noms = sorted(p.parent.name for p in parent.glob("*/.evalab-mission")) if parent.exists() else []
+    print("\n".join(noms) if noms else f"Aucune mission dans {parent}.")
+
+
+def register(app: typer.Typer) -> None:
+    app.add_typer(mission_app, name="mission")

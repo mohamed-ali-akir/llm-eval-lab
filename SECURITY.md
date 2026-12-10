@@ -19,7 +19,8 @@ Si vous découvrez une faille de sécurité (fuite de secret, injection de promp
   - Les schémas d'URL distantes sont limités à `http://` et `https://`, et les redirections automatiques sont désactivées (`follow_redirects=False`).
 - **Conformité et conservation des données (RGPD)** :
   - `evalab purge --run <id> | --before YYYY-MM-DD | --reviews [--vacuum]` permet d'effacer campagnes, réponses, traces et relectures de la base SQLite.
-  - Ne committez jamais de cassettes contenant des données clients ou personnelles.
+  - Les données d'un client vivent dans un espace de mission hors du dépôt (`evalab mission init <client>`, puis `evalab --mission <client> …`) : création refusée dans un dépôt git, durée de conservation appliquée à chaque commande, `evalab mission purge <client> --yes` pour tout effacer.
+  - `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou `baselines/` est absent de `donnees-autorisees.txt` ou modifié : une cassette client ne peut pas être committée par mégarde.
 - **Chaîne CI** : permissions minimales (`contents: read`), GitHub Actions épinglées par SHA de commit, dépendances Python figées dans `requirements.lock` et npm figées dans `web/package-lock.json`.
 
 ## Recommandations pour un déploiement réseau

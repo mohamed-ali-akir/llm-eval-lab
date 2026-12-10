@@ -16,6 +16,7 @@ ETAPES: list[tuple[str, list[str], Path]] = [
     ("mypy", [PY, "-m", "mypy"], RACINE),
     ("frontières (import-linter)", [PY, "-m", "importlinter.cli", "lint-imports"], RACINE),
     ("pytest", [PY, "-m", "pytest"], RACINE),
+    ("données client hors git", [PY, "scripts/donnees_suivies.py"], RACINE),
     ("web typecheck", [NPM, "run", "typecheck"], RACINE / "web"),
     ("web tests", [NPM, "run", "test"], RACINE / "web"),
     ("web build", [NPM, "run", "build"], RACINE / "web"),

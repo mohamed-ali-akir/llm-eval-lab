@@ -167,6 +167,8 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._write_lock = threading.Lock()
+        self._toutes: list[sqlite3.Connection] = []  # pour tout fermer, fils de travail compris
+        self._toutes_lock = threading.Lock()
         self._migrate()
 
     def _migrate(self) -> None:
@@ -184,19 +186,26 @@ class Store:
     def conn(self) -> sqlite3.Connection:
         c: sqlite3.Connection | None = getattr(self._local, "conn", None)
         if c is None:
-            c = sqlite3.connect(self.path, timeout=30)
+            # check_same_thread=False : chaque connexion ne sert qu'à son fil, mais close() doit pouvoir
+            # fermer celles des fils de travail terminés (sinon le fichier reste verrouillé sous Windows).
+            c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA foreign_keys = ON")
             c.execute("PRAGMA journal_mode = WAL")
             self._local.conn = c
+            with self._toutes_lock:
+                self._toutes.append(c)
         return c
 
     def close(self) -> None:
-        """Ferme la connexion SQLite du fil courant (utile à l'arrêt de l'API et dans les tests)."""
-        c: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if c is not None:
-            c.close()
-            self._local.conn = None
+        """Ferme toutes les connexions ouvertes par ce Store, y compris celles des fils de travail.
+
+        À appeler quand plus aucun fil ne l'utilise (fin de commande, arrêt de l'API, tests)."""
+        with self._toutes_lock:
+            for c in self._toutes:
+                c.close()
+            self._toutes.clear()
+        self._local = threading.local()
 
     def backup(self, dest: Path) -> None:
         """Sauvegarde cohérente à chaud (API SQLite `backup`, sûre même en mode WAL)."""

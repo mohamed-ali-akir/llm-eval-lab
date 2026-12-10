@@ -17,3 +17,5 @@ web/dist/
 data/*.log
 cassettes/mock__*
 reports/
+missions/
+evalab-missions/

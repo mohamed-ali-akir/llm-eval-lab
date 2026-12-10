@@ -139,6 +139,21 @@ evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relec
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 ```
 
+### Mission client : ses données hors du dépôt
+
+```bash
+evalab mission init acme --conservation-jours 90   # crée ~/evalab-missions/acme (ou $EVALAB_MISSIONS/acme)
+evalab --mission acme run openai:gpt-4o-mini -j ollama:qwen3:8b
+evalab mission purge acme --yes                    # efface base, cassettes, rapports et jeux du client
+```
+
+Avec `--mission`, base SQLite et cassettes sont celles de l'espace du client, jamais celles du projet ;
+l'espace est refusé s'il se trouve dans un dépôt git, le juge est obligatoire (pas de notation par motifs
+seuls), et les données plus anciennes que la durée de conservation sont effacées au lancement de chaque
+commande. Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
+`baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
+(`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).
+
 Copiez [.env.example](.env.example) vers `.env` pour configurer les variables d'environnement. Si `EVALAB_API_TOKEN` est défini, `evalab serve` exige `Authorization: Bearer <jeton>` pour toute écriture (et aussi pour les lectures `/api/*` hors `/api/health` si `EVALAB_API_READ_AUTH=1`) ; le bouton **Jeton API** de la barre de navigation permet de le saisir directement dans l'interface. Voir [SECURITY.md](SECURITY.md) pour le modèle de menaces.
 
 Avec de vrais modèles :

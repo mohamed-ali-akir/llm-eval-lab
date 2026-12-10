@@ -1,0 +1,140 @@
+"""Espace de mission : un dossier par client, hors de tout dépôt git, qui contient toutes ses données.
+
+Base SQLite, cassettes, rapports et (plus tard) table de pseudonymisation d'un client vivent dans
+`<EVALAB_MISSIONS>/<client>/`. Le dossier porte un marqueur ; seul un dossier marqué peut être purgé.
+Les données plus anciennes que la durée de conservation sont effacées au lancement de chaque commande.
+"""
+
+import os
+import re
+import shutil
+import tomllib
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from evalab.store.db import Store
+
+MARQUEUR = ".evalab-mission"
+CONSERVATION_DEFAUT = 90
+_NOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+
+class MissionError(Exception):
+    """Mission invalide, introuvable ou refusée."""
+
+
+@dataclass(frozen=True)
+class Mission:
+    nom: str
+    dossier: Path
+    conservation_jours: int
+
+    @property
+    def db(self) -> Path:
+        return self.dossier / "evalab.db"
+
+    @property
+    def cassettes(self) -> Path:
+        return self.dossier / "cassettes"
+
+    @property
+    def rapports(self) -> Path:
+        return self.dossier / "rapports"
+
+    @property
+    def jeux(self) -> Path:
+        return self.dossier / "jeux"
+
+
+@dataclass(frozen=True)
+class BilanPurge:
+    campagnes: int
+    relectures: int
+    fichiers: int
+
+
+def dossier_missions() -> Path:
+    """Dossier parent des missions : $EVALAB_MISSIONS, sinon ~/evalab-missions."""
+    return Path(os.environ.get("EVALAB_MISSIONS") or Path.home() / "evalab-missions").resolve()
+
+
+def depot_git_englobant(chemin: Path) -> Path | None:
+    """Le premier dossier parent (ou le chemin lui-même) qui contient un `.git`, sinon None."""
+    courant = chemin.resolve()
+    for dossier in (courant, *courant.parents):
+        if (dossier / ".git").exists():
+            return dossier
+    return None
+
+
+def _verifier_nom(nom: str) -> None:
+    if not _NOM.match(nom):
+        raise MissionError(
+            f"nom de mission invalide « {nom} » : minuscules, chiffres et tirets, 40 caractères au plus"
+        )
+
+
+def init_mission(
+    nom: str, parent: Path | None = None, conservation_jours: int = CONSERVATION_DEFAUT
+) -> Mission:
+    _verifier_nom(nom)
+    if conservation_jours < 1:
+        raise MissionError("la durée de conservation doit être d'au moins 1 jour")
+    parent = (parent or dossier_missions()).resolve()
+    depot = depot_git_englobant(parent)
+    if depot is not None:
+        raise MissionError(
+            f"refus : {parent} est dans le dépôt git {depot} ; les données d'un client ne doivent jamais "
+            "pouvoir être committées. Choisis un dossier hors dépôt (variable EVALAB_MISSIONS)."
+        )
+    dossier = parent / nom
+    if dossier.exists():
+        raise MissionError(f"la mission {nom} existe déjà : {dossier}")
+    mission = Mission(nom, dossier, conservation_jours)
+    for sous in (mission.cassettes, mission.rapports, mission.jeux):
+        sous.mkdir(parents=True)
+    (dossier / MARQUEUR).write_text("evalab-mission\n", encoding="utf-8")
+    (dossier / "mission.toml").write_text(
+        f'nom = "{nom}"\nconservation_jours = {conservation_jours}\njuge_obligatoire = true\n',
+        encoding="utf-8",
+    )
+    return mission
+
+
+def charger_mission(nom: str, parent: Path | None = None) -> Mission:
+    _verifier_nom(nom)
+    dossier = (parent or dossier_missions()).resolve() / nom
+    if not (dossier / MARQUEUR).is_file():
+        raise MissionError(f"mission introuvable : {dossier} (lancer « evalab mission init {nom} »)")
+    if depot_git_englobant(dossier) is not None:
+        raise MissionError(f"refus : la mission {dossier} se trouve dans un dépôt git")
+    conf = tomllib.loads((dossier / "mission.toml").read_text(encoding="utf-8"))
+    return Mission(nom, dossier, int(conf.get("conservation_jours", CONSERVATION_DEFAUT)))
+
+
+def purger_mission(nom: str, parent: Path | None = None) -> Path:
+    """Efface tout le dossier de la mission. Refuse un dossier sans marqueur."""
+    mission = charger_mission(nom, parent)
+    shutil.rmtree(mission.dossier)
+    return mission.dossier
+
+
+def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
+    """Efface campagnes, relectures et fichiers plus anciens que la durée de conservation."""
+    limite = maintenant - timedelta(days=mission.conservation_jours)
+    campagnes = relectures = 0
+    if mission.db.exists():
+        store = Store(mission.db)
+        try:
+            campagnes = store.purge_before(limite.isoformat())
+            relectures = store.purge_reviews(limite.isoformat())
+        finally:
+            store.close()
+    fichiers = 0
+    for sous in (mission.cassettes, mission.rapports, mission.jeux):
+        for f in sous.rglob("*"):
+            if f.is_file() and f.stat().st_mtime < limite.timestamp():
+                f.unlink()
+                fichiers += 1
+    return BilanPurge(campagnes, relectures, fichiers)
