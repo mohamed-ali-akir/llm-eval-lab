@@ -14,6 +14,23 @@ class Config:
     prompts: Path
     cassettes: Path
     raw: dict[str, Any] = field(default_factory=dict)
+    mission: str | None = None  # mission active : base et cassettes sont alors les siennes
+
+
+@dataclass(frozen=True)
+class EspaceMission:
+    nom: str
+    db: Path
+    cassettes: Path
+
+
+_espace: EspaceMission | None = None
+
+
+def activer_mission(espace: EspaceMission | None) -> None:
+    """Toute configuration chargée ensuite lit et écrit dans l'espace de la mission (None : le projet)."""
+    global _espace
+    _espace = espace
 
 
 def load_config(root: Path | None = None) -> Config:
@@ -24,6 +41,16 @@ def load_config(root: Path | None = None) -> Config:
     def chemin(cle: str, defaut: str) -> Path:
         return root / str(raw.get(cle, defaut))
 
+    if _espace is not None:
+        return Config(
+            root,
+            _espace.db,
+            chemin("dataset", "datasets/v1"),
+            chemin("prompts", "prompts"),
+            _espace.cassettes,
+            raw,
+            _espace.nom,
+        )
     return Config(
         root,
         chemin("db", "data/evalab.db"),

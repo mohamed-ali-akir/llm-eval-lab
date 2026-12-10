@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 
-from evalab import __version__, cli_review
+from evalab import __version__, cli_mission, cli_review
 from evalab.calibrate import human_examples
 from evalab.config import Config, load_config, resolve_dataset
 from evalab.core.aggregate import summarize
@@ -30,6 +30,7 @@ app = typer.Typer(help="Évaluer des chatbots : jeux de questions, LLM juge, ré
 dataset_app = typer.Typer(help="Construire et inspecter le jeu de données.")
 app.add_typer(dataset_app, name="dataset")
 cli_review.register(app)
+cli_mission.register(app)
 
 
 def _cfg() -> Config:
@@ -47,8 +48,16 @@ def _git_sha(cfg: Config) -> str | None:
 
 
 @app.callback()
-def principal() -> None:
+def principal(
+    mission: Annotated[
+        str | None,
+        typer.Option(
+            "--mission", "-m", help="Mission client : base et cassettes dans son espace, hors dépôt."
+        ),
+    ] = None,
+) -> None:
     """Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité."""
+    cli_mission.activer(mission)
 
 
 @app.command()
@@ -156,6 +165,11 @@ def run(
 ) -> None:
     """Pose les questions à une cible et enregistre réponses et traces."""
     cfg = _cfg()
+    if cfg.mission and not judge:
+        print(
+            f"ERREUR : en mission ({cfg.mission}), le juge est obligatoire (--judge) : pas de notation par motifs seuls."
+        )
+        raise typer.Exit(2)
     dossier_jeu = _dataset_dir(cfg, dataset)
     provider_name, model = parse_target(target)
     system = load_prompt(cfg.prompts, prompt)
@@ -193,6 +207,7 @@ def run(
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, dataset_dir=dossier_jeu)
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
+    store.close()
     tentes = len(outcomes) - compte[ResultStatus.SKIPPED]
     _seuil_erreurs(compte[ResultStatus.ERROR] + judge_errors, tentes, max_errors)
 
