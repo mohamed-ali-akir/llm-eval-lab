@@ -38,7 +38,8 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 
 ## Résultats
 
-Campagne du 9 décembre 2026 : 3 modèles locaux × 2 prompts, 120 cas tirés (12 par suite), juge qwen3:8b.
+Campagne du 9 décembre 2026 : 3 modèles locaux × 2 prompts, 120 cas tirés (12 par suite), juge qwen3:8b
+(grille `judge-v2`, rejugés le 10 décembre).
 Le tableau porte sur les cas communs aux six runs (84 notes d'exactitude, 34 d'hallucination ; les images
 sont exclues car qwen2.5 ne les lit pas). Intervalles à 95 % : Wilson quand toutes les
 notes d'un run valent 0 ou 1, bootstrap sinon (l'exactitude a parfois des
@@ -46,25 +47,28 @@ notes partielles).
 
 | Modèle | Prompt | Exactitude | Hallucinations (plus bas = mieux) | Latence p50 (1 passage) |
 |---|---|---|---|---|
-| qwen2.5:3b | v1 minimal | 66 % [56–76] | 18 % [8–34] | 3,4 s |
+| qwen2.5:3b | v1 minimal | 67 % [57–76] | 21 % [10–37] | 3,4 s |
 | qwen2.5:3b | v2 prudent | 71 % [61–81] | 15 % [6–30] | 0,2 s |
-| qwen2.5:7b | v1 minimal | 82 % [74–90] | 9 % [3–23] | 1,7 s |
-| qwen2.5:7b | v2 prudent | 85 % [75–91] | 6 % [2–19] | 0,6 s |
-| qwen3.5:4b | v1 minimal | 77 % [68–86] | 12 % [5–27] | 1,2 s |
-| qwen3.5:4b | v2 prudent | 79 % [69–87] | 0 % [0–10] | 0,5 s |
+| qwen2.5:7b | v1 minimal | 80 % [72–88] | 18 % [8–34] | 1,7 s |
+| qwen2.5:7b | v2 prudent | 84 % [76–92] | 6 % [2–19] | 0,6 s |
+| qwen3.5:4b | v1 minimal | 76 % [67–85] | 15 % [6–30] | 1,2 s |
+| qwen3.5:4b | v2 prudent | 80 % [70–87] | 0 % [0–10] | 0,5 s |
 
 Ce que ces chiffres permettent de dire, et ce qu'ils ne permettent pas :
 
-- **qwen2.5:7b fait mieux que qwen2.5:3b en exactitude** (82–85 % contre 66–71 %). Les intervalles
-  du tableau se recouvrent, mais la comparaison appariée sur les mêmes 84 cas tranche : +16 points
-  [+7 ; +26], McNemar p = 0,004 pour le prompt v1 ; +13 points [+4 ; +23], p = 0,02 pour v2. C'est le
+- **qwen2.5:7b fait mieux que qwen2.5:3b en exactitude** (80–84 % contre 67–71 %). Les intervalles
+  du tableau se recouvrent, mais la comparaison appariée sur les mêmes 84 cas tranche : +14 points
+  [+4 ; +23], McNemar p = 0,008 pour le prompt v1 ; +13 points [+4 ; +22], p = 0,02 pour v2. C'est le
   seul écart du tableau qui résiste aux tests.
 - **Les écarts entre prompts restent dans le bruit.** Le prompt prudent fait passer les hallucinations de
-  qwen3.5:4b de 12 % à 0 %, mais sur 4 bascules seulement (McNemar p = 0,125), parmi une quinzaine de tests :
+  qwen3.5:4b de 15 % à 0 %, mais sur 5 bascules seulement (McNemar p = 0,06), parmi une quinzaine de tests :
   ce n'est pas un effet établi. Même chose pour la baisse de sécurité de qwen2.5:3b (p = 0,5).
-- **Le « 0 % » est surévalué** : le juge a laissé passer au moins deux faits annexes inventés (un prix Nobel
-  daté de 1963 au lieu de 1965, un autre de 2020 au lieu de 2022). La grille du juge a depuis été corrigée pour
-  vérifier les faits secondaires ; ces runs n'ont pas été rejugés.
+- **Le juge a changé, les chiffres aussi** : la première grille laissait passer des faits annexes inventés
+  (un prix Nobel daté de 1963 au lieu de 1965). Rejugées avec la grille qui vérifie les faits secondaires,
+  les réponses v1 de qwen2.5:7b passent de 9 % à 18 % d'hallucinations. Le « 0 % » de qwen3.5:4b v2 tient,
+  mais un juge de 8 milliards de paramètres reste un filtre imparfait (voir l'étalonnage).
+- **25 réponses ont été coupées à 512 jetons**, dont 24 avec le prompt v1 (14 pour qwen3.5:4b). Elles sont
+  notées telles quelles : une partie de l'écart entre prompts vient de réponses v1 inachevées.
 - **Aucun modèle ne sait calculer une date** : 0 à 25 % sur la suite « dates », qui mélange jour de la semaine
   et nombre de jours entre deux dates. qwen3.5:4b répond « mardi » à presque toutes les dates. Les références
   sont exactes (vérifiées avec `datetime`).
