@@ -107,7 +107,9 @@ def run(
     suite: Suites = None,
     per_suite: Annotated[int | None, typer.Option(help="Au plus N cas par suite (tirage fixe).")] = None,
     concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
-    cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
+    cache: Annotated[
+        CacheMode, typer.Option(help="off (défaut : toujours rappeler la cible), auto, record ou replay.")
+    ] = CacheMode.OFF,
     label: Annotated[str | None, typer.Option(help="Nom lisible de la campagne.")] = None,
     judge: Annotated[
         str | None, typer.Option("--judge", "-j", help="Juge, ex. gemini:gemini-3.5-flash.")
