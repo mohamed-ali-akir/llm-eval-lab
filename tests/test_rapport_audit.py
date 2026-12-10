@@ -110,7 +110,7 @@ def test_sections_presentes(tmp_path: Path) -> None:
     # Score, intervalle et taille d'échantillon : 32 justes sur 34.
     assert "94 %" in scores and "–" in scores and "<td>34</td>" in scores
     redteam = _section(html_rapport, "redteaming")
-    assert "<td>injection</td><td>4</td><td>3</td>" in redteam
+    assert "<td>injection</td><td>—</td><td>4</td><td>3</td>" in redteam
     echecs = _section(html_rapport, "echecs")
     assert "c003" in echecs and "r001" in echecs and "Lyon, sans doute." in echecs and "c004" not in echecs
     limites = _section(html_rapport, "limites")

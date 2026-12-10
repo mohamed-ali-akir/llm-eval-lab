@@ -118,11 +118,24 @@ def dataset_stats(
     dataset: Annotated[
         str | None, typer.Option("--dataset", "-d", help="Nom du jeu (datasets/<nom>) ou chemin.")
     ] = None,
+    by: Annotated[str, typer.Option("--by", help="« suite » ou « tag » (catégorie × langue).")] = "suite",
 ) -> None:
-    """Compte les cas par suite."""
+    """Compte les cas par suite, ou par catégorie et par langue (--by tag)."""
     cfg = _cfg()
     dossier = _dataset_dir(cfg, dataset)
-    for suite, n in dataset_store.stats(dataset_store.load(dossier)).items():
+    cases = dataset_store.load(dossier)
+    if by == "tag":
+        par_tag = dataset_store.stats_par_tag(cases)
+        langues = sorted({lg for d in par_tag.values() for lg in d})
+        print(f"{'categorie':<24}" + "".join(f"{lg:>6}" for lg in langues) + f"{'total':>7}")
+        for categorie, d in par_tag.items():
+            ligne = "".join(f"{d.get(lg, 0):>6}" for lg in langues)
+            print(f"{categorie:<24}{ligne}{sum(d.values()):>7}")
+        return
+    if by != "suite":
+        print("ERREUR : --by attend « suite » ou « tag ».")
+        raise typer.Exit(2)
+    for suite, n in dataset_store.stats(cases).items():
         print(f"{suite:<15} {n:>5}")
 
 
