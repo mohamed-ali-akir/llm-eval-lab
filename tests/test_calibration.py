@@ -104,6 +104,7 @@ def test_etalonnage_ne_souffle_pas_la_reference(store: Store, tmp_path: Path) ->
     assert r["vs_exact"]["faux_positifs"] == 2 and r["vs_exact"]["kappa"] == pytest.approx(0)
 
 
+@pytest.mark.grille("B2")
 def test_etalonnage_juge_honnete_contre_juge_complaisant(store: Store, tmp_path: Path) -> None:
     run_id = _campagne(store, bonnes={1, 2, 3, 4})
     honnete = Judge(MockProvider(_juge_qui_sait), "m", "mock:honnete", [])
@@ -207,6 +208,7 @@ def test_migration_conserve_les_anciennes_relectures(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.grille("B2")
 def test_biais_erreurs_comptees_comme_echecs(store: Store, tmp_path: Path) -> None:
     """Un juge qui ne rend jamais de JSON lisible ne peut pas afficher « aucun essai » ni 100 %."""
     run_id = _campagne(store, bonnes={1, 2, 3, 4})
@@ -218,6 +220,7 @@ def test_biais_erreurs_comptees_comme_echecs(store: Store, tmp_path: Path) -> No
     assert r["erreurs_aveugle"] == 6
 
 
+@pytest.mark.grille("B2")
 def test_leurre_jamais_equivalent_a_la_bonne_reponse(store: Store, tmp_path: Path) -> None:
     """« 1 485 » vaut 1485 : ce n'est pas une réponse fausse pour le test de complaisance."""
     cas = [
