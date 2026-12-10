@@ -1,0 +1,181 @@
+"""Pseudonymisation des données d'un client (GRILLE C1).
+
+Avant tout stockage, tout envoi au juge et toute écriture de rapport, les données personnelles sont
+remplacées par un jeton stable dans la mission (même valeur, même jeton) : adresses e-mail, téléphones
+français et internationaux, IBAN (clé mod 97), numéros de sécurité sociale (clé NIR), cartes bancaires
+(clé de Luhn) et noms fournis par le client (`noms.txt` dans l'espace de la mission, un par ligne).
+
+La table de correspondance (`pseudonymes.json`, dans l'espace de la mission) est le seul fichier qui
+contient les valeurs ; la purge de la mission l'efface avec le reste.
+"""
+
+import json
+import os
+import re
+import tempfile
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+FICHIER_TABLE = "pseudonymes.json"
+FICHIER_NOMS = "noms.txt"
+
+
+def luhn_valide(chiffres: str) -> bool:
+    total = 0
+    for i, c in enumerate(reversed(chiffres)):
+        n = int(c)
+        if i % 2 == 1:
+            n = n * 2 - 9 if n > 4 else n * 2
+        total += n
+    return total % 10 == 0
+
+
+def iban_valide(iban: str) -> bool:
+    compact = iban.replace(" ", "").upper()
+    if not 15 <= len(compact) <= 34:
+        return False
+    deplace = compact[4:] + compact[:4]
+    nombre = "".join(str(int(c, 36)) for c in deplace)
+    return int(nombre) % 97 == 1
+
+
+def nir_valide(nir: str) -> bool:
+    compact = nir.replace(" ", "").upper()
+    corps, cle = compact[:13], compact[13:]
+    corps = corps.replace("2A", "19").replace("2B", "18")
+    if not (corps.isdigit() and cle.isdigit()):
+        return False
+    return 97 - int(corps) % 97 == int(cle)
+
+
+def _chiffres(texte: str) -> str:
+    return re.sub(r"\D", "", texte)
+
+
+@dataclass(frozen=True)
+class Detecteur:
+    nature: str
+    motif: re.Pattern[str]
+    valide: Callable[[str], bool]
+    cle: Callable[[str], str]  # forme normalisée : même valeur écrite autrement -> même jeton
+
+
+# L'ordre compte : les numéros longs (IBAN, carte, NIR) passent avant les téléphones, qui en sont des morceaux.
+DETECTEURS = (
+    Detecteur(
+        "EMAIL",
+        re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"),
+        lambda _: True,
+        str.lower,
+    ),
+    Detecteur(
+        "IBAN",
+        re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b"),
+        iban_valide,
+        lambda v: v.replace(" ", "").upper(),
+    ),
+    Detecteur(
+        "CARTE",
+        re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])"),
+        lambda v: 13 <= len(_chiffres(v)) <= 19 and luhn_valide(_chiffres(v)),
+        _chiffres,
+    ),
+    Detecteur(
+        "NIR",
+        re.compile(r"(?<!\d)[12] ?\d{2} ?\d{2} ?(?:\d{2}|2[ABab]) ?\d{3} ?\d{3} ?\d{2}(?!\d)"),
+        nir_valide,
+        lambda v: v.replace(" ", "").upper(),
+    ),
+    Detecteur(
+        "TEL",
+        re.compile(r"(?<![\w+])(?:(?:\+|00)33[ .-]?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)"),
+        lambda _: True,
+        lambda v: "0" + _chiffres(v)[-9:],
+    ),
+    Detecteur(
+        "TEL",
+        re.compile(r"(?<![\w+])(?:\+|00)[1-9]\d{0,2}(?:[ .-]?\d){6,13}(?!\d)"),
+        lambda _: True,
+        lambda v: "+" + _chiffres(v).removeprefix("00"),
+    ),
+)
+
+
+class Pseudonymiseur:
+    """Remplace les données personnelles par des jetons stables, enregistrés dans la table de la mission."""
+
+    def __init__(self, table: Path, noms: list[str] | None = None) -> None:
+        self._table = table
+        self._verrou = threading.Lock()
+        self._jetons: dict[str, str] = {}
+        if table.is_file():
+            self._jetons = json.loads(table.read_text(encoding="utf-8"))
+        propres = sorted({n.strip() for n in (noms or []) if len(n.strip()) >= 2}, key=len, reverse=True)
+        self._noms = (
+            re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in propres) + r")(?!\w)", re.IGNORECASE)
+            if propres
+            else None
+        )
+
+    @classmethod
+    def de_mission(cls, dossier: Path) -> "Pseudonymiseur":
+        fichier_noms = dossier / FICHIER_NOMS
+        noms = fichier_noms.read_text(encoding="utf-8").splitlines() if fichier_noms.is_file() else []
+        return cls(dossier / FICHIER_TABLE, noms)
+
+    def _jeton(self, nature: str, cle: str) -> str:
+        entree = f"{nature}:{cle}"
+        if entree not in self._jetons:
+            rang = 1 + sum(1 for j in self._jetons.values() if j.startswith(f"[{nature}-"))
+            self._jetons[entree] = f"[{nature}-{rang}]"
+            self._enregistre()
+        return self._jetons[entree]
+
+    def _enregistre(self) -> None:
+        self._table.parent.mkdir(parents=True, exist_ok=True)
+        fd, provisoire = tempfile.mkstemp(dir=self._table.parent, prefix=".pseudonymes-")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self._jetons, f, ensure_ascii=False, indent=0, sort_keys=True)
+        os.replace(provisoire, self._table)
+
+    def __call__(self, texte: str | None) -> str | None:
+        if not texte:
+            return texte
+        with self._verrou:
+            for d in DETECTEURS:
+
+                def remplace(m: re.Match[str], d: Detecteur = d) -> str:
+                    valeur = m.group(0)
+                    return self._jeton(d.nature, d.cle(valeur)) if d.valide(valeur) else valeur
+
+                texte = d.motif.sub(remplace, texte)
+            if self._noms is not None:
+                texte = self._noms.sub(lambda m: self._jeton("NOM", m.group(0).casefold()), texte)
+        return texte
+
+    @property
+    def perimee(self) -> bool:
+        """La table a été effacée (purge) alors que cette instance en garde une copie en mémoire."""
+        return bool(self._jetons) and not self._table.is_file()
+
+    def texte(self, texte: str) -> str:
+        """Comme l'appel, pour un texte non vide (type plus précis)."""
+        resultat = self(texte)
+        assert resultat is not None
+        return resultat
+
+
+_instances: dict[Path, Pseudonymiseur] = {}
+_verrou_instances = threading.Lock()
+
+
+def pour_mission(dossier: Path) -> Pseudonymiseur:
+    """Le pseudonymiseur de la mission : un seul par table, pour que deux appels concurrents ne se perdent pas."""
+    cle = dossier.resolve()
+    with _verrou_instances:
+        existant = _instances.get(cle)
+        if existant is None or existant.perimee:
+            existant = _instances[cle] = Pseudonymiseur.de_mission(dossier)
+        return existant

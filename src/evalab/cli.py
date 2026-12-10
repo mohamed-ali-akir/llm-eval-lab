@@ -132,6 +132,17 @@ def dataset_import(
         raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
     try:
         cases = importer.parse_cases(fichier, name)
+        if (pseudo := cfg.pseudonymiseur()) is not None:
+            cases = [
+                c.model_copy(
+                    update={
+                        "question": pseudo(c.question),
+                        "reference": pseudo(c.reference),
+                        "context": pseudo(c.context),
+                    }
+                )
+                for c in cases
+            ]
         empreinte = importer.write_dataset(cases, dossier, fichier.name, force)
     except (importer.ImportInvalide, FileExistsError) as e:
         print(f"Import refusé : {e}")
@@ -180,7 +191,9 @@ def run(
     provider_name, model = parse_target(target)
     system = load_prompt(cfg.prompts, prompt)
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
-    provider = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http)
+    provider = make_provider(
+        provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()
+    )
     store = Store(cfg.db)
     run_id = store.create_run(
         label=label or f"{target}+{prompt}",
@@ -254,7 +267,9 @@ def resume(
         model = str(run_row["model"])
         prompt_id = str(run_row["prompt_id"])
         system = load_prompt(cfg.prompts, prompt_id)
-        provider = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http)
+        provider = make_provider(
+            provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()
+        )
         store.finish_run(run_id, "running")
         print(
             f"Reprise de {run_id} : {len(remaining)} cas restant(s) sur {len(all_cases)} "
@@ -303,7 +318,10 @@ def _make_judge(
         exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
         examples = human_examples(store, dataset_store.load(dataset_dir or cfg.dataset), fewshot, exclude)
     return Judge(
-        make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http), model, spec, examples
+        make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()),
+        model,
+        spec,
+        examples,
     )
 
 

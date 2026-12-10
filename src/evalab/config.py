@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from evalab.pseudo import Pseudonymiseur, pour_mission
+
 
 @dataclass(frozen=True)
 class Config:
@@ -18,6 +20,15 @@ class Config:
     jeux: Path | None = None  # où `dataset import` écrit (défaut : <root>/datasets)
     baselines: Path | None = None  # références de la barrière (défaut : <root>/baselines)
     exports: Path | None = None  # fichiers exportés, ex. relectures (défaut : <root>/data)
+
+    @property
+    def dossier_mission(self) -> Path | None:
+        return self.jeux.parent if self.mission and self.jeux else None
+
+    def pseudonymiseur(self) -> Pseudonymiseur | None:
+        """En mission, toute donnée du client est pseudonymisée avant stockage (GRILLE C1)."""
+        dossier = self.dossier_mission
+        return pour_mission(dossier) if dossier else None
 
     @property
     def cibles_http(self) -> Path:
