@@ -117,7 +117,14 @@ def calibrate_cmd(
     juges = []
     for spec in judge:
         provider_name, model = parse_target(spec)
-        juges.append(Judge(make_provider(provider_name, model, cfg.cassettes, cache), model, spec, exemples))
+        juges.append(
+            Judge(
+                make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http),
+                model,
+                spec,
+                exemples,
+            )
+        )
     rapport = calibrate(store, run_id, cases, cfg.dataset, juges, perturb, concurrency)
     print(f"\nÉTALONNAGE de {run_id} (relectures humaines correspondantes : {rapport['humain']})")
     for jid, r in rapport["juges"].items():

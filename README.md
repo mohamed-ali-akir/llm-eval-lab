@@ -139,6 +139,21 @@ evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relec
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 ```
 
+### Chatbot du client par HTTP
+
+```bash
+cp cibles-http.example.toml cibles-http.toml        # ou dans l'espace de la mission ; ignoré par git
+export CHATBOT_CLIENT_JETON="Bearer …"              # les en-têtes nomment une variable, jamais la valeur
+evalab run http:support -j ollama:qwen3:8b
+```
+
+La cible `http:<nom>` décrit l'URL, la méthode, le gabarit JSON du corps (`{{question}}`, `{{system}}`), le
+chemin JSON du texte de la réponse et le délai. Les réessais suivent `Retry-After` ; une erreur HTTP, un
+délai dépassé, une redirection ou un chemin JSON absent mettent le cas en erreur, et un cas en erreur n'est
+jamais noté. Seuls les schémas `http(s)` sont acceptés, sans identifiants dans l'URL ; une valeur d'en-tête
+écrite en clair est refusée. Mode de preuve : simulé (`tests/test_http_provider.py`, `httpx.MockTransport`) ;
+pas encore essayé contre le chatbot réel d'un client.
+
 ### Mission client : ses données hors du dépôt
 
 ```bash

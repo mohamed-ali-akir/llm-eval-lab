@@ -1,0 +1,12 @@
+# Copier en cibles-http.toml (ignoré par git), ou dans l'espace de la mission : ~/evalab-missions/<client>/.
+# Cible : evalab run http:support -j ollama:qwen3:8b
+[http.support]
+url = "https://chatbot.client.example/api/chat"   # http(s) seulement, aucune redirection suivie
+methode = "POST"                                  # POST, PUT ou GET
+corps = '{"message": "{{question}}", "contexte": "{{system}}"}'
+chemin = "reponse.texte"                          # chemin JSON du texte (indices permis : choix.0.texte)
+delai = 30                                        # secondes ; dépassé = cas en erreur, jamais noté
+
+[http.support.entetes]
+# Valeur = NOM d'une variable d'environnement, jamais le secret lui-même (refusé sinon).
+Authorization = "CHATBOT_CLIENT_JETON"

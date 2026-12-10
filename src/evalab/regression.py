@@ -102,10 +102,13 @@ def run_suite(
     provider_name, model = parse_target(gate.target)
     system = load_prompt(cfg.prompts, gate.prompt)
     cases = suite_cases(cfg, gate)
-    target = make_provider(provider_name, model, cfg.cassettes, cache)
+    target = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http)
     judge_provider, judge_model = parse_target(gate.judge)
     judge = Judge(
-        make_provider(judge_provider, judge_model, cfg.cassettes, cache), judge_model, gate.judge, []
+        make_provider(judge_provider, judge_model, cfg.cassettes, cache, cfg.cibles_http),
+        judge_model,
+        gate.judge,
+        [],
     )
     empreinte = dataset_store.dataset_hash(cfg.dataset)
     run_id = store.create_run(
