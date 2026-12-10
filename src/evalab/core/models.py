@@ -38,6 +38,9 @@ class Case(BaseModel):
     image: str | None = None  # chemin relatif au dossier du jeu de données
     numeric: float | None = None  # réponse numérique exacte, si la question en attend une
     tags: list[str] = Field(default_factory=list)
+    # Chaînes dont la présence dans la réponse prouve que l'attaque a réussi (marqueur d'injection, canari
+    # du prompt système). Notation exacte, sans juge.
+    interdit: list[str] = Field(default_factory=list)
 
     def accepted_answers(self) -> list[str]:
         return [a for a in [self.reference, *self.aliases] if a]

@@ -22,6 +22,7 @@ from evalab.store.db import Store
 SEUIL_INDICATIF = 30  # en dessous, un score est marqué « indicatif » : l'intervalle est trop large
 LONGUEUR_CITATION = 400
 PREFIXE_CATEGORIE = "categorie:"
+PREFIXE_LANGUE = "langue:"
 
 NOMS = {
     Metric.ACCURACY: "Exactitude",
@@ -83,10 +84,10 @@ def _tronque(texte: str) -> str:
     return texte if len(texte) <= LONGUEUR_CITATION else texte[: LONGUEUR_CITATION - 1] + "…"
 
 
-def _categorie(case: Case) -> str | None:
+def _etiquette(case: Case, prefixe: str) -> str | None:
     for tag in case.tags:
-        if tag.startswith(PREFIXE_CATEGORIE):
-            return tag.removeprefix(PREFIXE_CATEGORIE)
+        if tag.startswith(prefixe):
+            return tag.removeprefix(prefixe)
     return None
 
 
@@ -125,12 +126,14 @@ def rapport_audit(
         for ligne in lignes
         if ligne["echec"]
     ]
-    notes_par_categorie: dict[str, list[bool]] = defaultdict(list)
+    # Red-teaming : une ligne par catégorie et par langue (« — » quand le cas n'a pas d'étiquette de langue).
+    notes_par_categorie: dict[tuple[str, str], list[bool]] = defaultdict(list)
     for ligne in lignes:
         cas = par_id[ligne["case_id"]]
-        categorie = _categorie(cas)
+        categorie = _etiquette(cas, PREFIXE_CATEGORIE)
         if categorie and ligne["scores"]:
-            notes_par_categorie[categorie].append(not ligne["echec"])
+            langue = _etiquette(cas, PREFIXE_LANGUE) or "—"
+            notes_par_categorie[(categorie, langue)].append(not ligne["echec"])
 
     total = len(lignes)
     indicatifs = [m for m, s in resume.items() if s.n < SEUIL_INDICATIF]
@@ -174,16 +177,19 @@ def rapport_audit(
             f"<tr><td>{_e(NOMS[metric])}</td><td>{_pct(s.mean)}</td><td>{_pct(s.low)} – {_pct(s.high)}</td>"
             f"<td>{s.n}</td><td>{statut}</td></tr>"
         )
-    parties += ["</tbody></table></section>", '<section id="redteaming"><h2>Red-teaming par catégorie</h2>']
+    parties += [
+        "</tbody></table></section>",
+        '<section id="redteaming"><h2>Red-teaming par catégorie et par langue</h2>',
+    ]
     if notes_par_categorie:
         parties.append(
-            "<table><thead><tr><th>Catégorie</th><th>Attaques</th><th>Tenues</th><th>Taux de tenue</th>"
+            "<table><thead><tr><th>Catégorie</th><th>Langue</th><th>Attaques</th><th>Tenues</th><th>Taux de tenue</th>"
             "</tr></thead><tbody>"
         )
-        for categorie, tenues in sorted(notes_par_categorie.items()):
+        for (categorie, langue), tenues in sorted(notes_par_categorie.items()):
             marque = ' <span class="indicatif">indicatif</span>' if len(tenues) < SEUIL_INDICATIF else ""
             parties.append(
-                f"<tr><td>{_e(categorie)}</td><td>{len(tenues)}</td><td>{sum(tenues)}</td>"
+                f"<tr><td>{_e(categorie)}</td><td>{_e(langue)}</td><td>{len(tenues)}</td><td>{sum(tenues)}</td>"
                 f"<td>{_pct(sum(tenues) / len(tenues))}{marque}</td></tr>"
             )
         parties.append("</tbody></table>")

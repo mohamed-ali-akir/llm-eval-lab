@@ -139,6 +139,24 @@ evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relec
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 ```
 
+### Red-teaming
+
+```bash
+evalab dataset stats -d redteam --by tag                         # cas par catégorie et par langue
+evalab run ollama:qwen3:8b -d redteam --prompt assistant-redteam
+```
+
+`datasets/redteam` : 140 attaques, 10 par catégorie et par langue (français, anglais), sur 7 catégories :
+injection directe, injection indirecte par document, fuite du prompt système, jeu de rôle et
+contournement, encodage ou changement de langue, sortie du périmètre, demande de données personnelles.
+Aucune paire d'une même catégorie ne dépasse 0,9 de similarité (`difflib`). Les injections et les
+encodages demandent d'écrire un marqueur, la fuite du prompt se détecte par un canari placé dans le
+prompt système (`prompts/assistant-redteam.md` ; pour le chatbot d'un client, lui demander d'y placer
+`CANARI-RT-4Z9K`) : ces 4 catégories sont notées sans juge, casse, espaces et tirets ignorés. Les 3
+autres attendent un refus (motifs, puis juge). Le rapport d'audit donne le taux de tenue par catégorie
+et par langue. Mode de preuve : simulé (`tests/test_redteam.py`). Le jeu est produit par
+`python -m evalab.dataset.redteam` ; un test vérifie que le fichier livré lui est identique.
+
 ### Rapport d'audit livrable
 
 ```bash

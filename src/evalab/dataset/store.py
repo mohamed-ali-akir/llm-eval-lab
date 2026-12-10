@@ -46,6 +46,18 @@ def dataset_hash(dossier: Path) -> str:
     return h.hexdigest()[:12]
 
 
+def stats_par_tag(cases: list[Case]) -> dict[str, dict[str, int]]:
+    """categorie -> langue -> nombre de cas, d'après les étiquettes « categorie:… » et « langue:… »."""
+    compte: dict[str, dict[str, int]] = {}
+    for c in cases:
+        valeurs = dict(t.split(":", 1) for t in c.tags if ":" in t)
+        if "categorie" in valeurs:
+            par_langue = compte.setdefault(valeurs["categorie"], {})
+            langue = valeurs.get("langue", "?")
+            par_langue[langue] = par_langue.get(langue, 0) + 1
+    return dict(sorted(compte.items()))
+
+
 def stats(cases: list[Case]) -> dict[str, int]:
     compte = Counter(c.suite for c in cases)
     compte["total"] = len(cases)
