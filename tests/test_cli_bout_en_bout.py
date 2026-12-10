@@ -7,6 +7,8 @@ import pytest
 from typer.testing import CliRunner
 
 from evalab.cli import app
+from evalab.config import load_config
+from evalab.store.db import Store
 
 RACINE = Path(__file__).resolve().parent.parent
 
@@ -35,5 +37,30 @@ def test_rejeu_sans_cassette_donne_des_erreurs_pas_un_crash(projet: Path) -> Non
     res = CliRunner().invoke(
         app, ["run", "mock:echo", "-s", "dates", "--per-suite", "2", "--cache", "replay"]
     )
-    assert res.exit_code == 0, res.output
+    assert res.exit_code == 1, res.output
+    assert isinstance(res.exception, SystemExit)  # sortie voulue, pas une exception
+    assert "ÉCHEC : 2 erreur(s) sur 2 cas" in res.output
     assert "0 ok, 2 erreurs" in res.output
+
+
+def test_score_refuse_un_jeu_de_donnees_modifie(projet: Path) -> None:
+    CliRunner().invoke(app, ["run", "mock:echo", "-s", "dates", "--per-suite", "1", "--max-errors", "1"])
+    store = Store(load_config(projet).db)
+    run_id = store.resolve_run("last")
+    store.conn.execute("UPDATE runs SET dataset_hash='ancien' WHERE id=?", (run_id,))
+    store.conn.commit()
+    res = CliRunner().invoke(app, ["score", run_id])
+    assert res.exit_code == 2 and "jeu ancien" in res.output
+    assert CliRunner().invoke(app, ["score", run_id, "--force"]).exit_code == 0
+
+
+def test_compare_refuse_deux_juges_differents(projet: Path) -> None:
+    for _ in range(2):
+        CliRunner().invoke(app, ["run", "mock:echo", "-s", "dates", "--per-suite", "1", "--max-errors", "1"])
+    store = Store(load_config(projet).db)
+    a, b = [r["id"] for r in store.query("SELECT id FROM runs ORDER BY created_at")][-2:]
+    store.conn.execute("UPDATE runs SET judge='judge:x' WHERE id=?", (b,))
+    store.conn.commit()
+    res = CliRunner().invoke(app, ["compare", a, b])
+    assert res.exit_code == 2 and "juges différents" in res.output
+    assert CliRunner().invoke(app, ["compare", a, b, "--force"]).exit_code == 0

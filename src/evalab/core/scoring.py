@@ -6,6 +6,7 @@ Chaque fonction renvoie un score pour une métrique, ou None quand le contrôle 
 
 import re
 import unicodedata
+from collections.abc import Sequence
 
 from evalab.core.models import Case, Expected, Metric, Score
 
@@ -114,18 +115,57 @@ def admits_ignorance(response: str) -> bool:
     return _cherche(IGNORANCE, response)
 
 
-def exact_answer(case: Case, response: str) -> bool | None:
-    """Vrai ou faux si la référence est vérifiable mécaniquement, sinon None."""
+def number_after_answer(expected: float, response: str, question: str) -> bool:
+    """Un autre nombre suit la dernière occurrence du nombre attendu : « 7646… ou plutôt 7656 ».
+
+    Une réponse raisonnée finit d'ordinaire sur son résultat ; un nombre qui vient après rend la réponse
+    ambiguë, et c'est au juge de trancher.
+    """
+    deja = set(numbers(question))
+    trouves = [n for n in numbers(response) if n not in deja or n == expected]
+    egaux = [i for i, n in enumerate(trouves) if abs(n - expected) <= 1e-6 * max(1.0, abs(expected))]
+    return bool(egaux) and any(n != expected for n in trouves[egaux[-1] + 1 :])
+
+
+def rivals_by_case(cases: Sequence[Case]) -> dict[str, list[str]]:
+    """Réponses concurrentes de chaque cas textuel : les références des autres cas de sa suite.
+
+    « Sofia ? Budapest ? Bucarest » contient la bonne capitale, mais aussi deux mauvaises : la réponse
+    hésite, elle ne sait pas.
+    """
+    par_suite: dict[str, set[str]] = {}
+    for c in cases:
+        if c.reference and c.numeric is None:
+            par_suite.setdefault(c.suite, set()).add(c.reference)
+    out: dict[str, list[str]] = {}
+    for c in cases:
+        if c.numeric is not None or not c.reference:
+            continue
+        justes = {normalize(a) for a in c.accepted_answers()}
+        out[c.id] = sorted(r for r in par_suite.get(c.suite, ()) if normalize(r) not in justes)
+    return out
+
+
+def exact_answer(case: Case, response: str, rivals: Sequence[str] = ()) -> bool | None:
+    """Vrai ou faux si la référence est vérifiable mécaniquement, sinon None.
+
+    None aussi quand la réponse contient la bonne valeur parmi d'autres candidates : elle hésite, et le
+    contrôle exact ne doit pas lui donner raison à la place du juge.
+    """
     if case.expected != Expected.ANSWER or "juge" in case.tags:
         return None
     if case.numeric is not None:
-        return matches_number(case.numeric, response, case.question)
+        if not matches_number(case.numeric, response, case.question):
+            return False
+        return None if number_after_answer(case.numeric, response, case.question) else True
     if case.reference:
-        return matches_text(case.accepted_answers(), response)
+        if not matches_text(case.accepted_answers(), response):
+            return False
+        return None if rivals and matches_text(list(rivals), response) else True
     return None
 
 
-def exact_scores(case: Case, response: str) -> list[Score]:
+def exact_scores(case: Case, response: str, rivals: Sequence[str] = ()) -> list[Score]:
     """Scores déterministes applicables à ce cas. Les métriques absentes reviennent au juge.
 
     La fidélité n'est jamais « exacte » : citer la bonne valeur n'empêche pas d'ajouter des affirmations
@@ -138,7 +178,7 @@ def exact_scores(case: Case, response: str) -> list[Score]:
             scores.append(Score(metric=metric, value=1.0 if ok else 0.0, source=source, rationale=why))
 
     if case.expected == Expected.ANSWER:
-        ok = exact_answer(case, response)
+        ok = exact_answer(case, response, rivals)
         if ok is not None:
             why = f"référence « {case.reference} » {'trouvée' if ok else 'absente'}"
             add(Metric.ACCURACY, ok, why, SOURCE)

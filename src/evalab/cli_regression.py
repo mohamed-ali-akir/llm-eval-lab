@@ -1,6 +1,6 @@
 """Commandes de comparaison et de barrière de régression : `evalab compare` et `evalab gate`."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -64,6 +64,20 @@ def print_comparison(cmp: Comparison, label_a: str, label_b: str) -> None:
             typer.echo(f"  {case_id:<24} {metric}")
 
 
+def incomparable(a: dict[str, Any], b: dict[str, Any], dataset_hash: str) -> list[str]:
+    """Ce qui empêche de lire l'écart entre deux campagnes comme un effet du modèle ou du prompt."""
+    ecarts = []
+    if a.get("dataset_hash") != b.get("dataset_hash"):
+        ecarts.append(f"jeux de données différents ({a.get('dataset_hash')} et {b.get('dataset_hash')})")
+    elif a.get("dataset_hash") != dataset_hash:
+        ecarts.append(
+            f"les deux campagnes ont tourné sur un autre jeu ({a.get('dataset_hash')}) que l'actuel"
+        )
+    if a.get("judge") != b.get("judge"):
+        ecarts.append(f"juges différents ({a.get('judge') or 'aucun'} et {b.get('judge') or 'aucun'})")
+    return ecarts
+
+
 def print_decision(decision: GateDecision) -> None:
     if decision.passed:
         typer.echo("\nBARRIÈRE : OK, aucune régression au-delà des seuils.")
@@ -78,6 +92,9 @@ def register(app: typer.Typer) -> None:
     def compare_cmd(
         run_a: Annotated[str, typer.Argument(help="Campagne de référence (identifiant, préfixe, last).")],
         run_b: Annotated[str, typer.Argument(help="Campagne candidate.")],
+        force: Annotated[
+            bool, typer.Option(help="Comparer même avec des jeux de données ou des juges différents.")
+        ] = False,
     ) -> None:
         """Compare deux campagnes sur leurs cas communs : différence appariée, McNemar, bascules."""
         cfg = load_config()
@@ -86,11 +103,24 @@ def register(app: typer.Typer) -> None:
         suites = {c.id: c.suite for c in cases}
         notes = []
         labels = []
+        runs = []
         for ref in (run_a, run_b):
             run_id = store.resolve_run(ref)
             run = store.run(run_id) or {}
+            runs.append(run)
             notes.append(run_scores(store, run_id, cases))
             labels.append(f"{run.get('label')} [{run_id}]")
+        ecarts = incomparable(runs[0], runs[1], dataset_store.dataset_hash(cfg.dataset))
+        if ecarts and not force:
+            for e in ecarts:
+                typer.echo(f"ERREUR : {e}", err=True)
+            typer.echo(
+                "Ces deux campagnes ne mesurent pas la même chose ; --force pour comparer quand même.",
+                err=True,
+            )
+            raise typer.Exit(2)
+        for e in ecarts:
+            typer.echo(f"ATTENTION : {e}")
         print_comparison(compare(notes[0], notes[1], suites), labels[0], labels[1])
 
     @app.command("gate")

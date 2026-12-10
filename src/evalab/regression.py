@@ -13,6 +13,7 @@ from evalab.config import Config
 from evalab.core.aggregate import final_scores, summarize
 from evalab.core.models import Case, ResultStatus
 from evalab.core.regression import GateThresholds, Key
+from evalab.core.scoring import rivals_by_case
 from evalab.core.selection import select_cases
 from evalab.dataset import store as dataset_store
 from evalab.prompts import load_prompt
@@ -121,7 +122,8 @@ def run_suite(
     )
     with store.closing_on_error(run_id):
         outcomes = execute(store, run_id, cases, target, model, system, cfg.dataset, concurrency)
-        rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency)
+        rivals = rivals_by_case(dataset_store.load(cfg.dataset))
+        rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency, rivals=rivals)
     store.finish_run(run_id)
     manquantes = store.query(
         "SELECT DISTINCT kind, provider, model FROM spans WHERE run_id=? AND status='error' AND error LIKE ?",
@@ -159,11 +161,7 @@ def baseline_path(cfg: Config, name: str) -> Path:
 
 def baseline_document(gate: GateConfig, run: SuiteRun, dataset: str) -> dict[str, Any]:
     """Contenu de la référence : tout ce qu'il faut pour comparer sans la base SQLite (la CI ne l'a pas)."""
-    if run.target_errors or run.judge_errors:
-        raise GateSetupError(
-            f"référence refusée : {run.target_errors} erreur(s) de la cible et {run.judge_errors} du juge. "
-            "Une référence incomplète ferait passer pour régression ou progrès de simples cas manquants."
-        )
+    ensure_complete(run, "référence refusée")
     scores: dict[str, dict[str, float]] = {}
     for (case_id, metric), value in sorted(run.scores.items()):
         scores.setdefault(case_id, {})[metric] = value
@@ -210,8 +208,24 @@ def baseline_scores(doc: dict[str, Any]) -> dict[Key, float]:
     }
 
 
+def ensure_complete(run: SuiteRun, quoi: str) -> None:
+    """Une erreur de la cible ou du juge laisse un cas sans note : ce n'est ni une régression ni un progrès,
+    c'est une mesure incomplète (code 2), à relancer."""
+    if run.target_errors or run.judge_errors:
+        raise GateSetupError(
+            f"{quoi} : {run.target_errors} erreur(s) de la cible et {run.judge_errors} du juge. Une mesure "
+            "incomplète ferait passer pour régression ou progrès de simples cas manquants : relance la barrière."
+        )
+
+
 def check_compatible(doc: dict[str, Any], run: SuiteRun) -> None:
-    """Refuse de comparer si la référence ne porte pas sur les mêmes questions."""
+    """Refuse de comparer si la référence ne porte pas sur les mêmes questions ou n'a pas le même juge."""
+    ensure_complete(run, "comparaison impossible")
+    if doc["config"].get("judge") != run.judge_id:
+        raise GateSetupError(
+            f"le juge diffère de celui de la référence ({doc['config'].get('judge')} contre {run.judge_id}) : "
+            "deux juges ne notent pas pareil. Garde le juge de evalab.toml, ou mets la référence à jour."
+        )
     if doc["dataset"]["hash"] != run.dataset_hash:
         raise GateSetupError(
             f"le jeu de données a changé (référence {doc['dataset']['hash']}, actuel {run.dataset_hash}) : "

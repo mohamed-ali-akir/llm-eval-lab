@@ -32,11 +32,15 @@ class ScoreRow:
 
 
 def final_scores(rows: list[ScoreRow], judge: str | None) -> dict[tuple[str, str], ScoreRow]:
-    """Pour chaque (cas, métrique), garde la note de la source la plus fiable."""
+    """Pour chaque (cas, métrique), garde la note de la source la plus fiable.
+
+    Avec un juge désigné, les règles à motifs ne servent plus : elles ne rempliraient que les cas où le juge
+    a échoué, et la campagne mélangerait alors deux instruments sans le dire. Le cas reste non noté.
+    """
     best: dict[tuple[str, str], ScoreRow] = {}
     for r in rows:
         rang = source_rank(r.source, judge)
-        if rang == 99:
+        if rang == 99 or (judge and rang == 3):
             continue
         cle = (r.case_id, r.metric)
         if cle not in best or rang < source_rank(best[cle].source, judge):
