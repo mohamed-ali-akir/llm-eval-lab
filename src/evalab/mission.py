@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE
 from evalab.store.db import Store
 
 MARQUEUR = ".evalab-mission"
@@ -144,6 +145,11 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
         finally:
             store.close()
     fichiers = 0
+    # Table de correspondance et noms du client : données personnelles en clair, même durée de conservation.
+    for personnel in (mission.dossier / FICHIER_TABLE, mission.dossier / FICHIER_NOMS):
+        if personnel.is_file() and personnel.stat().st_mtime < limite.timestamp():
+            personnel.unlink()
+            fichiers += 1
     for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
             if f.is_file() and f.stat().st_mtime < limite.timestamp():

@@ -47,6 +47,13 @@ def _git_sha(cfg: Config) -> str | None:
     return res.stdout.strip() or None
 
 
+def _hors_mission(cfg: Config, commande: str, raison: str) -> None:
+    """Refuse une commande qui n'a pas de sens dans l'espace d'un client."""
+    if cfg.mission:
+        print(f"ERREUR : « {commande} » est refusée en mission ({cfg.mission}) : {raison}.")
+        raise typer.Exit(2)
+
+
 def _juge_exige_en_mission(cfg: Config, judge: str | None) -> None:
     """En mission, toute notation passe par un juge : pas de notation par motifs seuls."""
     if cfg.mission and not judge:
@@ -80,6 +87,7 @@ def version() -> None:
 def dataset_build() -> None:
     """Génère le jeu de données (déterministe) dans le dossier configuré."""
     cfg = _cfg()
+    _hors_mission(cfg, "dataset build", "elle réécrit le jeu de données du projet")
     cases = dataset_store.build(cfg.dataset)
     print(f"{len(cases)} cas écrits dans {cfg.dataset} (empreinte {dataset_store.dataset_hash(cfg.dataset)})")
 
@@ -137,6 +145,7 @@ def dataset_import(
                 c.model_copy(
                     update={
                         "question": pseudo(c.question),
+                        "aliases": [pseudo.texte(a) for a in c.aliases],
                         "reference": pseudo(c.reference),
                         "context": pseudo(c.context),
                     }
@@ -586,6 +595,7 @@ def demo() -> None:
     from evalab.demo import seed_demo
 
     cfg = _cfg()
+    _hors_mission(cfg, "demo", "elle note des campagnes de démonstration sans juge")
     runs_demo = seed_demo(cfg)
     print("Démo hors ligne prête :")
     print(f"  - v1 prudent vs régression : evalab compare {runs_demo.v1_ok} {runs_demo.v1_degraded}")

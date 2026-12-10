@@ -175,7 +175,8 @@ commande. Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `
 juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97), numéros de sécurité
 sociale (clé NIR), cartes bancaires (clé de Luhn) et les noms listés par le client dans `noms.txt` (un par
 ligne, dans l'espace de la mission). La table de correspondance `pseudonymes.json` est le seul fichier qui
-garde les valeurs ; `mission purge` l'efface. Limite : la détection est par motifs ; un nom absent de
+garde les valeurs ; elle et `noms.txt` suivent la durée de conservation de la mission (effacés à échéance), et
+`mission purge` les efface. `dataset build` et `demo` sont refusés en mission. Limite : la détection est par motifs ; un nom absent de
 `noms.txt` ou une donnée écrite autrement (adresse postale, numéro de client) passe en clair. Mode de
 preuve : simulé (`tests/test_pseudonymisation.py`, corpus canari de bout en bout, fournisseur `mock`).
 

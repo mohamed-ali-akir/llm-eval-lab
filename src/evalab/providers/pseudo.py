@@ -27,4 +27,8 @@ class PseudoProvider:
             propre = ProviderError(self._pseudo.texte(str(e)))
             propre.attempts = e.attempts
             raise propre from None
-        return replace(reponse, text=self._pseudo.texte(reponse.text))
+        return replace(
+            reponse,
+            text=self._pseudo.texte(reponse.text),
+            meta={k: self._pseudo.texte(v) for k, v in reponse.meta.items()},
+        )
