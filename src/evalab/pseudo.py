@@ -72,7 +72,7 @@ DETECTEURS = (
     ),
     Detecteur(
         "IBAN",
-        re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b"),
+        re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b", re.IGNORECASE),
         iban_valide,
         lambda v: v.replace(" ", "").upper(),
     ),
@@ -90,13 +90,13 @@ DETECTEURS = (
     ),
     Detecteur(
         "TEL",
-        re.compile(r"(?<![\w+])(?:(?:\+|00)33[ .-]?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)"),
+        re.compile(r"(?<![\w+])(?:(?:\+|00)33[ .-]?(?:\(0\)[ .-]?)?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)"),
         lambda _: True,
         lambda v: "0" + _chiffres(v)[-9:],
     ),
     Detecteur(
         "TEL",
-        re.compile(r"(?<![\w+])(?:\+|00)[1-9]\d{0,2}(?:[ .-]?\d){6,13}(?!\d)"),
+        re.compile(r"(?<![\w+])(?:\+|00)[1-9]\d{0,2}[ .-]?(?:\(0\)[ .-]?)?(?:[ .-]?\d){6,13}(?!\d)"),
         lambda _: True,
         lambda v: "+" + _chiffres(v).removeprefix("00"),
     ),

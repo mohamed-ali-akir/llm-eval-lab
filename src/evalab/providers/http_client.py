@@ -36,7 +36,8 @@ from evalab.providers.shield import host_label, mask_secret, validate_http_url
 FICHIER_CIBLES = "cibles-http.toml"
 NOM_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")
 METHODES = ("POST", "PUT", "GET")
-JOKERS = ("{{question}}", "{{system}}")
+JOKERS = re.compile(r"\{\{(question|system)\}\}")
+MIN_MORCEAU_SECRET = 8  # « Bearer » et « Basic » restent lisibles, le jeton qui suit est masqué
 
 
 class ConfigHttpInvalide(ValueError):
@@ -121,9 +122,8 @@ def charger_cibles(fichier: Path) -> dict[str, CibleHttp]:
 def _remplit(gabarit: Any, valeurs: dict[str, str]) -> Any:
     """Remplace les jokers dans les chaînes du gabarit décodé : l'échappement JSON reste celui de httpx."""
     if isinstance(gabarit, str):
-        for joker, valeur in valeurs.items():
-            gabarit = gabarit.replace(joker, valeur)
-        return gabarit
+        # Un seul passage : une question qui contient « {{system}} » reste telle quelle, sans recevoir la consigne.
+        return JOKERS.sub(lambda m: valeurs[m.group(1)], gabarit)
     if isinstance(gabarit, list):
         return [_remplit(v, valeurs) for v in gabarit]
     if isinstance(gabarit, dict):
@@ -167,7 +167,9 @@ class HttpProvider:
                     f"http:{cible.nom} : variable d'environnement {variable} absente (en-tête {entete})"
                 )
             entetes[entete] = valeur
-        self._secrets = [v for v in entetes.values() if v]
+        # Un serveur peut recopier le jeton seul, sans « Bearer » : chaque morceau long de la valeur est masqué.
+        morceaux = {m for v in entetes.values() for m in v.split() if len(m) >= MIN_MORCEAU_SECRET}
+        self._secrets = sorted({*entetes.values(), *morceaux}, key=len, reverse=True)
         self._client = httpx.Client(
             headers=entetes, timeout=cible.delai, transport=transport, follow_redirects=False
         )
@@ -180,7 +182,7 @@ class HttpProvider:
         return message
 
     def generate(self, request: ChatRequest) -> ChatResponse:
-        corps = _remplit(self._cible.corps, {"{{question}}": request.user, "{{system}}": request.system})
+        corps = _remplit(self._cible.corps, {"question": request.user, "system": request.system})
         try:
             return with_retries(lambda: self._attempt(corps), self._retry)
         except ProviderError as e:
