@@ -114,6 +114,9 @@ evalab review last                          # relecture humaine dans le terminal
 Gemini lit sa clé dans la variable d'environnement `GEMINI_API_KEY`. Claude passe par la commande
 `claude -p` de l'abonnement ; aucune clé API Anthropic n'est utilisée.
 
+Si la variable `EVALAB_API_TOKEN` est définie, `evalab serve` exige l'en-tête `Authorization: Bearer <jeton>`
+pour toute écriture ; le tableau de bord le lit dans `localStorage.evalab_token`.
+
 ## Tests
 
 ```bash

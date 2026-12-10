@@ -19,6 +19,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     shutil.copytree(RACINE / "prompts", tmp_path / "prompts")
     shutil.copy(RACINE / "evalab.toml", tmp_path / "evalab.toml")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("EVALAB_API_TOKEN", raising=False)
     res = CliRunner().invoke(
         cli, ["run", "mock:ignorant", "-s", "hallucination", "-s", "factual", "--per-suite", "2"]
     )
@@ -151,3 +152,53 @@ def test_sante(client: TestClient) -> None:
     assert sante.status_code == 200
     corps = sante.json()
     assert corps["status"] == "ok" and isinstance(corps["schema"], int) and corps["schema"] >= 1
+
+
+def _relecture(client: TestClient) -> dict[str, object]:
+    case = next(c for c in client.get("/api/runs/last/cases").json() if c["suite"] == "factual")
+    return {
+        "case_id": case["case_id"],
+        "response": case["response"],
+        "metric": "accuracy",
+        "value": 1,
+        "reviewer": "ali",
+    }
+
+
+def test_pagination_des_campagnes(client: TestClient) -> None:
+    for _ in range(2):
+        res = CliRunner().invoke(cli, ["run", "mock:echo", "-s", "factual", "--per-suite", "1"])
+        assert res.exit_code == 0, res.output
+    tous = [r["id"] for r in client.get("/api/runs").json()]
+    assert len(tous) == 3
+    assert [r["id"] for r in client.get("/api/runs", params={"limit": 2}).json()] == tous[:2]
+    assert [r["id"] for r in client.get("/api/runs", params={"limit": 2, "offset": 2}).json()] == tous[2:]
+    assert client.get("/api/runs", params={"limit": 501}).status_code == 422
+    assert client.get("/api/runs", params={"limit": 0}).status_code == 422
+    assert client.get("/api/runs", params={"offset": -1}).status_code == 422
+
+
+def test_relecture_d_une_reponse_inexistante_refusee(client: TestClient) -> None:
+    review = _relecture(client)
+    res = client.post("/api/reviews", json={**review, "response": "texte jamais produit"})
+    assert res.status_code == 404
+    assert client.get("/api/reviews").json() == []
+
+
+def test_jeton_exige_pour_les_ecritures(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    review = _relecture(client)
+    monkeypatch.setenv("EVALAB_API_TOKEN", "secret-de-test")
+    protege = TestClient(create_app(load_config(tmp_path)), base_url="http://localhost")
+    assert protege.get("/api/runs").status_code == 200  # la lecture reste libre
+    assert protege.post("/api/reviews", json=review).status_code == 401
+    faux = {"Authorization": "Bearer secret-de-tesX"}
+    assert protege.post("/api/reviews", json=review, headers=faux).status_code == 401
+    assert protege.delete("/api/reviews", headers=faux).status_code == 401
+    bon = {"Authorization": "Bearer secret-de-test"}
+    assert protege.post("/api/reviews", json=review, headers=bon).status_code == 201
+
+
+def test_sans_jeton_les_ecritures_restent_libres(client: TestClient) -> None:
+    assert client.post("/api/reviews", json=_relecture(client)).status_code == 201
