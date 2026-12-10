@@ -7,8 +7,10 @@ from evalab.providers.cache import CachedProvider, CacheMode
 from evalab.providers.docs_assistant import DocsAssistantProvider
 from evalab.providers.http_client import HttpProvider, charger_cibles
 from evalab.providers.openai_compat import OpenAICompatibleProvider
+from evalab.providers.pseudo import PseudoProvider
 from evalab.providers.remote import ClaudeCliProvider, GeminiProvider, OllamaProvider
 from evalab.providers.testing import COMPORTEMENTS, MockProvider
+from evalab.pseudo import Pseudonymiseur
 
 FOURNISSEURS = ("ollama", "gemini", "claude", "openai", "docs-assistant", "http", "mock")
 
@@ -22,7 +24,12 @@ def parse_target(spec: str) -> tuple[str, str]:
 
 
 def make_provider(
-    provider: str, model: str, cassettes: Path, mode: CacheMode, cibles_http: Path | None = None
+    provider: str,
+    model: str,
+    cassettes: Path,
+    mode: CacheMode,
+    cibles_http: Path | None = None,
+    pseudo: Pseudonymiseur | None = None,
 ) -> CachedProvider:
     inner: ChatProvider | None = None
     if mode != CacheMode.REPLAY:
@@ -47,6 +54,8 @@ def make_provider(
             inner = MockProvider(COMPORTEMENTS[model])
         else:
             raise ValueError(f"fournisseur inconnu : {provider}")
+    if inner is not None and pseudo is not None:
+        inner = PseudoProvider(inner, pseudo)  # avant la cassette : elle ne voit que des jetons
     fichier = cassettes / f"{provider}__{model.replace(':', '_').replace('/', '_')}.jsonl"
     cached = CachedProvider(inner, fichier, mode, name=provider)
     if mode == CacheMode.REPLAY and provider == "ollama":

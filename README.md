@@ -170,6 +170,15 @@ commande. Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `
 `baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
 (`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).
 
+**Pseudonymisation.** En mission, les données personnelles sont remplacées par un jeton stable
+(`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le
+juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97), numéros de sécurité
+sociale (clé NIR), cartes bancaires (clé de Luhn) et les noms listés par le client dans `noms.txt` (un par
+ligne, dans l'espace de la mission). La table de correspondance `pseudonymes.json` est le seul fichier qui
+garde les valeurs ; `mission purge` l'efface. Limite : la détection est par motifs ; un nom absent de
+`noms.txt` ou une donnée écrite autrement (adresse postale, numéro de client) passe en clair. Mode de
+preuve : simulé (`tests/test_pseudonymisation.py`, corpus canari de bout en bout, fournisseur `mock`).
+
 Copiez [.env.example](.env.example) vers `.env` pour configurer les variables d'environnement. Si `EVALAB_API_TOKEN` est défini, `evalab serve` exige `Authorization: Bearer <jeton>` pour toute écriture (et aussi pour les lectures `/api/*` hors `/api/health` si `EVALAB_API_READ_AUTH=1`) ; le bouton **Jeton API** de la barre de navigation permet de le saisir directement dans l'interface. Voir [SECURITY.md](SECURITY.md) pour le modèle de menaces.
 
 Avec de vrais modèles :

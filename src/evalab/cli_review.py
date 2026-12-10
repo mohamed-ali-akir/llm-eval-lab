@@ -119,7 +119,9 @@ def calibrate_cmd(
         provider_name, model = parse_target(spec)
         juges.append(
             Judge(
-                make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http),
+                make_provider(
+                    provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()
+                ),
                 model,
                 spec,
                 exemples,
