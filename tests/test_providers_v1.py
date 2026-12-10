@@ -199,3 +199,15 @@ def test_la_trace_enregistre_le_nombre_de_tentatives(store: Store) -> None:
         traced_call(store, _Fixe(echec), REQ, r, "c2", "target")
     spans = store.query("SELECT case_id, attempt FROM spans WHERE run_id=? ORDER BY case_id", (r,))
     assert [(s["case_id"], s["attempt"]) for s in spans] == [("c1", 2), ("c2", 3)]
+
+
+def test_gemini_compte_les_jetons_de_reflexion(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    corps = {
+        "candidates": [{"content": {"parts": [{"text": "Paris"}]}}],
+        "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 10, "thoughtsTokenCount": 90},
+    }
+    t = httpx.MockTransport(lambda r: httpx.Response(200, json=corps))
+    r = GeminiProvider("gemini-3.5-flash", transport=t).generate(REQ)
+    assert r.output_tokens == 100
+    assert r.cost_usd == pytest.approx((1000 * 0.50 + 100 * 3.00) / 1_000_000)

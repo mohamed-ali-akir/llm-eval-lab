@@ -156,7 +156,8 @@ class GeminiProvider:
                 raise ProviderError(f"gemini : réponse sans texte ({raison})") from e
         usage = data.get("usageMetadata", {})
         tin = usage.get("promptTokenCount", 0)
-        tout = usage.get("candidatesTokenCount", 0)
+        # Les jetons de réflexion sont facturés au prix de la sortie.
+        tout = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
         cost = (tin * self._prix[0] + tout * self._prix[1]) / 1_000_000
         tronque = (data.get("candidates") or [{}])[0].get("finishReason") == "MAX_TOKENS"
         return ChatResponse(text, tin, tout, cost, truncated=tronque)
