@@ -79,32 +79,24 @@ def test_corpus_canari_de_bout_en_bout(
 
     # Campagne : le chatbot du client recopie la valeur réelle dans sa réponse ; le juge reçoit tout.
     monkeypatch.setitem(testing.COMPORTEMENTS, "fuite", lambda r: f"{r.user} Contact : {valeur}")
-    res = cli.invoke(
-        app,
-        [
-            "--mission",
-            "acme",
-            "run",
-            "mock:fuite",
-            "-d",
-            "client",
-            "--judge",
-            "mock:echo",
-            "--cache",
-            "record",
-            "--max-errors",
-            "1",
-        ],
-    )
+    # Juge factice sévère : le cas est noté faux, donc cité (question et réponse) dans le rapport livrable.
+    monkeypatch.setitem(testing.COMPORTEMENTS, "severe", lambda r: '{"raisonnement": "non", "accuracy": 0}')
+    campagne = ["run", "mock:fuite", "-d", "client", "--judge", "mock:severe", "--cache", "record"]
+    res = cli.invoke(app, ["--mission", "acme", *campagne])
     assert res.exit_code == 0, res.output
-    rapport = cli.invoke(app, ["--mission", "acme", "report", "last", "-d", "client"])
+    rapport = cli.invoke(
+        app, ["--mission", "acme", "audit-report", "last", "-d", "client", "--out", "rapport.html"]
+    )
     assert rapport.exit_code == 0, rapport.output
+    cite = (mission / "rapports" / "rapport.html").read_text(encoding="utf-8")
+    assert "<blockquote>" in cite and "Contact : [" in cite  # la réponse est citée, sous son jeton
     sorties = [res.output, rapport.output]
 
     table = mission / FICHIER_TABLE
     assert any(f in table.read_text(encoding="utf-8") for f in _formes(valeur).union({valeur.casefold()}))
     produits = [p for p in mission.rglob("*") if p.is_file() and p.name not in (FICHIER_TABLE, "noms.txt")]
     assert any(p.suffix == ".jsonl" and "cassettes" in p.parts for p in produits)
+    assert (mission / "rapports" / "rapport.html") in produits  # le rapport livrable est fouillé aussi
     for forme in _formes(valeur):
         for p in produits:
             assert forme.encode() not in p.read_bytes(), (nature, p)

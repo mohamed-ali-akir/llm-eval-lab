@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -401,6 +402,43 @@ def score(
     _print_report(cfg, store, run_id, dossier)
     reponses = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status='ok'", (run_id,))
     _seuil_erreurs(erreurs, reponses[0]["n"], max_errors)
+
+
+@app.command("audit-report")
+def audit_report(
+    run_ref: Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")] = "last",
+    out: Annotated[Path, typer.Option("--out", "-o", help="Fichier HTML écrit.")] = Path("rapport.html"),
+    dataset: Annotated[
+        str | None, typer.Option("--dataset", "-d", help="Jeu de données (auto-détecté si omis).")
+    ] = None,
+    date: Annotated[
+        str | None,
+        typer.Option("--date", help="Date imprimée dans le rapport (AAAA-MM-JJ, défaut : aujourd'hui)."),
+    ] = None,
+) -> None:
+    """Rapport d'audit livrable : un fichier HTML autonome, imprimable en PDF."""
+    from evalab.audit_report import rapport_audit
+
+    cfg = _cfg()
+    store = Store(cfg.db)
+    run_id = store.resolve_run(run_ref)
+    dossier = _run_dataset_dir(cfg, store, run_id, dataset)
+    pseudo = cfg.pseudonymiseur()
+    html_rapport = rapport_audit(
+        store,
+        run_id,
+        dataset_store.load(dossier),
+        genere_le=date or datetime.now(UTC).date().isoformat(),
+        commit_outil=_git_sha(cfg),
+        pseudo=pseudo.texte if pseudo else None,
+    )
+    store.close()
+    if cfg.dossier_mission is not None:
+        # En mission, le rapport reste dans l'espace du client, comme toutes ses données.
+        out = cfg.dossier_mission / "rapports" / out.name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html_rapport, encoding="utf-8", newline="\n")
+    print(f"Rapport d'audit écrit : {out.as_posix()}")
 
 
 @app.command()
