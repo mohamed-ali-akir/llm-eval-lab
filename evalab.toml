@@ -8,7 +8,7 @@ cassettes = "cassettes"
 [gate]
 target = "ollama:qwen3.5:4b"
 prompt = "assistant-v2"
-judge = "gemini:gemini-3.5-flash-lite"
+judge = "ollama:qwen3:8b"  # local, Apache 2.0 : ni quota ni conditions du palier gratuit de Gemini
 per_suite = 3  # au plus 3 cas par suite, tirés avec la graine : 30 cas sur 10 suites, images comprises
 seed = 0
 baseline = "gate"  # baselines/gate.json

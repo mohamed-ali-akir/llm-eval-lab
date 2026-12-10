@@ -2,6 +2,7 @@
 
 import math
 import random
+from statistics import NormalDist
 
 
 def percentile(values: list[float], q: float) -> float:
@@ -16,6 +17,29 @@ def percentile(values: list[float], q: float) -> float:
 
 def mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
+
+
+def wilson_ci(successes: int, n: int, level: float = 0.95) -> tuple[float, float]:
+    """Intervalle de Wilson d'une proportion. Contrairement au bootstrap, il ne s'écrase pas à [0 ; 0]
+    quand aucun cas ne réussit : 0 succès sur 34 donne une borne haute d'environ 10 %, pas 0 %."""
+    if n <= 0:
+        raise ValueError("n doit être positif")
+    z = NormalDist().inv_cdf(1 - (1 - level) / 2)
+    p = successes / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    marge = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    bas = 0.0 if successes == 0 else max(0.0, centre - marge)
+    haut = 1.0 if successes == n else min(1.0, centre + marge)
+    return bas, haut
+
+
+def mean_ci(values: list[float], level: float = 0.95) -> tuple[float, float]:
+    """Intervalle de la moyenne : Wilson si toutes les notes sont binaires (0 ou 1), bootstrap sinon."""
+    if not values:
+        raise ValueError("liste vide")
+    if all(v in (0.0, 1.0) for v in values):
+        return wilson_ci(round(sum(values)), len(values), level)
+    return bootstrap_ci(values, level=level)
 
 
 def bootstrap_ci(

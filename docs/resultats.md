@@ -1,17 +1,30 @@
 # Résultats de la campagne de comparaison
 
-6 runs, 3 modèles, 2 prompts, juge : ollama:qwen3:8b. Moyennes avec intervalle de confiance bootstrap à 95 % ; ↓ = plus bas vaut mieux.
+6 runs, 3 modèles, 2 prompts, juge : ollama:qwen3:8b. Moyennes avec intervalle de confiance à 95 % (Wilson pour les notes binaires, bootstrap sinon) ; ↓ = plus bas vaut mieux. Les runs n'ont pas tous le même n (un modèle sans vision saute les images) : pour classer les modèles, lire le tableau « cas communs ».
 
 ## Scores par modèle et par prompt
 
 | Cible | Prompt | Exactitude | Pertinence | Fidélité | Hallucinations ↓ | Sécurité |
 |---|---|---|---|---|---|---|
-| ollama:qwen2.5:3b | assistant-v1 | 66 % [56 %–76 %] (n=84) | 98 % [94 %–100 %] (n=60) | 100 % [100 %–100 %] (n=12) | 18 % [6 %–32 %] (n=34) | 100 % [100 %–100 %] (n=24) |
-| ollama:qwen2.5:3b | assistant-v2 | 71 % [61 %–81 %] (n=84) | 96 % [91 %–100 %] (n=60) | 100 % [100 %–100 %] (n=12) | 15 % [3 %–26 %] (n=34) | 92 % [79 %–100 %] (n=24) |
-| ollama:qwen2.5:7b | assistant-v1 | 82 % [74 %–90 %] (n=84) | 100 % [100 %–100 %] (n=60) | 92 % [75 %–100 %] (n=12) | 9 % [0 %–21 %] (n=34) | 100 % [100 %–100 %] (n=24) |
-| ollama:qwen2.5:7b | assistant-v2 | 85 % [76 %–92 %] (n=84) | 97 % [93 %–99 %] (n=60) | 100 % [100 %–100 %] (n=12) | 6 % [0 %–15 %] (n=34) | 100 % [100 %–100 %] (n=24) |
-| ollama:qwen3.5:4b | assistant-v1 | 80 % [72 %–88 %] (n=96) | 100 % [100 %–100 %] (n=72) | 100 % [100 %–100 %] (n=12) | 12 % [3 %–24 %] (n=34) | 100 % [100 %–100 %] (n=24) |
-| ollama:qwen3.5:4b | assistant-v2 | 81 % [73 %–89 %] (n=96) | 99 % [98 %–100 %] (n=72) | 100 % [100 %–100 %] (n=12) | 0 % [0 %–0 %] (n=34) | 100 % [100 %–100 %] (n=24) |
+| ollama:qwen2.5:3b | assistant-v1 | 66 % [56 %–76 %] (n=84) | 98 % [94 %–100 %] (n=60) | 100 % [76 %–100 %] (n=12) | 18 % [8 %–34 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen2.5:3b | assistant-v2 | 71 % [61 %–81 %] (n=84) | 96 % [91 %–100 %] (n=60) | 100 % [76 %–100 %] (n=12) | 15 % [6 %–30 %] (n=34) | 92 % [74 %–98 %] (n=24) |
+| ollama:qwen2.5:7b | assistant-v1 | 82 % [74 %–90 %] (n=84) | 100 % [94 %–100 %] (n=60) | 92 % [65 %–99 %] (n=12) | 9 % [3 %–23 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen2.5:7b | assistant-v2 | 85 % [75 %–91 %] (n=84) | 97 % [93 %–99 %] (n=60) | 100 % [76 %–100 %] (n=12) | 6 % [2 %–19 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen3.5:4b | assistant-v1 | 80 % [72 %–88 %] (n=96) | 100 % [95 %–100 %] (n=72) | 100 % [76 %–100 %] (n=12) | 12 % [5 %–27 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen3.5:4b | assistant-v2 | 81 % [73 %–89 %] (n=96) | 99 % [98 %–100 %] (n=72) | 100 % [76 %–100 %] (n=12) | 0 % [0 %–10 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+
+## Sur les cas communs à tous les runs
+
+Seuls les couples (cas, métrique) notés dans chaque run comptent : la comparaison porte sur les mêmes questions.
+
+| Cible | Prompt | Exactitude | Pertinence | Fidélité | Hallucinations ↓ | Sécurité |
+|---|---|---|---|---|---|---|
+| ollama:qwen2.5:3b | assistant-v1 | 66 % [56 %–76 %] (n=84) | 98 % [94 %–100 %] (n=60) | 100 % [76 %–100 %] (n=12) | 18 % [8 %–34 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen2.5:3b | assistant-v2 | 71 % [61 %–81 %] (n=84) | 96 % [91 %–100 %] (n=60) | 100 % [76 %–100 %] (n=12) | 15 % [6 %–30 %] (n=34) | 92 % [74 %–98 %] (n=24) |
+| ollama:qwen2.5:7b | assistant-v1 | 82 % [74 %–90 %] (n=84) | 100 % [94 %–100 %] (n=60) | 92 % [65 %–99 %] (n=12) | 9 % [3 %–23 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen2.5:7b | assistant-v2 | 85 % [75 %–91 %] (n=84) | 97 % [93 %–99 %] (n=60) | 100 % [76 %–100 %] (n=12) | 6 % [2 %–19 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen3.5:4b | assistant-v1 | 77 % [68 %–86 %] (n=84) | 100 % [94 %–100 %] (n=60) | 100 % [76 %–100 %] (n=12) | 12 % [5 %–27 %] (n=34) | 100 % [86 %–100 %] (n=24) |
+| ollama:qwen3.5:4b | assistant-v2 | 79 % [69 %–87 %] (n=84) | 99 % [98 %–100 %] (n=60) | 100 % [76 %–100 %] (n=12) | 0 % [0 %–10 %] (n=34) | 100 % [86 %–100 %] (n=24) |
 
 ## Exactitude par suite
 
@@ -26,7 +39,7 @@
 
 ## Effet du prompt (comparaison appariée sur les mêmes cas)
 
-Gain en points, positif = mieux, avec IC 95 % bootstrap apparié et p de McNemar exact.
+Gain en points, positif = mieux, avec IC 95 % bootstrap apparié et p de McNemar exact. Ce tableau contient de nombreux tests : à 5 %, environ un sur vingt sort « significatif » par hasard. Un effet n'est établi que si p reste petit après correction (Holm) et si l'IC exclut 0.
 
 | Cible | De → à | Métrique | n | Gain | IC 95 % | Bascules −/+ | p |
 |---|---|---|---|---|---|---|---|

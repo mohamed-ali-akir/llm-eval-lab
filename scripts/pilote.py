@@ -29,7 +29,7 @@ def api(cwd: Path) -> None:
     from evalab.api.app import create_app
     from evalab.config import load_config
 
-    client = TestClient(create_app(load_config(cwd)))
+    client = TestClient(create_app(load_config(cwd)), base_url="http://localhost")
     run = client.get("/api/runs/last").json()
     print(
         f"\nGET /api/runs/last -> {run['label']} : "

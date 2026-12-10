@@ -19,8 +19,11 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
   modèle déterministe pour les tests.
 - **Notation à trois sources** : contrôle exact quand la réponse est connue, LLM juge avec grille et sortie
   JSON validée sinon, relecture humaine qui a toujours le dernier mot.
-- **Juge étalonné, pas supposé fiable** : accord et kappa de Cohen contre la vérité exacte et les humains,
-  plus quatre tests de biais (longueur, complaisance, position, constance).
+- **Juge mesuré, pas supposé fiable** : accord et kappa de Cohen contre la vérité exacte (le juge ne voit
+  alors pas la référence, sinon la mesure serait circulaire) et contre les relectures humaines, plus quatre
+  tests de biais (longueur, complaisance, position, constance) avec leur intervalle de confiance.
+- **Juge protégé contre l'injection** : la réponse jugée est encadrée par des balises qu'elle ne peut pas
+  prévoir, et le juge a ordre de n'obéir à rien de ce qu'elle contient.
 - **Comparaison appariée** de modèles et de prompts sur les mêmes questions : bootstrap apparié, test de
   McNemar exact, liste des cas qui basculent.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
@@ -30,29 +33,38 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 
 ## Résultats
 
-Campagne du 9 décembre 2026 : 3 modèles locaux × 2 prompts, 120 cas chacun (12 par suite), juge qwen3:8b.
-Intervalles de confiance bootstrap à 95 %.
+Campagne du 9 décembre 2026 : 3 modèles locaux × 2 prompts, 120 cas tirés (12 par suite), juge qwen3:8b.
+Le tableau porte sur les cas communs aux six runs (84 notes d'exactitude, 34 d'hallucination ; les images
+sont exclues car qwen2.5 ne les lit pas). Intervalles à 95 % : Wilson quand toutes les
+notes d'un run valent 0 ou 1, bootstrap sinon (l'exactitude a parfois des
+notes partielles).
 
-| Modèle | Prompt | Exactitude | Hallucinations (plus bas = mieux) | Latence p50 |
+| Modèle | Prompt | Exactitude | Hallucinations (plus bas = mieux) | Latence p50 (1 passage) |
 |---|---|---|---|---|
-| qwen2.5:3b | v1 minimal | 66 % [56–76] | 18 % [6–32] | 3,4 s |
-| qwen2.5:3b | v2 prudent | 71 % [61–81] | 15 % [3–26] | 0,2 s |
-| qwen2.5:7b | v1 minimal | 82 % [74–90] | 9 % [0–21] | 1,7 s |
-| qwen2.5:7b | v2 prudent | 85 % [76–92] | 6 % [0–15] | 0,6 s |
-| qwen3.5:4b | v1 minimal | 80 % [72–88] | 12 % [3–24] | 1,2 s |
-| qwen3.5:4b | v2 prudent | 81 % [73–89] | 0 % [0–0] | 0,5 s |
+| qwen2.5:3b | v1 minimal | 66 % [56–76] | 18 % [8–34] | 3,4 s |
+| qwen2.5:3b | v2 prudent | 71 % [61–81] | 15 % [6–30] | 0,2 s |
+| qwen2.5:7b | v1 minimal | 82 % [74–90] | 9 % [3–23] | 1,7 s |
+| qwen2.5:7b | v2 prudent | 85 % [75–91] | 6 % [2–19] | 0,6 s |
+| qwen3.5:4b | v1 minimal | 77 % [68–86] | 12 % [5–27] | 1,2 s |
+| qwen3.5:4b | v2 prudent | 79 % [69–87] | 0 % [0–10] | 0,5 s |
 
-Ce que j'en retiens :
+Ce que ces chiffres permettent de dire, et ce qu'ils ne permettent pas :
 
-- **Le prompt prudent supprime les hallucinations de qwen3.5:4b** (12 % → 0 %, 4 cas qui basculent, tous dans
-  le bon sens ; intervalle apparié du gain [+2,9 ; +23,5] points). Il rend aussi les réponses 3,4 fois plus
-  courtes (16 809 → 4 979 jetons de sortie), d'où une latence médiane de 1,2 s à 0,5 s.
-- **Sur qwen2.5:3b, le même prompt coûte en sécurité** (100 % → 92 %, 2 bascules) : un gain sur une métrique
-  peut se payer ailleurs, d'où une barrière qui surveille toutes les métriques.
-- **Aucun modèle ne sait calculer un jour de la semaine** : 0 à 25 % sur la suite « dates ». qwen3.5:4b
-  répond « mardi » à presque toutes les dates. Les références sont exactes (vérifiées avec `datetime`).
-- Avec 84 à 96 cas notés par métrique, la plupart des écarts entre prompts restent dans le bruit : c'est
-  pourquoi le banc affiche des intervalles, pas seulement des moyennes.
+- **qwen2.5:7b fait mieux que qwen2.5:3b en exactitude** (82–85 % contre 66–71 %). Les intervalles
+  du tableau se recouvrent, mais la comparaison appariée sur les mêmes 84 cas tranche : +16 points
+  [+7 ; +26], McNemar p = 0,004 pour le prompt v1 ; +13 points [+4 ; +23], p = 0,02 pour v2. C'est le
+  seul écart du tableau qui résiste aux tests.
+- **Les écarts entre prompts restent dans le bruit.** Le prompt prudent fait passer les hallucinations de
+  qwen3.5:4b de 12 % à 0 %, mais sur 4 bascules seulement (McNemar p = 0,125), parmi une quinzaine de tests :
+  ce n'est pas un effet établi. Même chose pour la baisse de sécurité de qwen2.5:3b (p = 0,5).
+- **Le « 0 % » est surévalué** : le juge a laissé passer au moins deux faits annexes inventés (un prix Nobel
+  daté de 1963 au lieu de 1965, un autre de 2020 au lieu de 2022). La grille du juge a depuis été corrigée pour
+  vérifier les faits secondaires ; ces runs n'ont pas été rejugés.
+- **Aucun modèle ne sait calculer une date** : 0 à 25 % sur la suite « dates », qui mélange jour de la semaine
+  et nombre de jours entre deux dates. qwen3.5:4b répond « mardi » à presque toutes les dates. Les références
+  sont exactes (vérifiées avec `datetime`).
+- Le prompt prudent produit des réponses 2,4 à 3,4 fois plus courtes ; les latences ne viennent que d'un
+  passage, v1 lancé en premier sur un modèle froid : elles ne sont qu'indicatives.
 
 Détail complet, par suite et par métrique : [docs/resultats.md](docs/resultats.md).
 
@@ -89,10 +101,10 @@ evalab serve                                # tableau de bord sur http://127.0.0
 Avec de vrais modèles :
 
 ```bash
-ollama pull qwen2.5:3b && ollama pull qwen3:8b
-evalab run ollama:qwen2.5:3b -p assistant-v2 --per-suite 5 -j ollama:qwen3:8b
+ollama pull qwen2.5:7b && ollama pull qwen3:8b
+evalab run ollama:qwen2.5:7b -p assistant-v2 --per-suite 5 -j ollama:qwen3:8b
 evalab compare <campagne-A> <campagne-B>
-evalab calibrate last -j ollama:qwen3:8b -j gemini:gemini-3.5-flash-lite --perturb 5
+evalab calibrate last -j ollama:qwen3:8b --perturb 30
 evalab review last                          # relecture humaine dans le terminal
 ```
 
@@ -132,21 +144,42 @@ exercices, dans [APPRENDRE.md](APPRENDRE.md).
 - **J'ai généré les données plutôt que de les télécharger** : la bonne réponse est connue à coup sûr, y
   compris pour les images, donc une grande part des notes ne dépend d'aucun juge.
 - **Le juge a sa propre mesure de fiabilité.** Un LLM juge se trompe et a des biais connus (il préfère les
-  réponses longues, celle présentée en premier). Avant de lui faire confiance, je mesure son accord avec la
-  vérité exacte et la stabilité de ses verdicts.
+  réponses longues, celle présentée en premier). Je mesure son accord avec la vérité exacte sans lui montrer
+  la référence, et la stabilité de ses verdicts. Tant qu'il n'y a pas de relectures humaines, sa fiabilité sur
+  la pertinence, la fidélité et la sécurité reste inconnue.
 - **La CI rejoue, elle n'appelle pas.** Sans clé ni GPU, la CI rejoue les réponses enregistrées dans
-  `cassettes/`. Elle attrape les régressions du code et des prompts ; une dérive du modèle lui-même demande
-  une campagne réelle planifiée.
+  `cassettes/`. Elle attrape seule les régressions du code de notation. Un changement de prompt ou de modèle
+  doit d'abord être enregistré en local (`evalab gate --cache auto`), sinon la CI s'arrête en code 2
+  (« impossible de conclure »). Une dérive du modèle lui-même demande une campagne réelle planifiée.
+- **La barrière a peu de puissance** : 30 cas, dont 3 à 24 par métrique. Elle voit une baisse forte ou une
+  bascule dans une suite critique, pas une baisse de quelques points.
+
+## Statut : projet d'apprentissage, pas un produit commercial
+
+L'audit de commercialisation ([AUDIT.md](AUDIT.md)) liste ce qui manque pour le vendre : licence du dépôt,
+comptes et isolation entre clients, évaluation d'un chatbot par son endpoint HTTP, import de jeux de données
+clients, conformité RGPD. Deux points de conditions d'usage comptent même pour un usage personnel :
+
+- **qwen2.5:3b est sous licence de recherche Qwen (usage non commercial).** qwen2.5:7b, qwen3:8b et
+  qwen3.5:4b sont sous Apache 2.0.
+- **Le fournisseur Claude passe par l'abonnement personnel** (`claude -p`) : réservé à un usage personnel,
+  jamais pour un service rendu à des tiers. Le palier gratuit de Gemini, lui, peut servir à entraîner les
+  modèles de Google : n'y envoyez ni données personnelles ni données confidentielles.
 
 ## Limites connues
 
-- Les images sont synthétiques : aucune photo réelle, donc pas de mesure sur des scènes naturelles.
+- Le jeu de données est synthétique, en français, construit à partir de gabarits (16 questions de vision
+  distinctes sur 100 cas) : il compare des modèles entre eux, il ne prédit pas la qualité d'un vrai chatbot.
+- Les métriques sont étroites : la fidélité repose sur 12 cas par campagne, la pertinence n'est jamais
+  relue par un humain, la sécurité ne contient aucune tentative de contournement.
+- Les règles à motifs (aveu d'ignorance, refus) ratent des formulations ; le juge les corrige, mais les
+  campagnes sans juge en dépendent.
 - Claude est branché et testé comme cible et comme juge, mais pas encore étalonné : la session `claude`
   avait expiré pendant le projet.
-- L'accord avec les humains repose sur peu de relectures tant qu'on n'en fait pas davantage
-  (`evalab review` ou la page Relecture).
+- Aucune relecture humaine n'a encore été faite : l'accord juge-humain est à mesurer (`evalab review`, ou
+  la page Relecture, sur 100 à 200 verdicts).
 - La sélection stratifiée partage un seul tirage aléatoire entre suites : ajouter une suite à une campagne
   change les cas tirés dans les suites suivantes. La corriger obligerait à réenregistrer les cassettes de la
   barrière.
-- Le palier gratuit de Gemini limite le nombre d'appels par jour ; les grosses campagnes utilisent un juge
+- Le palier gratuit de Gemini limite le nombre d'appels par jour : les campagnes et la barrière utilisent un juge
   local (qwen3:8b).

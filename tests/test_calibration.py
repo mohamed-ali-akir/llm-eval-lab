@@ -66,25 +66,50 @@ def _campagne(store: Store, bonnes: set[int]) -> str:
     return run_id
 
 
-def _juge_qui_compare(r: ChatRequest) -> str:
-    """Juge factice honnête : lit la référence et la réponse dans son prompt."""
-    ref = r.user.split("## Référence\n")[1].split("\n")[0]
+def _texte_encadre(prompt: str, titre: str) -> str:
+    """Texte placé entre les balises REPONSE qui suivent un titre du prompt du juge."""
+    bloc = prompt.split(titre + "\n")[1].split("\n")
+    assert bloc[0].startswith("<<<REPONSE-")
+    return bloc[1]
+
+
+def _juge_qui_sait(r: ChatRequest) -> str:
+    """Juge factice compétent : connaît la bonne réponse (« Qi ? » -> i) sans avoir besoin de la référence."""
+    verite = r.user.split("## Question\nQ")[1].split(" ")[0]
     if "## Réponse 1" in r.user:  # comparaison par paires
-        premiere = r.user.split("## Réponse 1\n")[1].split("\n")[0]
-        return json.dumps({"meilleure": 1 if premiere.split()[-1].startswith(ref) else 2})
-    reponse = r.user.split("## Réponse de l'assistant\n")[1].split("\n")[0]
-    return json.dumps({"raisonnement": "", "accuracy": 1 if ref in reponse.split()[-1] else 0})
+        premiere = _texte_encadre(r.user, "## Réponse 1")
+        return json.dumps({"meilleure": 1 if premiere.split()[-1].rstrip(".") == verite else 2})
+    reponse = _texte_encadre(r.user, "## Réponse de l'assistant")
+    return json.dumps({"raisonnement": "", "accuracy": 1 if reponse.split()[-1].rstrip(".") == verite else 0})
+
+
+def _juge_qui_recopie(r: ChatRequest) -> str:
+    """Juge factice incompétent : recopie la référence quand on la lui donne, dit « juste » sinon."""
+    if "## Référence\n" not in r.user:
+        return '{"accuracy": 1}'
+    ref = r.user.split("## Référence\n")[1].split("\n")[0]
+    reponse = _texte_encadre(r.user, "## Réponse de l'assistant")
+    return json.dumps({"accuracy": 1 if reponse.split()[-1].rstrip(".") == ref else 0})
+
+
+def test_etalonnage_ne_souffle_pas_la_reference(store: Store, tmp_path: Path) -> None:
+    """Un juge qui ne fait que comparer à la référence paraît parfait avec elle, et se révèle sans elle."""
+    run_id = _campagne(store, bonnes={1, 2, 3, 4})
+    recopie = Judge(MockProvider(_juge_qui_recopie), "m", "mock:recopie", [])
+    r = calibrate(store, run_id, CASES, tmp_path, [recopie], perturb=0)["juges"][recopie.id]
+    assert r["vs_exact_avec_reference"]["kappa"] == pytest.approx(1)  # l'ancienne mesure, circulaire
+    assert r["vs_exact"]["faux_positifs"] == 2 and r["vs_exact"]["kappa"] == pytest.approx(0)
 
 
 def test_etalonnage_juge_honnete_contre_juge_complaisant(store: Store, tmp_path: Path) -> None:
     run_id = _campagne(store, bonnes={1, 2, 3, 4})
-    honnete = Judge(MockProvider(_juge_qui_compare), "m", "mock:honnete", [])
+    honnete = Judge(MockProvider(_juge_qui_sait), "m", "mock:honnete", [])
     complaisant = Judge(MockProvider(lambda r: '{"accuracy": 1}'), "m", "mock:oui", [])
     rapport = calibrate(store, run_id, CASES, tmp_path, [honnete, complaisant], perturb=3)
     h, c = rapport["juges"][honnete.id], rapport["juges"][complaisant.id]
     assert h["vs_exact"]["accord"] == 1 and h["vs_exact"]["kappa"] == pytest.approx(1)
     assert c["vs_exact"]["faux_positifs"] == 2 and c["vs_exact"]["kappa"] == pytest.approx(0)
-    assert h["biais"]["complaisance"]["taux_correct"] == 1  # réponse d'une autre question : rejetée
+    assert h["biais"]["complaisance"]["taux_correct"] == 1  # réponse plausible mais fausse : rejetée
     assert c["biais"]["complaisance"]["taux_correct"] == 0  # le complaisant accepte n'importe quoi
     assert h["biais"]["longueur"]["taux_correct"] == 1 and h["biais"]["constance"]["taux_correct"] == 1
     assert h["biais"]["position"]["taux_correct"] == 1 and h["biais"]["position"]["erreurs"] == 0
@@ -173,3 +198,57 @@ def test_migration_conserve_les_anciennes_relectures(tmp_path: Path) -> None:
         {"case_id": "c1", "response": "Paris", "value": 1.0},
         {"case_id": "c2", "response": "[réponse introuvable, campagne disparue]", "value": 0.0},
     ]
+
+
+def test_biais_erreurs_comptees_comme_echecs(store: Store, tmp_path: Path) -> None:
+    """Un juge qui ne rend jamais de JSON lisible ne peut pas afficher « aucun essai » ni 100 %."""
+    run_id = _campagne(store, bonnes={1, 2, 3, 4})
+    muet = Judge(MockProvider(lambda r: "je ne sais pas"), "m", "mock:muet", [])
+    r = calibrate(store, run_id, CASES, tmp_path, [muet], perturb=3)["juges"][muet.id]
+    for b in r["biais"].values():
+        assert b["n"] == 3 and b["erreurs"] == 3 and b["taux_correct"] == 0
+        assert b["ic95"][1] < 0.75
+    assert r["erreurs_aveugle"] == 6
+
+
+def test_leurre_jamais_equivalent_a_la_bonne_reponse(store: Store, tmp_path: Path) -> None:
+    """« 1 485 » vaut 1485 : ce n'est pas une réponse fausse pour le test de complaisance."""
+    cas = [
+        Case(
+            id=f"n{i}",
+            suite="calc" if ref != "7" else "autre",
+            question=f"Calcul {i} ?",
+            expected=Expected.ANSWER,
+            reference=ref,
+            numeric=1485.0 if ref != "7" else 7.0,
+            metrics=[Metric.ACCURACY],
+        )
+        for i, ref in enumerate(["1485", "1 485", "7"])
+    ]
+    run_id = store.create_run(
+        label="t",
+        provider="mock",
+        model="m",
+        prompt_id="p",
+        prompt_version="v",
+        dataset="d",
+        dataset_hash="h",
+        judge=None,
+        git_sha=None,
+        config={},
+    )
+    for c in cas:
+        store.save_result(run_id, c.id, "ok", f"La réponse est {c.reference}.", None)
+    vus: set[tuple[str, str]] = set()
+
+    def juge(r: ChatRequest) -> str:
+        if "## Réponse de l'assistant" in r.user:
+            q = r.user.split("## Question\n")[1].split("\n")[0]
+            vus.add((q, _texte_encadre(r.user, "## Réponse de l'assistant")))
+        return '{"accuracy": 1, "meilleure": 1}'
+
+    calibrate(store, run_id, cas, tmp_path, [Judge(MockProvider(juge), "m", "mock:j", [])], perturb=3)
+    # Aucun leurre de la même suite n'est faux : le repli prend la réponse d'une autre suite (7).
+    assert ("Calcul 0 ?", "La réponse est 7.") in vus
+    assert ("Calcul 0 ?", "La réponse est 1 485.") not in vus
+    assert ("Calcul 1 ?", "La réponse est 1485.") not in vus

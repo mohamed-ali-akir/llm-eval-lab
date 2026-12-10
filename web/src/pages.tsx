@@ -342,7 +342,7 @@ export function Etalonnage() {
         <thead>
           <tr>
             <th>Juge</th>
-            <th>vs vérité exacte</th>
+            <th>vs vérité exacte (juge sans la référence)</th>
             <th>vs humains</th>
             <th>Longueur</th>
             <th>Complaisance</th>
@@ -354,12 +354,22 @@ export function Etalonnage() {
           {Object.entries(dernier.report.juges).map(([jid, j]) => (
             <tr key={jid}>
               <td>{jid.replace("judge:", "").split("@")[0]}</td>
-              <td>{accord(j.vs_exact)}</td>
+              <td>
+                {j.vs_exact_avec_reference === undefined ? <small className="mauvais">ancien rapport, mesure circulaire : </small> : null}
+                {accord(j.vs_exact)}
+              </td>
               <td>{accord(j.vs_humain)}</td>
               {["longueur", "complaisance", "position", "constance"].map((b) => (
                 <td key={b} className="nombre" title={j.biais[b]?.attendu}>
                   {pourcent(j.biais[b]?.taux_correct)}
                   <small className="muet"> /{j.biais[b]?.n ?? 0}</small>
+                  {j.biais[b]?.ic95 && (
+                    <div>
+                      <small className="muet">
+                        IC95 {pourcent(j.biais[b]!.ic95![0])}–{pourcent(j.biais[b]!.ic95![1])}
+                      </small>
+                    </div>
+                  )}
                 </td>
               ))}
             </tr>
@@ -367,8 +377,9 @@ export function Etalonnage() {
         </tbody>
       </table>
       <p className="muet">
-        κ (kappa de Cohen) corrige l'accord du hasard : un juge qui valide tout peut avoir 80 % d'accord et κ = 0. Les colonnes de
-        biais donnent la part de verdicts corrects face à une variante piégée.
+        κ (kappa de Cohen) corrige l'accord du hasard : un juge qui valide tout peut avoir 80 % d'accord et κ = 0. Le juge est mesuré sans
+        la référence : avec elle, l'accord serait circulaire. Les colonnes de biais donnent la part de verdicts corrects face à
+        une variante piégée, erreurs comptées comme échecs, avec un intervalle de Wilson : sur 6 essais, 100 % reste compatible avec 61 %.
       </p>
     </div>
   );

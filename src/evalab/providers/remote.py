@@ -2,12 +2,13 @@
 
 import base64
 import json
+import math
 import os
 import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,7 @@ class GeminiProvider:
         retries: int = 3,
         transport: httpx.BaseTransport | None = None,
         backoff: float = 2.0,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
@@ -114,6 +116,7 @@ class GeminiProvider:
         )
         self._retries = retries
         self._backoff = backoff
+        self._sleep = sleep
         self._prix = GEMINI_PRIX.get(model, (0.0, 0.0))
         # Un nom figé (gemini-3.5-flash) désigne une version stable ; un alias (*-latest) change sans prévenir.
         self.version = model
@@ -155,8 +158,10 @@ class GeminiProvider:
         return ChatResponse(text, tin, tout, cost, (time.perf_counter() - t0) * 1000)
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        """Réessaie sur 429 et 5xx avec attente exponentielle ; abandonne proprement ensuite."""
+        """Réessaie sur 429 et 5xx : attend ce que demande Retry-After (plafonné), sinon une durée
+        exponentielle ; abandonne proprement ensuite."""
         for tentative in range(self._retries + 1):
+            attente = self._backoff**tentative if self._backoff else 0
             try:
                 r = self._client.post(path, json=body)
             except httpx.HTTPError as e:
@@ -171,8 +176,30 @@ class GeminiProvider:
                     return result
                 if r.status_code not in (429, 500, 502, 503, 504) or tentative == self._retries:
                     raise ProviderError(f"gemini : HTTP {r.status_code} {r.text[:200]}")
-            time.sleep(self._backoff**tentative if self._backoff else 0)
+                demande = retry_after_seconds(r.headers.get("Retry-After"))
+                if demande is not None:
+                    attente = demande
+            self._sleep(attente)
         raise ProviderError("gemini : tentatives épuisées")
+
+
+RETRY_AFTER_MAX = 60.0
+
+
+def retry_after_seconds(valeur: str | None) -> float | None:
+    """Attente demandée par l'en-tête Retry-After, en secondes, plafonnée à RETRY_AFTER_MAX.
+
+    Rend None si l'en-tête manque ou n'est pas un nombre de secondes (la forme date HTTP n'est pas suivie).
+    """
+    if valeur is None:
+        return None
+    try:
+        secondes = float(valeur)
+    except ValueError:
+        return None
+    if math.isnan(secondes) or secondes < 0:
+        return None
+    return min(secondes, RETRY_AFTER_MAX)
 
 
 class ClaudeCliProvider:
@@ -258,6 +285,23 @@ VARIABLES_FACTURATION_API = (
 )
 
 
+# Suffixes des secrets des autres services (GEMINI_API_KEY, GITHUB_TOKEN…) : claude -p n'en a pas besoin.
+SUFFIXES_SECRETS = ("_API_KEY", "_TOKEN", "_KEY")
+# Mots qui signalent un secret où qu'ils soient dans le nom (AWS_SECRET_ACCESS_KEY, DB_PASSWORD…).
+MOTS_SECRETS = ("SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE")
+# Seul secret utile à claude -p : le jeton OAuth de l'abonnement (claude setup-token).
+SECRETS_ABONNEMENT = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
+
+
 def subscription_env(environ: Mapping[str, str]) -> dict[str, str]:
-    """Environnement du sous-processus claude, sans rien qui le ferait passer par une facturation API."""
-    return {k: v for k, v in environ.items() if k not in VARIABLES_FACTURATION_API}
+    """Environnement du sous-processus claude : ni facturation API, ni secrets d'autres fournisseurs."""
+
+    def garde(nom: str) -> bool:
+        majuscules = nom.upper()
+        if majuscules in VARIABLES_FACTURATION_API:
+            return False
+        if majuscules in SECRETS_ABONNEMENT:
+            return True
+        return not majuscules.endswith(SUFFIXES_SECRETS) and not any(m in majuscules for m in MOTS_SECRETS)
+
+    return {k: v for k, v in environ.items() if garde(k)}

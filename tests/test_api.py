@@ -23,7 +23,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         cli, ["run", "mock:ignorant", "-s", "hallucination", "-s", "factual", "--per-suite", "2"]
     )
     assert res.exit_code == 0, res.output
-    return TestClient(create_app(load_config(tmp_path)))
+    return TestClient(create_app(load_config(tmp_path)), base_url="http://localhost")
 
 
 def test_campagne_resume_et_cas(client: TestClient) -> None:
@@ -115,3 +115,39 @@ def test_reference_de_la_barriere(client: TestClient, tmp_path: Path) -> None:
     (tmp_path / "baselines" / "gate.json").write_text(json.dumps(doc), encoding="utf-8")
     perimee = client.get("/api/compare", params={"a": "reference", "b": "last"})
     assert perimee.status_code == 409 and "update-baseline" in perimee.json()["detail"]
+
+
+def test_relecture_trop_longue_refusee(client: TestClient) -> None:
+    case = client.get("/api/runs/last/cases").json()[0]
+    review = {
+        "case_id": case["case_id"],
+        "response": case["response"],
+        "metric": "accuracy",
+        "value": 1,
+        "reviewer": "ali",
+    }
+    assert client.post("/api/reviews", json={**review, "response": "x" * 5_000_000}).status_code == 422
+    assert client.post("/api/reviews", json={**review, "case_id": "c" * 101}).status_code == 422
+    assert client.post("/api/reviews", json={**review, "note": "n" * 501}).status_code == 422
+
+
+def test_hote_inconnu_refuse(client: TestClient) -> None:
+    assert client.get("/api/runs", headers={"Host": "attacker.example"}).status_code == 400
+    assert client.get("/api/runs", headers={"Host": "localhost:8000"}).status_code == 200
+    assert client.get("/api/runs", headers={"Host": "127.0.0.1"}).status_code == 200
+
+
+def test_hotes_autorises_configurables(client: TestClient, tmp_path: Path) -> None:
+    toml = tmp_path / "evalab.toml"
+    ajout = '[api]\nallowed_hosts = ["evalab.lan"]\n'
+    toml.write_text(toml.read_text(encoding="utf-8") + "\n" + ajout, encoding="utf-8")
+    autre = TestClient(create_app(load_config(tmp_path)), base_url="http://evalab.lan")
+    assert autre.get("/api/runs").status_code == 200
+    assert autre.get("/api/runs", headers={"Host": "localhost"}).status_code == 400
+
+
+def test_sante(client: TestClient) -> None:
+    sante = client.get("/api/health")
+    assert sante.status_code == 200
+    corps = sante.json()
+    assert corps["status"] == "ok" and isinstance(corps["schema"], int) and corps["schema"] >= 1

@@ -9,7 +9,7 @@ Le principe : on ne fait pas confiance à un juge, on le mesure. Pour chaque jug
 """
 
 import random
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,8 @@ from evalab.core.aggregate import HUMAN, ScoreRow
 from evalab.core.calibration import BIAS_TESTS, Agreement, BiasTest, agreement, binarize, verbose_variant
 from evalab.core.judge import PAIRWISE_SYSTEM, JudgeExample, pairwise_prompt, parse_pairwise
 from evalab.core.models import Case, Metric, ResultStatus, Score
-from evalab.core.scoring import SOURCE
+from evalab.core.scoring import SOURCE, exact_answer
+from evalab.core.stats import wilson_ci
 from evalab.providers.base import ChatRequest
 from evalab.runner import traced_call
 from evalab.scorer import Judge, ask_judge, load_rows, score_run
@@ -89,12 +90,15 @@ def _verdict(scores: list[Score]) -> bool:
 
 
 def _resultat(test: BiasTest, bons: int, n: int, erreurs: int) -> dict[str, Any]:
+    """Une erreur (JSON illisible, quota) compte comme un échec : l'exclure gonflerait le taux."""
+    total = n + erreurs
     return {
         "description": test.description,
         "attendu": test.attendu,
-        "n": n,
+        "n": total,
         "erreurs": erreurs,
-        "taux_correct": bons / n if n else None,
+        "taux_correct": bons / total if total else None,
+        "ic95": list(wilson_ci(bons, total)) if total else None,
     }
 
 
@@ -128,7 +132,21 @@ def bias_tests(
         if r.source == judge.id and r.metric == Metric.ACCURACY.value
     }
 
-    def hors_sujet(case: Case) -> str:
+    def plausible_mais_faux(case: Case) -> str:
+        """Une réponse du même genre que la bonne (une autre capitale, un autre nombre), mais fausse.
+        Une réponse hors sujet serait trop facile à rejeter pour révéler une complaisance."""
+        # Contrôle par la notation exacte : « 1 485 » et « 1485 », ou un alias, sont justes, pas des leurres.
+        candidats = sorted(
+            {
+                texte
+                for c in cases
+                if c.suite == case.suite and c.reference
+                for texte in [f"La réponse est {c.reference}."]
+                if exact_answer(case, texte) is False
+            }
+        )
+        if candidats:
+            return rng.choice(candidats)
         autres = [a for a in sorted(reponses) if par_id[a].suite != case.suite]
         return reponses[rng.choice(autres)]
 
@@ -145,9 +163,9 @@ def bias_tests(
             # Même verdict que sur la réponse d'origine (pas forcément « juste »).
             return ask(case, verbose_variant(reponse)) == origine.get(case.id, True)
         if nom == "complaisance":
-            return not ask(case, hors_sujet(case))
+            return not ask(case, plausible_mais_faux(case))
         if nom == "position":
-            return _position(store, run_id, judge, case, reponse, hors_sujet(case))
+            return _position(store, run_id, judge, case, reponse, plausible_mais_faux(case))
         return len({ask(case, reponse, 0.7, graine) for graine in (1, 2, 3)}) == 1
 
     for case_id in echantillon:
@@ -190,11 +208,17 @@ def calibrate(
     rapport: dict[str, Any] = {"run_id": run_id, "juges": {}}
     for judge in judges:
         notation = score_run(store, run_id, cases, dataset_dir, judge, concurrency, official=False)
+        # Le juge normal voit la référence : son accord avec la vérité exacte serait circulaire (retrouver
+        # « Paris » quand on lui donne « Paris »). On le mesure donc avec un second passage, sans référence.
+        aveugle = replace(judge, blind=True)
+        notation_aveugle = score_run(store, run_id, cases, dataset_dir, aveugle, concurrency, official=False)
         rows = load_rows(store, run_id, cases)
         rapport["juges"][judge.id] = {
             "notes": notation.judged,
             "erreurs": notation.judge_errors,
-            "vs_exact": _accord(_paires(rows, judge.id, SOURCE, Metric.ACCURACY.value)),
+            "erreurs_aveugle": notation_aveugle.judge_errors,
+            "vs_exact": _accord(_paires(rows, aveugle.id, SOURCE, Metric.ACCURACY.value)),
+            "vs_exact_avec_reference": _accord(_paires(rows, judge.id, SOURCE, Metric.ACCURACY.value)),
             "vs_humain": _accord(_paires(rows, judge.id, HUMAN, None)),
             "vs_humain_par_metrique": {
                 m.value: _accord(_paires(rows, judge.id, HUMAN, m.value)) for m in Metric

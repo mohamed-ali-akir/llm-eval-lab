@@ -6,7 +6,7 @@ import pytest
 
 from evalab.core.models import Metric
 from evalab.core.regression import GateThresholds, compare, decide, passed
-from evalab.core.stats import binomial_cdf, mcnemar_exact, paired_bootstrap_ci
+from evalab.core.stats import binomial_cdf, mcnemar_exact, mean_ci, paired_bootstrap_ci, wilson_ci
 
 ACC = Metric.ACCURACY.value
 HAL = Metric.HALLUCINATION.value
@@ -150,3 +150,16 @@ def test_baisse_partielle_vue_par_le_bootstrap() -> None:
     c = cmp.metrics[Metric.ACCURACY]
     assert c.p_value == 1.0 and math.isclose(c.gain_high, -0.5)
     assert not decide(cmp, GateThresholds()).passed
+
+
+def test_wilson_ne_s_ecrase_pas_a_zero() -> None:
+    low, high = wilson_ci(0, 34)
+    assert low == 0.0 and 0.09 < high < 0.11  # 0 sur 34 n'exclut pas un taux réel de 10 %
+    low, high = wilson_ci(6, 6)
+    assert 0.60 < low < 0.62 and high == 1.0  # 6 sur 6 reste compatible avec 61 %
+
+
+def test_intervalle_selon_le_type_de_note() -> None:
+    assert mean_ci([0.0] * 34) == wilson_ci(0, 34)
+    low, high = mean_ci([0.5, 1.0, 0.5, 1.0])
+    assert 0.5 <= low <= high <= 1.0
