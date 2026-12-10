@@ -20,6 +20,11 @@ class Config:
     exports: Path | None = None  # fichiers exportés, ex. relectures (défaut : <root>/data)
 
     @property
+    def cibles_http(self) -> Path:
+        """Description des chatbots `http:<nom>` : celle de la mission si elle est active."""
+        return (self.jeux.parent if self.mission and self.jeux else self.root) / "cibles-http.toml"
+
+    @property
     def dossier_jeux(self) -> Path:
         return self.jeux or self.root / "datasets"
 

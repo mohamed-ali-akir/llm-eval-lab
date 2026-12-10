@@ -5,11 +5,12 @@ from pathlib import Path
 from evalab.providers.base import ChatProvider
 from evalab.providers.cache import CachedProvider, CacheMode
 from evalab.providers.docs_assistant import DocsAssistantProvider
+from evalab.providers.http_client import HttpProvider, charger_cibles
 from evalab.providers.openai_compat import OpenAICompatibleProvider
 from evalab.providers.remote import ClaudeCliProvider, GeminiProvider, OllamaProvider
 from evalab.providers.testing import COMPORTEMENTS, MockProvider
 
-FOURNISSEURS = ("ollama", "gemini", "claude", "openai", "docs-assistant", "mock")
+FOURNISSEURS = ("ollama", "gemini", "claude", "openai", "docs-assistant", "http", "mock")
 
 
 def parse_target(spec: str) -> tuple[str, str]:
@@ -20,7 +21,9 @@ def parse_target(spec: str) -> tuple[str, str]:
     return provider, model
 
 
-def make_provider(provider: str, model: str, cassettes: Path, mode: CacheMode) -> CachedProvider:
+def make_provider(
+    provider: str, model: str, cassettes: Path, mode: CacheMode, cibles_http: Path | None = None
+) -> CachedProvider:
     inner: ChatProvider | None = None
     if mode != CacheMode.REPLAY:
         if provider == "ollama":
@@ -33,6 +36,11 @@ def make_provider(provider: str, model: str, cassettes: Path, mode: CacheMode) -
             inner = OpenAICompatibleProvider(model)
         elif provider == "docs-assistant":
             inner = DocsAssistantProvider(model)
+        elif provider == "http":
+            cibles = charger_cibles(cibles_http) if cibles_http else {}
+            if model not in cibles:
+                raise ValueError(f"cible http:{model} absente de {cibles_http} (section [http.{model}])")
+            inner = HttpProvider(cibles[model])
         elif provider == "mock":
             if model not in COMPORTEMENTS:
                 raise ValueError(f"mock inconnu : {model} ; disponibles : {sorted(COMPORTEMENTS)}")
@@ -43,6 +51,6 @@ def make_provider(provider: str, model: str, cassettes: Path, mode: CacheMode) -
     cached = CachedProvider(inner, fichier, mode, name=provider)
     if mode == CacheMode.REPLAY and provider == "ollama":
         cached.supports_images = OllamaProvider.supports_images_for(model)
-    elif mode == CacheMode.REPLAY and provider == "docs-assistant":
+    elif mode == CacheMode.REPLAY and provider in ("docs-assistant", "http"):
         cached.supports_images = False
     return cached

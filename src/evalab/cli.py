@@ -180,7 +180,7 @@ def run(
     provider_name, model = parse_target(target)
     system = load_prompt(cfg.prompts, prompt)
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
-    provider = make_provider(provider_name, model, cfg.cassettes, cache)
+    provider = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http)
     store = Store(cfg.db)
     run_id = store.create_run(
         label=label or f"{target}+{prompt}",
@@ -254,7 +254,7 @@ def resume(
         model = str(run_row["model"])
         prompt_id = str(run_row["prompt_id"])
         system = load_prompt(cfg.prompts, prompt_id)
-        provider = make_provider(provider_name, model, cfg.cassettes, cache)
+        provider = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http)
         store.finish_run(run_id, "running")
         print(
             f"Reprise de {run_id} : {len(remaining)} cas restant(s) sur {len(all_cases)} "
@@ -302,7 +302,9 @@ def _make_judge(
     if fewshot and store:
         exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
         examples = human_examples(store, dataset_store.load(dataset_dir or cfg.dataset), fewshot, exclude)
-    return Judge(make_provider(provider_name, model, cfg.cassettes, cache), model, spec, examples)
+    return Judge(
+        make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http), model, spec, examples
+    )
 
 
 def _score(
