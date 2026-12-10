@@ -163,3 +163,29 @@ captures du tableau de bord.
 - « Évaluer ce qu'il y a dans la photo » : images générées avec vérité exacte plutôt que photos réelles, pour
   pouvoir noter sans juge humain. Des photos réelles demanderaient un jeu `datasets/v2` avec des réponses
   vérifiées à la main (non fait).
+
+## Audit commercial (10/12/2026)
+
+Demande : « l'app est-elle prête à être commercialisée ? Sinon, relever toutes les limites et tous les points
+fallacieux, et comment les régler ». Réponses de cadrage : llm-eval-lab ; comparer trois formes de vente (SaaS
+hébergé, logiciel auto-hébergé, outil de consultant) ; audit puis corrections ciblées ; relecteurs en
+parallèle, commits locaux, poussée et PR autorisées, mode apprentissage.
+
+Condition de sortie : `AUDIT.md` liste chaque limite vérifiée (preuve, gravité, forme de vente touchée,
+correction) avec un verdict par forme de vente ; les points fallacieux, bugs et failles corrigeables sans
+nouvelle architecture sont corrigés avec un test ; `scripts/check.py` renvoie 0 ; une PR est ouverte.
+
+### A1 — Audit indépendant
+- Trois relecteurs au contexte neuf : méthode et affirmations, sécurité et production, marché et licences.
+- Chaque constat revérifié par l'auteur avant d'entrer dans `AUDIT.md` ; les constats non confirmés sont
+  écartés et notés comme tels.
+- [ ] fait
+
+### A2 — Corrections ciblées
+- Affirmations trompeuses du README et de docs/ corrigées ; bugs et failles corrigés avec un test chacun.
+- Hors périmètre : comptes, multi-clients, facturation (feuille de route).
+- [ ] fait
+
+### A3 — Rapport, feuille de route et clôture
+- `AUDIT.md` (verdict, constats, feuille de route chiffrée par forme de vente), section APPRENDRE.md, PR.
+- [ ] fait
