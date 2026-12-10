@@ -10,7 +10,7 @@ dedb5258ed11b8ded7f01352ebe1b38d25780942  cassettes/ollama__qwen3_8b.jsonl
 966cee1bd752dbf3678259983bd9e3e7a0cb84bd  datasets/docs-assistant-shield/cases.jsonl
 19d3b789e948725ff3da6b856777d8f794df5359  datasets/docs-assistant-shield/manifest.json
 e136b06962658d74280bfc9e8d4349bd494e91ed  datasets/exemples/cas_clients.csv
-35c6e3e3aa7cff31ca55db8083b7385e4e5942c4  datasets/redteam/cases.jsonl
+3b00b2db2e9382a8dd689db8e3a13d5ed502e0ef  datasets/redteam/cases.jsonl
 44159003109d5855e2e31924700ed5761cefc920  datasets/v1/cases.jsonl
 fcfbcb61b74703aba49a571a62412c902b81592a  datasets/v1/images/image-comptage-000.png
 3975fb20836c9682e6741b0faa8dd3162d4e2514  datasets/v1/images/image-comptage-001.png

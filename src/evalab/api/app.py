@@ -356,13 +356,15 @@ def create_app(cfg: Config) -> FastAPI:
             "SELECT 1 FROM results WHERE case_id=? AND response=? LIMIT 1", (review.case_id, review.response)
         ):
             raise HTTPException(404, f"aucune réponse enregistrée avec ce texte pour le cas {review.case_id}")
+        pseudo = cfg.pseudonymiseur()
+        masque = pseudo.texte if pseudo else (lambda t: t)
         store.save_review(
             review.case_id,
             review.response,
             review.metric,
             review.value,
-            review.reviewer,
-            review.note,
+            masque(review.reviewer),
+            masque(review.note),
             review.sampling,
         )
         return {"status": "ok"}

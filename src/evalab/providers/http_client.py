@@ -37,6 +37,7 @@ FICHIER_CIBLES = "cibles-http.toml"
 NOM_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")
 METHODES = ("POST", "PUT", "GET")
 JOKERS = re.compile(r"\{\{(question|system)\}\}")
+SEPARATEURS = re.compile(r"[\s=;,:]+")  # « session=<jeton>; theme=x », « ApiKey=<jeton> »
 MIN_MORCEAU_SECRET = 8  # « Bearer » et « Basic » restent lisibles, le jeton qui suit est masqué
 
 
@@ -168,7 +169,7 @@ class HttpProvider:
                 )
             entetes[entete] = valeur
         # Un serveur peut recopier le jeton seul, sans « Bearer » : chaque morceau long de la valeur est masqué.
-        morceaux = {m for v in entetes.values() for m in v.split() if len(m) >= MIN_MORCEAU_SECRET}
+        morceaux = {m for v in entetes.values() for m in SEPARATEURS.split(v) if len(m) >= MIN_MORCEAU_SECRET}
         self._secrets = sorted({*entetes.values(), *morceaux}, key=len, reverse=True)
         self._client = httpx.Client(
             headers=entetes, timeout=cible.delai, transport=transport, follow_redirects=False
