@@ -29,7 +29,10 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q --strict-markers"
+markers = [
+  "grille(critere): preuve d'un critère de GRILLE.md (liste fermée dans scripts/grille.py)",
+]
 
 [tool.mypy]
 strict = true

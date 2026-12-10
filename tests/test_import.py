@@ -23,6 +23,7 @@ def projet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.mark.grille("A4")
 def test_aller_retour_csv(projet: Path) -> None:
     res = CliRunner().invoke(app, ["dataset", "import", str(EXEMPLE), "--name", "clients"])
     assert res.exit_code == 0, res.output
@@ -40,6 +41,7 @@ def test_aller_retour_csv(projet: Path) -> None:
     assert dataset_store.dataset_hash(dossier) in manifeste and '"count": 4' in manifeste
 
 
+@pytest.mark.grille("A4")
 def test_aller_retour_jsonl(projet: Path) -> None:
     source = projet / "cas.jsonl"
     cases = importer.parse_cases(EXEMPLE, "x")
@@ -73,6 +75,7 @@ def test_le_jeu_configure_est_protege(projet: Path) -> None:
         ("id,question,colonne_inconnue\na,Un ?,x\n", "ligne 2"),
     ],
 )
+@pytest.mark.grille("A4")
 def test_erreur_avec_numero_de_ligne(tmp_path: Path, contenu: str, message: str) -> None:
     fichier = tmp_path / "cas.csv"
     fichier.write_text(contenu, encoding="utf-8")
@@ -80,6 +83,7 @@ def test_erreur_avec_numero_de_ligne(tmp_path: Path, contenu: str, message: str)
         importer.parse_cases(fichier, "x")
 
 
+@pytest.mark.grille("A4")
 def test_erreur_jsonl_avec_numero_de_ligne(tmp_path: Path) -> None:
     fichier = tmp_path / "cas.jsonl"
     fichier.write_text('{"question": "Un ?"}\n\n{"question": "Deux ?", "metrics": ["inconnue"]}\n')

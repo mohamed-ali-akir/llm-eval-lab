@@ -5,6 +5,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parent.parent
 
 
@@ -25,10 +27,18 @@ def test_cassettes_du_faux_modele_ignorees() -> None:
     assert res.returncode == 0
 
 
+def test_rapports_de_la_grille_ignores() -> None:
+    res = subprocess.run(
+        ["git", "check-ignore", "-q", "reports/grille.json"], cwd=RACINE, capture_output=True, check=False
+    )
+    assert res.returncode == 0
+
+
 def _nom(spec: str) -> str:
     return re.split(r"[<>=!~\[ ;]", spec, maxsplit=1)[0].lower().replace("_", "-")
 
 
+@pytest.mark.grille("C6")
 def test_dependances_verrouillees() -> None:
     """Chaque dépendance déclarée (y compris dev) est figée à une version exacte dans requirements.lock."""
     projet = tomllib.loads((RACINE / "pyproject.toml").read_text(encoding="utf-8"))["project"]

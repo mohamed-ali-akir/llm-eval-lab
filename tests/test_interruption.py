@@ -46,6 +46,7 @@ def _statuts(projet: Path) -> list[str]:
 @pytest.mark.parametrize(
     ("exc", "attendu"), [(RuntimeError("panne"), "failed"), (KeyboardInterrupt(), "interrupted")]
 )
+@pytest.mark.grille("D2")
 def test_run_interrompu_n_est_plus_running(
     projet: Path, monkeypatch: pytest.MonkeyPatch, exc: BaseException, attendu: str
 ) -> None:

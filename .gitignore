@@ -16,3 +16,4 @@ web/node_modules/
 web/dist/
 data/*.log
 cassettes/mock__*
+reports/

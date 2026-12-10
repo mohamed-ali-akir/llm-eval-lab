@@ -23,12 +23,14 @@ def projet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.mark.grille("A6")
 def test_reference_passe(projet: Path) -> None:
     res = CliRunner().invoke(app, ["gate", "--cache", "replay"])
     assert res.exit_code == 0, res.output
     assert "BARRIÈRE : OK" in res.output
 
 
+@pytest.mark.grille("A6")
 def test_prompt_casse_fait_echouer(projet: Path) -> None:
     res = CliRunner().invoke(app, ["gate", "--cache", "replay", "--prompt", "assistant-casse"])
     assert res.exit_code == 1, res.output
@@ -36,6 +38,7 @@ def test_prompt_casse_fait_echouer(projet: Path) -> None:
     assert "Bascules réussi -> raté" in res.output
 
 
+@pytest.mark.grille("A6")
 def test_cassette_absente_donne_le_code_2(projet: Path) -> None:
     (projet / "prompts" / "jamais-enregistre.md").write_text("Réponds en un mot.", encoding="utf-8")
     res = CliRunner().invoke(app, ["gate", "--cache", "replay", "--prompt", "jamais-enregistre"])

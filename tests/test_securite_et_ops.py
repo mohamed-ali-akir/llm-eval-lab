@@ -38,6 +38,7 @@ def test_pairwise_prompt_encadre_le_document_contre_l_injection() -> None:
     assert prompt.count("<<<FIN-DOCUMENT-") == 2
 
 
+@pytest.mark.grille("C3")
 def test_gemini_masque_la_cle_dans_les_erreurs(monkeypatch: pytest.MonkeyPatch) -> None:
     cle = "AIzaSyTestSecretKeyNeDoitPasFuir12345"
     monkeypatch.setenv("GEMINI_API_KEY", cle)
@@ -51,6 +52,7 @@ def test_gemini_masque_la_cle_dans_les_erreurs(monkeypatch: pytest.MonkeyPatch) 
     assert cle not in str(exc.value) and "***" in str(exc.value)
 
 
+@pytest.mark.grille("D2")
 def test_resume_ne_rejoue_que_les_cas_manquants_ou_en_erreur(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -96,6 +98,7 @@ def test_resume_ne_rejoue_que_les_cas_manquants_ou_en_erreur(
     store2.close()
 
 
+@pytest.mark.grille("D4")
 def test_purge_et_backup_sqlite(tmp_path: Path) -> None:
     store = Store(tmp_path / "evalab.db")
     rid = store.create_run(
