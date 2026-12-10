@@ -134,6 +134,7 @@ def calibrate_cmd(
             "    (la seconde ligne est circulaire : elle vérifie surtout que le juge sait lire la référence)"
         )
         print(f"  accord avec les humains (toutes métriques) : {_fmt_accord(r['vs_humain'])}")
+        print(f"  … sur les seules relectures tirées au hasard : {_fmt_accord(r.get('vs_humain_aleatoire'))}")
         print(f"  accord avec les règles à motifs          : {_fmt_accord(r['vs_regles'])}")
         for nom, b in r["biais"].items():
             if b["taux_correct"] is None:

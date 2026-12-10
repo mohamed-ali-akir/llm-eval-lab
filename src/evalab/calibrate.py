@@ -229,6 +229,7 @@ def calibrate(
         aveugle = replace(judge, blind=True)
         notation_aveugle = score_run(store, run_id, cases, dataset_dir, aveugle, concurrency, official=False)
         rows = load_rows(store, run_id, cases)
+        aleatoires = {(r["case_id"], r["metric"]) for r in store.reviews_for_run(run_id, "random")}
         rapport["juges"][judge.id] = {
             "notes": notation.judged,
             "erreurs": notation.judge_errors,
@@ -236,6 +237,15 @@ def calibrate(
             "vs_exact": _accord(_paires(rows, aveugle.id, SOURCE, Metric.ACCURACY.value)),
             "vs_exact_avec_reference": _accord(_paires(rows, judge.id, SOURCE, Metric.ACCURACY.value)),
             "vs_humain": _accord(_paires(rows, judge.id, HUMAN, None)),
+            # Seule la part tirée au hasard mesure le juge sans le biais de la file (désaccords en premier).
+            "vs_humain_aleatoire": _accord(
+                _paires(
+                    [r for r in rows if r.source != HUMAN or (r.case_id, r.metric) in aleatoires],
+                    judge.id,
+                    HUMAN,
+                    None,
+                )
+            ),
             "vs_humain_par_metrique": {
                 m.value: _accord(_paires(rows, judge.id, HUMAN, m.value)) for m in Metric
             },

@@ -259,3 +259,16 @@ def test_leurre_jamais_equivalent_a_la_bonne_reponse(store: Store, tmp_path: Pat
     assert ("Calcul 0 ?", "La réponse est 7.") in vus
     assert ("Calcul 0 ?", "La réponse est 1 485.") not in vus
     assert ("Calcul 1 ?", "La réponse est 1485.") not in vus
+
+
+def test_kappa_humain_sur_la_seule_part_aleatoire(store: Store, tmp_path: Path) -> None:
+    run_id = _campagne(store, bonnes={1, 2, 3, 4})
+    oui = Judge(MockProvider(lambda r: '{"accuracy": 1}'), "m", "mock:oui", [])
+    # File prioritaire : des cas où l'humain contredit le juge ; part aléatoire : il est d'accord.
+    for i, (valeur, tirage) in enumerate(
+        [(0.0, "priority"), (0.0, "priority"), (1.0, "random"), (1.0, "random")], 1
+    ):
+        store.save_review(f"c{i}", f"La réponse est {i}.", "accuracy", valeur, "ali", sampling=tirage)
+    r = calibrate(store, run_id, CASES, tmp_path, [oui], perturb=0)["juges"][oui.id]
+    assert r["vs_humain"]["n"] == 4 and r["vs_humain"]["accord"] == 0.5
+    assert r["vs_humain_aleatoire"]["n"] == 2 and r["vs_humain_aleatoire"]["accord"] == 1

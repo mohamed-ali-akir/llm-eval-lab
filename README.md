@@ -15,19 +15,24 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **473 cas générés avec leur vérité exacte** : faits, calculs, dates, conversions, pièges à hallucination,
   fausses prémisses, fidélité à un document, sécurité, sur-refus, et 100 images dessinées (compter, lire,
   couleur, graphique, position).
-- **Plusieurs cibles** : modèles locaux Ollama, Gemini (API REST), Claude (CLI `claude -p`), et un faux
-  modèle déterministe pour les tests.
+- **Plusieurs cibles** : modèles locaux Ollama, Gemini (API REST), toute API compatible OpenAI (OpenAI,
+  Mistral, vLLM, LM Studio ou le chatbot d'un client), Claude (CLI `claude -p`), et un faux modèle
+  déterministe pour les tests. Réessais communs sur les erreurs passagères ; réponses tronquées signalées.
 - **Notation à trois sources** : contrôle exact quand la réponse est connue, LLM juge avec grille et sortie
-  JSON validée sinon, relecture humaine qui a toujours le dernier mot.
+  JSON validée sinon, relecture humaine qui a toujours le dernier mot. Quand une réponse hésite entre
+  plusieurs candidates (« Sofia ? Budapest ? Bucarest »), le contrôle exact laisse le juge trancher.
 - **Juge mesuré, pas supposé fiable** : accord et kappa de Cohen contre la vérité exacte (le juge ne voit
   alors pas la référence, sinon la mesure serait circulaire) et contre les relectures humaines, plus quatre
-  tests de biais (longueur, complaisance, position, constance) avec leur intervalle de confiance.
-- **Juge protégé contre l'injection** : la réponse jugée est encadrée par des balises qu'elle ne peut pas
-  prévoir, et le juge a ordre de n'obéir à rien de ce qu'elle contient.
+  tests de biais (longueur, complaisance, position, constance) et un test d'hallucination (fait faux
+  glissé dans une réponse juste), avec leur intervalle de confiance.
+- **Juge protégé contre l'injection** : la réponse jugée, le document et les commentaires sont encadrés
+  par des balises qu'ils ne peuvent pas prévoir, et le juge a ordre de n'obéir à rien de ce qu'ils
+  contiennent.
 - **Comparaison appariée** de modèles et de prompts sur les mêmes questions : bootstrap apparié, test de
   McNemar exact, liste des cas qui basculent.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
-  2 (impossible de conclure). Elle tourne dans la CI, sans clé, grâce aux réponses enregistrées.
+  2 (impossible de conclure : appel en erreur, juge différent, cassette absente). Elle tourne dans la CI,
+  sans clé, grâce aux réponses enregistrées.
 - **Observabilité** : chaque appel laisse une trace (latence, jetons, coût, cache, erreur) ; le tableau de
   bord en tire p50, p95 et taux d'erreur par modèle.
 
@@ -114,8 +119,13 @@ evalab calibrate last -j ollama:qwen3:8b --perturb 30
 evalab review last                          # relecture humaine dans le terminal
 ```
 
-Gemini lit sa clé dans la variable d'environnement `GEMINI_API_KEY`. Claude passe par la commande
-`claude -p` de l'abonnement ; aucune clé API Anthropic n'est utilisée.
+Gemini lit sa clé dans la variable d'environnement `GEMINI_API_KEY`. Le fournisseur `openai:<modèle>`
+appelle `$OPENAI_BASE_URL/chat/completions` (OpenAI par défaut) avec la clé `OPENAI_API_KEY` si elle est
+définie. Claude passe par la commande `claude -p` de l'abonnement ; aucune clé API Anthropic n'est utilisée.
+
+`evalab run` échoue (code 1) si plus de 5 % des cas sont en erreur (`--max-errors`), et signale les réponses
+coupées par la limite de jetons (`--max-tokens`, 512 par défaut). `score` et `compare` refusent une campagne
+notée sur un autre jeu de données ou par un autre juge, sauf `--force`.
 
 Si la variable `EVALAB_API_TOKEN` est définie, `evalab serve` exige l'en-tête `Authorization: Bearer <jeton>`
 pour toute écriture ; le tableau de bord le lit dans `localStorage.evalab_token`.
