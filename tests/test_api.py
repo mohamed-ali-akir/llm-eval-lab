@@ -107,7 +107,10 @@ def test_reference_de_la_barriere(client: TestClient, tmp_path: Path) -> None:
     shutil.copytree(RACINE / "baselines", tmp_path / "baselines")
     gate = client.get("/api/gate").json()
     assert gate["cases"] == 30 and "hallucination" in gate["thresholds"]["critical_suites"]
-    cmp = client.get("/api/compare", params={"a": "reference", "b": "last"}).json()
+    # La campagne du mock n'a pas le juge de la référence : refus, sauf comparaison forcée.
+    assert client.get("/api/compare", params={"a": "reference", "b": "last"}).status_code == 409
+    cmp = client.get("/api/compare", params={"a": "reference", "b": "last", "force": "true"}).json()
+    assert any("juges différents" in w for w in cmp["warnings"])
     assert cmp["a"].startswith("référence gate")
     # La campagne du mock ne couvre pas les cas de la référence : la barrière doit refuser de conclure OK.
     assert cmp["missing"] > 0 and not cmp["decision"]["passed"]

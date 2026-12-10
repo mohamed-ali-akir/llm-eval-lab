@@ -52,7 +52,16 @@ def shield_block_message(status_code: int, body_text: str) -> str | None:
 
 
 def mask_secret(message: str, secret: str | None) -> str:
-    """Masque un secret s'il a été recopié dans un message d'erreur du serveur."""
-    if secret and secret in message:
-        return message.replace(secret, "***")
+    """Masque un secret s'il a été recopié dans un message d'erreur du serveur, même tronqué : un corps
+    d'erreur coupé à N caractères peut ne garder que le début de la clé, qui suffit à la faire fuir."""
+    if not secret:
+        return message
+    message = message.replace(secret, "***")
+    for longueur in range(len(secret) - 1, MIN_PREFIXE_MASQUE - 1, -1):
+        prefixe = secret[:longueur]
+        if prefixe in message:
+            message = message.replace(prefixe, "***")
     return message
+
+
+MIN_PREFIXE_MASQUE = 6  # en dessous, le préfixe ne révèle presque rien et masquerait du texte ordinaire

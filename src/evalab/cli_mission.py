@@ -35,7 +35,11 @@ def activer(nom: str | None) -> None:
             f"Conservation ({mission.conservation_jours} j) : {bilan.campagnes} campagne(s), "
             f"{bilan.relectures} relecture(s) et {bilan.fichiers} fichier(s) échus effacés."
         )
-    activer_mission(EspaceMission(mission.nom, mission.db, mission.cassettes))
+    activer_mission(
+        EspaceMission(
+            mission.nom, mission.db, mission.cassettes, mission.jeux, mission.baselines, mission.exports
+        )
+    )
 
 
 @mission_app.command("init")

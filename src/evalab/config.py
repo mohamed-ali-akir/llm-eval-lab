@@ -14,7 +14,22 @@ class Config:
     prompts: Path
     cassettes: Path
     raw: dict[str, Any] = field(default_factory=dict)
-    mission: str | None = None  # mission active : base et cassettes sont alors les siennes
+    mission: str | None = None  # mission active : tout ce qui s'écrit va dans son espace
+    jeux: Path | None = None  # où `dataset import` écrit (défaut : <root>/datasets)
+    baselines: Path | None = None  # références de la barrière (défaut : <root>/baselines)
+    exports: Path | None = None  # fichiers exportés, ex. relectures (défaut : <root>/data)
+
+    @property
+    def dossier_jeux(self) -> Path:
+        return self.jeux or self.root / "datasets"
+
+    @property
+    def dossier_baselines(self) -> Path:
+        return self.baselines or self.root / "baselines"
+
+    @property
+    def dossier_exports(self) -> Path:
+        return self.exports or self.root / "data"
 
 
 @dataclass(frozen=True)
@@ -22,6 +37,9 @@ class EspaceMission:
     nom: str
     db: Path
     cassettes: Path
+    jeux: Path
+    baselines: Path
+    exports: Path
 
 
 _espace: EspaceMission | None = None
@@ -50,6 +68,9 @@ def load_config(root: Path | None = None) -> Config:
             _espace.cassettes,
             raw,
             _espace.nom,
+            _espace.jeux,
+            _espace.baselines,
+            _espace.exports,
         )
     return Config(
         root,
@@ -62,17 +83,18 @@ def load_config(root: Path | None = None) -> Config:
 
 
 def resolve_dataset(cfg: Config, dataset: str | None) -> Path:
-    """Résout un nom de jeu (`datasets/<nom>`) ou un chemin vers un dossier de jeu de données."""
+    """Résout un nom de jeu (jeux de la mission, puis `datasets/<nom>` du projet) ou un chemin."""
     if not dataset:
         return cfg.dataset
-    par_nom = cfg.root / "datasets" / dataset
-    if (par_nom / "cases.jsonl").is_file():
-        return par_nom
+    candidats = [cfg.dossier_jeux / dataset, cfg.root / "datasets" / dataset]
+    for par_nom in candidats:
+        if (par_nom / "cases.jsonl").is_file():
+            return par_nom
     chemin = Path(dataset)
     if not chemin.is_absolute():
         chemin = (cfg.root / chemin).resolve()
     if (chemin / "cases.jsonl").is_file():
         return chemin
     raise FileNotFoundError(
-        f"jeu de données introuvable : « {dataset} » (ni dans {par_nom}, ni dans {chemin})"
+        f"jeu de données introuvable : « {dataset} » (ni dans {candidats[0]}, ni dans {chemin})"
     )

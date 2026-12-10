@@ -156,7 +156,7 @@ def run_suite(
 
 
 def baseline_path(cfg: Config, name: str) -> Path:
-    return cfg.root / "baselines" / f"{name}.json"
+    return cfg.dossier_baselines / f"{name}.json"
 
 
 def baseline_document(gate: GateConfig, run: SuiteRun, dataset: str) -> dict[str, Any]:

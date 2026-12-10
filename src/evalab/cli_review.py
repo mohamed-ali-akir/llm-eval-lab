@@ -1,7 +1,6 @@
 """Commandes de relecture humaine et d'étalonnage des juges."""
 
 import json
-from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -16,7 +15,7 @@ from evalab.review import ask_labels, pick_for_review
 from evalab.scorer import Judge, load_rows
 from evalab.store.db import Store
 
-FICHIER_RELECTURES = Path("data") / "reviews.jsonl"
+FICHIER_RELECTURES = "reviews.jsonl"  # dans cfg.dossier_exports (data/ du projet, ou la mission)
 RunRef = Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")]
 
 
@@ -63,7 +62,7 @@ def labels_export() -> None:
     rows = Store(cfg.db).query(
         "SELECT case_id, response, metric, value, reviewer, note, created_at, sampling FROM reviews ORDER BY case_id, metric"
     )
-    chemin = cfg.root / FICHIER_RELECTURES
+    chemin = cfg.dossier_exports / FICHIER_RELECTURES
     chemin.parent.mkdir(parents=True, exist_ok=True)
     chemin.write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8", newline="\n"
@@ -76,7 +75,7 @@ def labels_import() -> None:
     """Charge data/reviews.jsonl dans la base (par exemple sur une autre machine)."""
     cfg = load_config()
     store = Store(cfg.db)
-    chemin = cfg.root / FICHIER_RELECTURES
+    chemin = cfg.dossier_exports / FICHIER_RELECTURES
     lignes = [json.loads(ligne) for ligne in chemin.read_text(encoding="utf-8").splitlines() if ligne.strip()]
     for r in lignes:
         store.save_review(
