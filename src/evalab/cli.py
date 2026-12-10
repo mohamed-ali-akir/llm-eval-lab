@@ -162,6 +162,7 @@ def dataset_import(
                         "aliases": [pseudo.texte(a) for a in c.aliases],
                         "reference": pseudo(c.reference),
                         "context": pseudo(c.context),
+                        "turns": [pseudo.texte(t) for t in c.turns],
                     }
                 )
                 for c in cases
@@ -645,6 +646,25 @@ def backup(
     store = Store(cfg.db)
     store.backup(dest)
     print(f"Sauvegarde écrite : {dest.as_posix()}")
+
+
+@app.command()
+def restore(
+    source: Annotated[
+        Path, typer.Argument(help="Sauvegarde SQLite produite par evalab backup.", exists=True)
+    ],
+    force: Annotated[
+        bool, typer.Option("--force", help="Remplacer une base qui contient déjà des campagnes.")
+    ] = False,
+) -> None:
+    """Restaure une sauvegarde dans la base configurée (celle de la mission avec --mission)."""
+    cfg = _cfg()
+    try:
+        Store.restore(source, cfg.db, force=force)
+    except (FileExistsError, ValueError) as e:
+        print(f"Restauration refusée : {e}")
+        raise typer.Exit(1) from e
+    print(f"Base restaurée depuis {source.as_posix()} : {cfg.db.as_posix()}")
 
 
 @app.command()
