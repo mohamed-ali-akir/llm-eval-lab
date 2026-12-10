@@ -133,17 +133,32 @@ def rivals_by_case(cases: Sequence[Case]) -> dict[str, list[str]]:
     « Sofia ? Budapest ? Bucarest » contient la bonne capitale, mais aussi deux mauvaises : la réponse
     hésite, elle ne sait pas.
     """
-    par_suite: dict[str, set[str]] = {}
+    par_type: dict[tuple[str, str], set[str]] = {}
     for c in cases:
         if c.reference and c.numeric is None:
-            par_suite.setdefault(c.suite, set()).add(c.reference)
+            par_type.setdefault(_type_de_question(c), set()).add(c.reference)
     out: dict[str, list[str]] = {}
     for c in cases:
         if c.numeric is not None or not c.reference:
             continue
         justes = {normalize(a) for a in c.accepted_answers()}
-        out[c.id] = sorted(r for r in par_suite.get(c.suite, ()) if normalize(r) not in justes)
+        out[c.id] = sorted(
+            r
+            for r in par_type.get(_type_de_question(c), ())
+            if normalize(r) not in justes and len(normalize(r)) >= _RIVAL_MIN
+        )
     return out
+
+
+# Une concurrente de moins de 3 lettres (« Au », « Ne », « C ») se confond avec un mot courant (« au »,
+# « ne », « c'est ») : elle ferait passer pour hésitante une réponse qui ne l'est pas.
+_RIVAL_MIN = 3
+
+
+def _type_de_question(case: Case) -> tuple[str, str]:
+    """Même suite et même gabarit d'identifiant (« capitale-012 » → « capitale ») : une suite peut mélanger
+    des questions de natures différentes, dont les réponses ne sont pas concurrentes (capitale et symbole)."""
+    return case.suite, case.id.rsplit("-", 1)[0]
 
 
 def exact_answer(case: Case, response: str, rivals: Sequence[str] = ()) -> bool | None:

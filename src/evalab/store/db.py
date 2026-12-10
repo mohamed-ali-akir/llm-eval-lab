@@ -83,12 +83,13 @@ MIGRATIONS: list[str] = [
     );
     """,
     # 4 : réponse coupée par la limite de jetons. Les campagnes plus anciennes n'ont pas gardé la raison
-    # d'arrêt : une réponse qui a atteint 512 jetons (la limite d'alors) est marquée tronquée.
+    # d'arrêt : une réponse d'Ollama ou de Gemini qui a atteint 512 jetons (la limite d'alors) est marquée
+    # tronquée. claude -p n'a pas de limite de jetons : ses réponses ne le sont jamais.
     """
     ALTER TABLE results ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0;
     UPDATE results SET truncated = 1 WHERE status = 'ok' AND EXISTS (
       SELECT 1 FROM spans s WHERE s.run_id = results.run_id AND s.case_id = results.case_id
-        AND s.kind = 'target' AND s.status = 'ok' AND s.output_tokens >= 512
+        AND s.kind = 'target' AND s.status = 'ok' AND s.output_tokens >= 512 AND s.provider IN ('ollama', 'gemini')
     );
     """,
     # 5 : origine de la relecture dans la file. « random » = tirée au hasard (seule part qui mesure l'accord
@@ -222,7 +223,16 @@ class Store:
                     dataset_hash,
                     judge,
                     git_sha,
-                    json.dumps({**config, CLE_PROCESSUS: {"pid": os.getpid(), "host": socket.gethostname()}}),
+                    json.dumps(
+                        {
+                            **config,
+                            CLE_PROCESSUS: {
+                                "pid": os.getpid(),
+                                "host": socket.gethostname(),
+                                "platform": sys.platform,
+                            },
+                        }
+                    ),
                 ),
             )
         return run_id
@@ -363,7 +373,10 @@ class Store:
         for r in self.query("SELECT id, config FROM runs WHERE status='running'"):
             cfg = json.loads(r["config"] or "{}")
             pid = cfg.get(CLE_PROCESSUS, {}).get("pid")
-            if cfg.get(CLE_PROCESSUS, {}).get("host") == hote and isinstance(pid, int) and not vivant(pid):
+            proc = cfg.get(CLE_PROCESSUS, {})
+            # Même hôte ET même système : sous WSL, le nom d'hôte est le même mais les PID sont ceux de Linux.
+            meme_machine = proc.get("host") == hote and proc.get("platform") == sys.platform
+            if meme_machine and isinstance(pid, int) and not vivant(pid):
                 orphelines.append(str(r["id"]))
         with self._tx() as c:
             for run_id in orphelines:

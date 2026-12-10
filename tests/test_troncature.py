@@ -59,17 +59,22 @@ def test_migration_marque_les_anciennes_reponses_a_512_jetons(tmp_path: Path) ->
             "INSERT INTO runs (id, created_at, label, provider, model, prompt_id, prompt_version, dataset,"
             " dataset_hash) VALUES ('r', 't', 'l', 'p', 'm', 'p', 'v', 'd', 'h')"
         )
-        for case_id, jetons in (("plein", 512), ("court", 80)):
+        for case_id, fournisseur, jetons in (
+            ("plein", "ollama", 512),
+            ("court", "ollama", 80),
+            ("claude", "claude", 900),
+        ):
             c.execute(
                 "INSERT INTO results (run_id, case_id, status, response, error) VALUES ('r', ?, 'ok', 'x', NULL)",
                 (case_id,),
             )
             c.execute(
-                "INSERT INTO spans VALUES (?, 'r', ?, 'target', 'p', 'm', 't', 1, 1, ?, 0, 0, 'ok', NULL, 1)",
-                (case_id, case_id, jetons),
+                "INSERT INTO spans VALUES (?, 'r', ?, 'target', ?, 'm', 't', 1, 1, ?, 0, 0, 'ok', NULL, 1)",
+                (case_id, case_id, fournisseur, jetons),
             )
     store = Store(chemin)
     assert store.query("SELECT case_id, truncated FROM results ORDER BY case_id") == [
+        {"case_id": "claude", "truncated": 0},  # claude -p n'a pas de limite de jetons
         {"case_id": "court", "truncated": 0},
         {"case_id": "plein", "truncated": 1},
     ]

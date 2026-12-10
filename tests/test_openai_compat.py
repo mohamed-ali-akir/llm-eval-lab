@@ -159,7 +159,8 @@ def test_la_cle_n_apparait_dans_aucun_texte_persiste(env: None, tmp_path: Path) 
         config={},
     )
     cassette = tmp_path / "cassettes" / "openai__gpt-test.jsonl"
-    reponses = iter([_ok(), httpx.Response(401, text="clé refusée")])
+    # Le serveur recopie la clé dans son message d'erreur : elle ne doit être gardée nulle part.
+    reponses = iter([_ok(), httpx.Response(401, text=f"clé refusée : {CLE}")])
     p = CachedProvider(_fournisseur(lambda r: next(reponses)), cassette, CacheMode.RECORD, "openai")
     traced_call(store, p, REQ, run_id, "c1", "target")
     with pytest.raises(ProviderError) as e:

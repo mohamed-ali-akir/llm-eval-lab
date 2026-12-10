@@ -108,7 +108,11 @@ def _campagne(store: Store, label: str = "c", processus: dict[str, Any] | None =
 def test_pid_et_hote_enregistres(store: Store) -> None:
     config = json.loads(store.run(_campagne(store))["config"])  # type: ignore[index]
     assert config["suites"] is None
-    assert config[CLE_PROCESSUS] == {"pid": os.getpid(), "host": socket.gethostname()}
+    assert config[CLE_PROCESSUS] == {
+        "pid": os.getpid(),
+        "host": socket.gethostname(),
+        "platform": sys.platform,
+    }
 
 
 def test_pid_alive() -> None:
@@ -120,7 +124,8 @@ def test_campagne_orpheline_marquee_interrompue(projet: Path) -> None:
     """Processus tué sans passer par l'except : la campagne est rattrapée à la commande suivante."""
     store = Store(load_config(projet).db)
     hote = socket.gethostname()
-    orpheline = _campagne(store, "orpheline", {"pid": _pid_mort(), "host": hote})
+    orpheline = _campagne(store, "orpheline", {"pid": _pid_mort(), "host": hote, "platform": sys.platform})
+    wsl = _campagne(store, "wsl", {"pid": _pid_mort(), "host": hote, "platform": "linux-autre"})
     vivante = _campagne(store, "vivante")  # ce processus-ci tourne encore
     ailleurs = _campagne(store, "ailleurs", {"pid": _pid_mort(), "host": hote + "-autre"})
     ancienne = _campagne(store, "ancienne", {})  # d'avant l'enregistrement du PID
@@ -131,13 +136,16 @@ def test_campagne_orpheline_marquee_interrompue(projet: Path) -> None:
         orpheline: "interrupted",
         vivante: "running",
         ailleurs: "running",
+        wsl: "running",  # même nom d'hôte, autre système : PID d'un autre espace
         ancienne: "running",
     }
     assert "interrompue" in res.output
 
 
 def test_resolution_de_last_rattrape_les_orphelines(store: Store) -> None:
-    orpheline = _campagne(store, "orpheline", {"pid": _pid_mort(), "host": socket.gethostname()})
+    orpheline = _campagne(
+        store, "orpheline", {"pid": _pid_mort(), "host": socket.gethostname(), "platform": sys.platform}
+    )
     store.resolve_run("last")
     assert (store.run(orpheline) or {})["status"] == "interrupted"
 
@@ -146,3 +154,22 @@ def test_last_ignore_les_suites_de_la_barriere(store: Store) -> None:
     ordinaire = _campagne(store, "assistant-v2")
     _campagne(store, "gate:ollama:qwen3.5:4b+assistant-v2")
     assert store.resolve_run("last") == ordinaire
+
+
+def test_barriere_note_avec_les_concurrentes_du_jeu_complet(
+    projet: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La suite de la barrière n'est qu'un tirage : ses concurrentes viennent du jeu entier, comme en campagne."""
+    vus: dict[str, object] = {}
+
+    def espion(*args: object, **kwargs: object) -> object:
+        vus.update(kwargs)
+        raise RuntimeError("arrêt après capture")
+
+    monkeypatch.setattr(regression, "score_run", espion)
+    cfg = load_config(projet)
+    with pytest.raises(RuntimeError):
+        run_suite(cfg, Store(cfg.db), GateConfig.from_raw(cfg.raw), CacheMode.REPLAY)
+    rivaux = vus["rivals"]
+    assert isinstance(rivaux, dict)
+    assert len(rivaux) > len(regression.suite_cases(cfg, GateConfig.from_raw(cfg.raw)))

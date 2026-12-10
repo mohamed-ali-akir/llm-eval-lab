@@ -160,8 +160,12 @@ def run(
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency)
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id)
-    erreurs = compte[ResultStatus.ERROR] + judge_errors
     tentes = len(outcomes) - compte[ResultStatus.SKIPPED]
+    _seuil_erreurs(compte[ResultStatus.ERROR] + judge_errors, tentes, max_errors)
+
+
+def _seuil_erreurs(erreurs: int, tentes: int, max_errors: float) -> None:
+    """Les cas en erreur sortent des taux : au-delà du seuil, la campagne n'est plus représentative."""
     if tentes and erreurs / tentes > max_errors:
         print(
             f"\nÉCHEC : {erreurs} erreur(s) sur {tentes} cas ({erreurs / tentes:.0%} > {max_errors:.0%}). "
@@ -230,14 +234,19 @@ def score(
     concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 4,
     fewshot: Annotated[int, typer.Option(help="Montrer au juge N exemples relus par un humain.")] = 0,
     force: Annotated[bool, typer.Option(help="Noter même si le jeu de données a changé.")] = False,
+    max_errors: Annotated[
+        float, typer.Option(help="Part d'erreurs du juge au-delà de laquelle la commande échoue.")
+    ] = 0.05,
 ) -> None:
     """(Re)note une campagne existante, sans rappeler la cible. Plusieurs juges peuvent coexister."""
     cfg = _cfg()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
     _check_dataset(cfg, store, run_id, force)
-    _score(cfg, store, run_id, judge, cache, concurrency, fewshot)
+    erreurs = _score(cfg, store, run_id, judge, cache, concurrency, fewshot)
     _print_report(cfg, store, run_id)
+    reponses = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status='ok'", (run_id,))
+    _seuil_erreurs(erreurs, reponses[0]["n"], max_errors)
 
 
 @app.command()

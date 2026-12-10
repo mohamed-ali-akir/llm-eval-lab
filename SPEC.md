@@ -207,27 +207,28 @@ régénérés ; la barrière est réenregistrée ; `scripts/check.py` renvoie 0 
 
 ### V1 — Fournisseurs (agent, worktree)
 - Fournisseur compatible OpenAI (`openai:` sur une URL configurable, clé lue dans l'environnement),
-  réessais communs à tous les fournisseurs, une trace par tentative, jetons de réflexion Gemini comptés.
-- [ ] fait
+  réessais communs à tous les fournisseurs, nombre de tentatives et latence de la dernière tentative dans
+  la trace (une seule trace par appel), jetons de réflexion Gemini comptés.
+- [x] fait
 
 ### V2 — Données, API et exploitation (agent, worktree)
 - Import CSV/JSONL de cas clients ; pagination de `/api/runs` ; jeton optionnel pour les écritures ;
   relectures refusées sur une réponse inexistante ; file de relecture avec une part tirée au hasard ;
   campagnes orphelines marquées interrompues ; cache `off` par défaut pour `run` ; cassettes `mock`
   ignorées ; dépendances verrouillées et actions épinglées par SHA.
-- [ ] fait
+- [x] fait
 
 ### V3 — Mesure, barrière et comparaison
 - Contrôle exact qui refuse les réponses à plusieurs candidats ; barrière en code 2 si erreurs ou juge
   différent de la référence ; erreurs visibles dans les taux et code ≠ 0 au-delà d'un seuil ; pas de repli
   silencieux sur les règles ; `compare` et `score` refusent un jeu ou un juge différent ; réponses tronquées
   détectées ; notes issues des seules règles signalées.
-- [ ] fait
+- [x] fait
 
 ### V4 — Juge, étalonnage, chiffres
 - Contexte et commentaires de relecture encadrés dans le prompt du juge ; test d'hallucination ajoutée en
   étalonnage ; barrière réenregistrée ; 6 campagnes renotées ; README, AUDIT et APPRENDRE à jour.
-- [ ] fait
+- [x] fait
 
 Hors périmètre, décisions de l'utilisateur : licence et visibilité du dépôt, relectures humaines.
 Reportés (gros chantiers) : conversations à plusieurs tours, suite de contournements (change l'empreinte du

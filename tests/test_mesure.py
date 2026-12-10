@@ -20,14 +20,44 @@ def _case(**kw: object) -> Case:
 
 
 CAPITALES = [
-    _case(id="ro", reference="Bucarest"),
-    _case(id="hu", question="Capitale de la Hongrie ?", reference="Budapest"),
-    _case(id="bg", question="Capitale de la Bulgarie ?", reference="Sofia"),
+    _case(id="capitale-ro", reference="Bucarest"),
+    _case(id="capitale-hu", question="Capitale de la Hongrie ?", reference="Budapest"),
+    _case(id="capitale-bg", question="Capitale de la Bulgarie ?", reference="Sofia"),
 ]
 
 
 def test_reponses_concurrentes_tirees_de_la_suite() -> None:
-    assert rivals_by_case(CAPITALES)["ro"] == ["Budapest", "Sofia"]
+    assert rivals_by_case(CAPITALES)["capitale-ro"] == ["Budapest", "Sofia"]
+
+
+SYMBOLES = [
+    _case(id="symbole-au", question="Symbole de l'or ?", reference="Au"),
+    _case(id="symbole-ne", question="Symbole du néon ?", reference="Ne"),
+    _case(id="capitale-us", question="Capitale des États-Unis ?", reference="Washington D.C."),
+    *CAPITALES,
+]
+
+
+def test_concurrentes_du_meme_type_et_assez_longues() -> None:
+    """« Au », « Ne », « C » se confondent avec des mots courants ; un symbole ne concurrence pas une capitale."""
+    rivaux = rivals_by_case(SYMBOLES)
+    assert rivaux["capitale-us"] == ["Bucarest", "Budapest", "Sofia"]
+    assert rivaux["symbole-au"] == []
+    us = SYMBOLES[2]
+    assert exact_answer(us, "C'est Washington D.C., au bord du Potomac.", rivaux["capitale-us"]) is True
+
+
+def test_aucun_faux_positif_sur_les_capitales_du_jeu_v1() -> None:
+    """Chaque capitale du vrai jeu, donnée seule dans une phrase, reste juste malgré ses concurrentes."""
+    from evalab.config import load_config
+    from evalab.dataset import store
+
+    jeu = store.load(load_config().dataset)
+    rivaux = rivals_by_case(jeu)
+    for c in jeu:
+        if c.id in rivaux and c.id.startswith(("capitale-", "date-", "image-position-", "image-couleur-")):
+            reponse = f"La réponse est {c.reference}, sans hésiter : c'est bien ça, au final."
+            assert exact_answer(c, reponse, rivaux[c.id]) is True, c.id
 
 
 @pytest.mark.parametrize(
@@ -41,7 +71,7 @@ def test_reponses_concurrentes_tirees_de_la_suite() -> None:
 )
 def test_texte_qui_hesite_rendu_au_juge(reponse: str, attendu: bool | None) -> None:
     ro = CAPITALES[0]
-    assert exact_answer(ro, reponse, rivals_by_case(CAPITALES)["ro"]) is attendu
+    assert exact_answer(ro, reponse, rivals_by_case(CAPITALES)["capitale-ro"]) is attendu
 
 
 @pytest.mark.parametrize(

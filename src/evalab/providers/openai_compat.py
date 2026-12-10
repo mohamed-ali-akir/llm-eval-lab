@@ -47,6 +47,7 @@ class OpenAICompatibleProvider:
             transport=transport,
         )
         self._retry = retry or RetryPolicy()
+        self._cle = cle
         # Même nom de modèle chez deux hôtes = deux modèles différents.
         self.version = f"{model}@{hote(base_url)}"
 
@@ -67,9 +68,18 @@ class OpenAICompatibleProvider:
         }
         if request.json_mode:
             body["response_format"] = {"type": "json_object"}
-        return with_retries(
-            lambda: self._read(post_json(self._client, "/chat/completions", body, "openai")), self._retry
-        )
+        try:
+            return with_retries(
+                lambda: self._read(post_json(self._client, "/chat/completions", body, "openai")), self._retry
+            )
+        except ProviderError as e:
+            # Le message d'erreur finit en base (traces, résultats) : un serveur qui y recopie la clé ne doit
+            # pas la faire persister.
+            if self._cle and self._cle in str(e):
+                masque = ProviderError(str(e).replace(self._cle, "***"))
+                masque.attempts = e.attempts
+                raise masque from None
+            raise
 
     @staticmethod
     def _read(data: dict[str, Any]) -> ChatResponse:
