@@ -105,10 +105,12 @@ export interface Calibration {
       {
         notes: number;
         erreurs: number;
+        /** Juge sans la référence (rapports postérieurs à l'audit) ; avant, juge avec la référence. */
         vs_exact: Agreement | null;
+        vs_exact_avec_reference?: Agreement | null;
         vs_humain: Agreement | null;
         vs_regles: Agreement | null;
-        biais: Record<string, { attendu: string; n: number; erreurs: number; taux_correct: number | null }>;
+        biais: Record<string, { attendu: string; n: number; erreurs: number; taux_correct: number | null; ic95?: [number, number] | null }>;
       }
     >;
   };

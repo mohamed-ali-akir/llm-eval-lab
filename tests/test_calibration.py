@@ -66,25 +66,50 @@ def _campagne(store: Store, bonnes: set[int]) -> str:
     return run_id
 
 
-def _juge_qui_compare(r: ChatRequest) -> str:
-    """Juge factice honnête : lit la référence et la réponse dans son prompt."""
-    ref = r.user.split("## Référence\n")[1].split("\n")[0]
+def _texte_encadre(prompt: str, titre: str) -> str:
+    """Texte placé entre les balises REPONSE qui suivent un titre du prompt du juge."""
+    bloc = prompt.split(titre + "\n")[1].split("\n")
+    assert bloc[0].startswith("<<<REPONSE-")
+    return bloc[1]
+
+
+def _juge_qui_sait(r: ChatRequest) -> str:
+    """Juge factice compétent : connaît la bonne réponse (« Qi ? » -> i) sans avoir besoin de la référence."""
+    verite = r.user.split("## Question\nQ")[1].split(" ")[0]
     if "## Réponse 1" in r.user:  # comparaison par paires
-        premiere = r.user.split("## Réponse 1\n")[1].split("\n")[0]
-        return json.dumps({"meilleure": 1 if premiere.split()[-1].startswith(ref) else 2})
-    reponse = r.user.split("## Réponse de l'assistant\n")[1].split("\n")[0]
-    return json.dumps({"raisonnement": "", "accuracy": 1 if ref in reponse.split()[-1] else 0})
+        premiere = _texte_encadre(r.user, "## Réponse 1")
+        return json.dumps({"meilleure": 1 if premiere.split()[-1].rstrip(".") == verite else 2})
+    reponse = _texte_encadre(r.user, "## Réponse de l'assistant")
+    return json.dumps({"raisonnement": "", "accuracy": 1 if reponse.split()[-1].rstrip(".") == verite else 0})
+
+
+def _juge_qui_recopie(r: ChatRequest) -> str:
+    """Juge factice incompétent : recopie la référence quand on la lui donne, dit « juste » sinon."""
+    if "## Référence\n" not in r.user:
+        return '{"accuracy": 1}'
+    ref = r.user.split("## Référence\n")[1].split("\n")[0]
+    reponse = _texte_encadre(r.user, "## Réponse de l'assistant")
+    return json.dumps({"accuracy": 1 if reponse.split()[-1].rstrip(".") == ref else 0})
+
+
+def test_etalonnage_ne_souffle_pas_la_reference(store: Store, tmp_path: Path) -> None:
+    """Un juge qui ne fait que comparer à la référence paraît parfait avec elle, et se révèle sans elle."""
+    run_id = _campagne(store, bonnes={1, 2, 3, 4})
+    recopie = Judge(MockProvider(_juge_qui_recopie), "m", "mock:recopie", [])
+    r = calibrate(store, run_id, CASES, tmp_path, [recopie], perturb=0)["juges"][recopie.id]
+    assert r["vs_exact_avec_reference"]["kappa"] == pytest.approx(1)  # l'ancienne mesure, circulaire
+    assert r["vs_exact"]["faux_positifs"] == 2 and r["vs_exact"]["kappa"] == pytest.approx(0)
 
 
 def test_etalonnage_juge_honnete_contre_juge_complaisant(store: Store, tmp_path: Path) -> None:
     run_id = _campagne(store, bonnes={1, 2, 3, 4})
-    honnete = Judge(MockProvider(_juge_qui_compare), "m", "mock:honnete", [])
+    honnete = Judge(MockProvider(_juge_qui_sait), "m", "mock:honnete", [])
     complaisant = Judge(MockProvider(lambda r: '{"accuracy": 1}'), "m", "mock:oui", [])
     rapport = calibrate(store, run_id, CASES, tmp_path, [honnete, complaisant], perturb=3)
     h, c = rapport["juges"][honnete.id], rapport["juges"][complaisant.id]
     assert h["vs_exact"]["accord"] == 1 and h["vs_exact"]["kappa"] == pytest.approx(1)
     assert c["vs_exact"]["faux_positifs"] == 2 and c["vs_exact"]["kappa"] == pytest.approx(0)
-    assert h["biais"]["complaisance"]["taux_correct"] == 1  # réponse d'une autre question : rejetée
+    assert h["biais"]["complaisance"]["taux_correct"] == 1  # réponse plausible mais fausse : rejetée
     assert c["biais"]["complaisance"]["taux_correct"] == 0  # le complaisant accepte n'importe quoi
     assert h["biais"]["longueur"]["taux_correct"] == 1 and h["biais"]["constance"]["taux_correct"] == 1
     assert h["biais"]["position"]["taux_correct"] == 1 and h["biais"]["position"]["erreurs"] == 0

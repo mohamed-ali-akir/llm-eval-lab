@@ -117,12 +117,22 @@ def calibrate_cmd(
     print(f"\nÉTALONNAGE de {run_id} (relectures humaines correspondantes : {rapport['humain']})")
     for jid, r in rapport["juges"].items():
         print(f"\n{jid}  ({r['notes']} cas notés, {r['erreurs']} erreurs)")
-        print(f"  accord avec la vérité exacte (exactitude) : {_fmt_accord(r['vs_exact'])}")
+        print(f"  vérité exacte, juge SANS la référence   : {_fmt_accord(r['vs_exact'])}")
+        print(f"  vérité exacte, juge avec la référence   : {_fmt_accord(r['vs_exact_avec_reference'])}")
+        print(
+            "    (la seconde ligne est circulaire : elle vérifie surtout que le juge sait lire la référence)"
+        )
         print(f"  accord avec les humains (toutes métriques) : {_fmt_accord(r['vs_humain'])}")
         print(f"  accord avec les règles à motifs          : {_fmt_accord(r['vs_regles'])}")
         for nom, b in r["biais"].items():
-            taux = "—" if b["taux_correct"] is None else f"{b['taux_correct']:.0%}"
-            print(f"  biais « {nom} » ({b['attendu']}) : {taux} de verdicts corrects sur {b['n']}")
+            if b["taux_correct"] is None:
+                print(f"  biais « {nom} » : aucun essai")
+                continue
+            bas, haut = b["ic95"]
+            print(
+                f"  biais « {nom} » ({b['attendu']}) : {b['taux_correct']:.0%} sur {b['n']} essais "
+                f"(dont {b['erreurs']} erreurs comptées comme échecs), IC95 [{bas:.0%} ; {haut:.0%}]"
+            )
     print(f"\nRapport enregistré : {rapport['id']}")
 
 

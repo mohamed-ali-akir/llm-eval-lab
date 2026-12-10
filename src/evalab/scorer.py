@@ -24,10 +24,11 @@ class Judge:
     model: str
     spec: str  # « gemini:gemini-3.5-flash »
     examples: list[JudgeExample]
+    blind: bool = False  # sans la référence : sert à étalonner le juge sans lui souffler la réponse
 
     @property
     def id(self) -> str:
-        return judge_id(self.spec, self.examples)
+        return judge_id(self.spec, self.examples, self.blind)
 
 
 @dataclass
@@ -48,7 +49,7 @@ def ask_judge(
     seed: int = 0,
 ) -> list[Score]:
     """Un appel au juge, une nouvelle tentative si le JSON est illisible ; les deux sont tracés."""
-    prompt = judge_prompt(case, response, judge.examples, image_sent=image is not None)
+    prompt = judge_prompt(case, response, judge.examples, image_sent=image is not None, blind=judge.blind)
     for tentative in range(2):
         req = ChatRequest(
             model=judge.model,

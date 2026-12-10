@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from evalab.core.models import LOWER_IS_BETTER, Metric
-from evalab.core.stats import bootstrap_ci
+from evalab.core.stats import mean_ci
 
 HUMAN = "human"
 
@@ -65,7 +65,7 @@ def summarize(rows: list[ScoreRow], judge: str | None) -> dict[Metric, MetricSum
         if not groupe:
             continue
         valeurs = [r.value for r in groupe]
-        low, high = bootstrap_ci(valeurs)
+        low, high = mean_ci(valeurs)
         sources: dict[str, int] = defaultdict(int)
         for r in groupe:
             sources[r.source.split("@")[0]] += 1
