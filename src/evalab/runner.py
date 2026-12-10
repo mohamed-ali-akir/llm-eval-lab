@@ -3,7 +3,7 @@
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from evalab.core.models import Case, ResultStatus
@@ -25,6 +25,7 @@ class Outcome:
     response: str | None = None
     error: str | None = None
     truncated: bool = False
+    meta: dict[str, str] = field(default_factory=dict)
 
 
 def traced_call(
@@ -95,12 +96,14 @@ def execute(
                     max_tokens=max_tokens,
                 )
                 r = traced_call(store, provider, req, run_id, case.id, "target")
-                out = Outcome(case, ResultStatus.OK, response=r.text, truncated=r.truncated)
+                out = Outcome(
+                    case, ResultStatus.OK, response=r.text, truncated=r.truncated, meta=dict(r.meta)
+                )
             except ProviderError as e:
                 out = Outcome(case, ResultStatus.ERROR, error=str(e)[:500])
             except Exception as e:  # un bug ou une réponse inattendue ne doit jamais arrêter la campagne
                 out = Outcome(case, ResultStatus.ERROR, error=f"{type(e).__name__} : {e}"[:500])
-        store.save_result(run_id, case.id, out.status, out.response, out.error, out.truncated)
+        store.save_result(run_id, case.id, out.status, out.response, out.error, out.truncated, out.meta)
         return out
 
     outcomes: list[Outcome] = []

@@ -191,7 +191,7 @@ def judge_id(model_spec: str, examples: list[JudgeExample] | None, blind: bool =
 def pairwise_prompt(case: Case, first: str, second: str) -> str:
     parts = ["## Question", case.question]
     if case.context:
-        parts += ["", "## Document fourni", case.context]
+        parts += ["", "## Document fourni", *_encadre(case.context, "DOCUMENT")]
     parts += ["", "## Comportement attendu", ATTENDU[case.expected]]
     if case.reference:
         parts += ["", "## Référence", case.reference]

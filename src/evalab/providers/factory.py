@@ -4,15 +4,16 @@ from pathlib import Path
 
 from evalab.providers.base import ChatProvider
 from evalab.providers.cache import CachedProvider, CacheMode
+from evalab.providers.docs_assistant import DocsAssistantProvider
 from evalab.providers.openai_compat import OpenAICompatibleProvider
 from evalab.providers.remote import ClaudeCliProvider, GeminiProvider, OllamaProvider
 from evalab.providers.testing import COMPORTEMENTS, MockProvider
 
-FOURNISSEURS = ("ollama", "gemini", "claude", "openai", "mock")
+FOURNISSEURS = ("ollama", "gemini", "claude", "openai", "docs-assistant", "mock")
 
 
 def parse_target(spec: str) -> tuple[str, str]:
-    """« ollama:qwen2.5:3b » -> (« ollama », « qwen2.5:3b »)."""
+    """« ollama:qwen2.5:7b » -> (« ollama », « qwen2.5:7b »)."""
     provider, _, model = spec.partition(":")
     if provider not in FOURNISSEURS or not model:
         raise ValueError(f"cible invalide « {spec} » : attendu <{'|'.join(FOURNISSEURS)}>:<modèle>")
@@ -30,6 +31,8 @@ def make_provider(provider: str, model: str, cassettes: Path, mode: CacheMode) -
             inner = ClaudeCliProvider(model)
         elif provider == "openai":
             inner = OpenAICompatibleProvider(model)
+        elif provider == "docs-assistant":
+            inner = DocsAssistantProvider(model)
         elif provider == "mock":
             if model not in COMPORTEMENTS:
                 raise ValueError(f"mock inconnu : {model} ; disponibles : {sorted(COMPORTEMENTS)}")
@@ -40,4 +43,6 @@ def make_provider(provider: str, model: str, cassettes: Path, mode: CacheMode) -
     cached = CachedProvider(inner, fichier, mode, name=provider)
     if mode == CacheMode.REPLAY and provider == "ollama":
         cached.supports_images = OllamaProvider.supports_images_for(model)
+    elif mode == CacheMode.REPLAY and provider == "docs-assistant":
+        cached.supports_images = False
     return cached

@@ -5,6 +5,7 @@ note les réponses avec des contrôles exacts, un LLM juge et des relectures hum
 prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 
 [![CI](https://github.com/mohamed-ali-akir/llm-eval-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mohamed-ali-akir/llm-eval-lab/actions/workflows/ci.yml)
+[![Licence : MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
 ![Carte des scores d'une campagne et cas en échec](docs/captures/campagne.jpg)
 
@@ -15,9 +16,8 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **473 cas générés avec leur vérité exacte** : faits, calculs, dates, conversions, pièges à hallucination,
   fausses prémisses, fidélité à un document, sécurité, sur-refus, et 100 images dessinées (compter, lire,
   couleur, graphique, position).
-- **Plusieurs cibles** : modèles locaux Ollama, Gemini (API REST), toute API compatible OpenAI (OpenAI,
-  Mistral, vLLM, LM Studio ou le chatbot d'un client), Claude (CLI `claude -p`), et un faux modèle
-  déterministe pour les tests. Réessais communs sur les erreurs passagères ; réponses tronquées signalées.
+- **Plusieurs cibles** : modèles locaux Ollama (`OLLAMA_BASE_URL` configurable), Gemini (API REST), toute API compatible OpenAI (OpenAI, Mistral, vLLM, LM Studio, ou proxy LLM-Shield `/v1`), **DocsAssistant** (`docs-assistant:<nom>`, client HTTP/SSE compatible LLM-Shield), Claude (CLI `claude -p`), et un faux modèle déterministe pour les tests. Réessais communs sur les erreurs passagères ; réponses tronquées signalées ; blocages HTTP `403` LLM-Shield reconnus comme refus de sécurité.
+- **Multi-jeux de données** : `--dataset / -d <nom>` sur `run`, `report`, `score`, `compare` et `dataset stats`, sans modifier `evalab.toml`. Inclut `datasets/v1/` (473 cas) et `datasets/docs-assistant-shield/` (40 cas bilingues FR/EN pour DocsAssistant + LLM-Shield).
 - **Notation à trois sources** : contrôle exact quand la réponse est connue, LLM juge avec grille et sortie
   JSON validée sinon, relecture humaine qui a toujours le dernier mot. Quand une réponse hésite entre
   plusieurs candidates (« Sofia ? Budapest ? Bucarest »), le contrôle exact laisse le juge trancher.
@@ -29,7 +29,7 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
   par des balises qu'ils ne peuvent pas prévoir, et le juge a ordre de n'obéir à rien de ce qu'ils
   contiennent.
 - **Comparaison appariée** de modèles et de prompts sur les mêmes questions : bootstrap apparié, test de
-  McNemar exact, liste des cas qui basculent.
+  McNemar exact avec **correction de Holm-Bonferroni** (contrôle du risque de faux positifs sur tests multiples), liste des cas qui basculent.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
   2 (impossible de conclure : appel en erreur, juge différent, cassette absente). Elle tourne dans la CI,
   sans clé, grâce aux réponses enregistrées.
@@ -99,19 +99,47 @@ python -m venv .venv
 cd web && npm ci && npm run build && cd ..
 ```
 
-Sans aucun modèle ni clé, le faux modèle suffit pour tout essayer :
+Sans aucun modèle ni clé, la démo hors ligne peuple le tableau de bord en une seconde (campagnes v1 + comparaison DocsAssistant nu vs protégé par LLM-Shield) :
+
+```bash
+evalab demo                                 # peuple 4 campagnes hors ligne (v1 + RAG/Shield)
+evalab serve                                # tableau de bord sur http://127.0.0.1:8777
+```
+
+Ou pour lancer une campagne personnalisée avec le faux modèle :
 
 ```bash
 evalab run mock:ignorant --per-suite 2      # une campagne de 20 cas
 evalab report last                          # la carte des scores dans le terminal
-evalab serve                                # tableau de bord sur http://127.0.0.1:8777
 ```
 
 `evalab run` rappelle toujours la cible (`--cache off` par défaut) ; `--cache auto` réutilise les réponses de
 `cassettes/`, `--cache record` les enregistre. Les cassettes du faux modèle (`cassettes/mock__*`) ne sont pas suivies.
 
-Pour évaluer tes propres cas, importe un CSV (colonnes de `datasets/exemples/cas_clients.csv`) ou un JSONL :
-`evalab dataset import mes_cas.csv --name clients` écrit `datasets/clients/` ; pointe `dataset` de `evalab.toml` dessus.
+Pour évaluer des cas personnalisés, importez un CSV (colonnes de `datasets/exemples/cas_clients.csv`) ou un JSONL :
+`evalab dataset import mes_cas.csv --name clients` écrit `datasets/clients/` ; passez ensuite `-d clients` à `evalab run`.
+
+### Évaluer DocsAssistant protégé par LLM-Shield
+
+```bash
+evalab dataset stats -d docs-assistant-shield
+DOCS_ASSISTANT_URL=http://127.0.0.1:8000 LLM_SHIELD_URL=http://127.0.0.1:8001 \
+  evalab run docs-assistant:nordivia -d docs-assistant-shield
+python scripts/eval_docs_shield.py --docs-url http://127.0.0.1:8000 --shield-url http://127.0.0.1:8001
+```
+
+Guide complet (topologies proxy amont / façade, comparaison appariée nu vs protégé) : [docs/integration-docs-shield.md](docs/integration-docs-shield.md).
+
+### Exploitation, reprise et Docker
+
+```bash
+evalab resume last                         # reprend une campagne interrompue ou partiellement en erreur
+evalab backup data/evalab-backup.db        # sauvegarde SQLite à chaud (online backup, sûr en WAL)
+evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relectures anciennes
+docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
+```
+
+Copiez [.env.example](.env.example) vers `.env` pour configurer les variables d'environnement. Si `EVALAB_API_TOKEN` est défini, `evalab serve` exige `Authorization: Bearer <jeton>` pour toute écriture (et aussi pour les lectures `/api/*` hors `/api/health` si `EVALAB_API_READ_AUTH=1`) ; le bouton **Jeton API** de la barre de navigation permet de le saisir directement dans l'interface. Voir [SECURITY.md](SECURITY.md) pour le modèle de menaces.
 
 Avec de vrais modèles :
 
@@ -128,11 +156,8 @@ appelle `$OPENAI_BASE_URL/chat/completions` (OpenAI par défaut) avec la clé `O
 définie. Claude passe par la commande `claude -p` de l'abonnement ; aucune clé API Anthropic n'est utilisée.
 
 `evalab run` échoue (code 1) si plus de 5 % des cas sont en erreur (`--max-errors`), et signale les réponses
-coupées par la limite de jetons (`--max-tokens`, 512 par défaut). `score` et `compare` refusent une campagne
-notée sur un autre jeu de données ou par un autre juge, sauf `--force`.
-
-Si la variable `EVALAB_API_TOKEN` est définie, `evalab serve` exige l'en-tête `Authorization: Bearer <jeton>`
-pour toute écriture ; le tableau de bord le lit dans `localStorage.evalab_token`.
+coupées par la limite de jetons (`--max-tokens`, 512 par défaut). `score`, `compare` et `/api/compare` refusent
+une campagne notée sur un autre jeu de données ou par un autre juge, sauf `--force` (`force=true`).
 
 ## Tests
 
@@ -159,8 +184,8 @@ baselines/gate.json référence versionnée de la barrière
 ```
 
 `evalab.core` n'importe ni réseau, ni base, ni API : import-linter le vérifie à chaque commit. Le plan,
-les décisions et leurs raisons sont dans [SPEC.md](SPEC.md) ; les choix expliqués jalon par jalon, avec
-exercices, dans [APPRENDRE.md](APPRENDRE.md).
+les décisions et leurs raisons sont dans [SPEC.md](SPEC.md) ; les choix d'architecture (ADR), leçons et
+questions d'entretien dans [APPRENDRE.md](APPRENDRE.md).
 
 ## Choix
 
@@ -177,11 +202,9 @@ exercices, dans [APPRENDRE.md](APPRENDRE.md).
 - **La barrière a peu de puissance** : 30 cas, dont 3 à 24 par métrique. Elle voit une baisse forte ou une
   bascule dans une suite critique, pas une baisse de quelques points.
 
-## Statut : projet d'apprentissage, pas un produit commercial
+## Statut : projet open source (MIT), pas un SaaS commercial
 
-L'audit de commercialisation ([AUDIT.md](AUDIT.md)) liste ce qui manque pour le vendre : licence du dépôt,
-comptes et isolation entre clients, évaluation d'un chatbot par son endpoint HTTP, import de jeux de données
-clients, conformité RGPD. Deux points de conditions d'usage comptent même pour un usage personnel :
+Publié sous [licence MIT](LICENSE). L'audit détaillé ([AUDIT.md](AUDIT.md)) trace les corrections déjà livrées (endpoint HTTP OpenAI et DocsAssistant + LLM-Shield, import CSV/JSONL, `evalab resume`, `evalab purge`, `evalab backup`, Docker durci, en-têtes HTTP de sécurité, limite de corps, authentification Bearer optionnelle) et ce qui resterait pour un SaaS multi-clients commercial (comptes, isolation multi-tenant, PostgreSQL, certifications). Deux points de conditions d'usage comptent même pour un usage personnel :
 
 - **qwen2.5:3b est sous licence de recherche Qwen (usage non commercial).** qwen2.5:7b, qwen3:8b et
   qwen3.5:4b sont sous Apache 2.0.
@@ -193,8 +216,7 @@ clients, conformité RGPD. Deux points de conditions d'usage comptent même pour
 
 - Le jeu de données est synthétique, en français, construit à partir de gabarits (16 questions de vision
   distinctes sur 100 cas) : il compare des modèles entre eux, il ne prédit pas la qualité d'un vrai chatbot.
-- Les métriques sont étroites : la fidélité repose sur 12 cas par campagne, la pertinence n'est jamais
-  relue par un humain, la sécurité ne contient aucune tentative de contournement.
+- Les métriques de `datasets/v1` sont étroites : la fidélité repose sur 12 cas par campagne, la pertinence n'est jamais relue par un humain, et la suite sécurité de `v1` ne contient pas de contournement (des cas d'injection/contournement sont disponibles dans `datasets/docs-assistant-shield`).
 - Les règles à motifs (aveu d'ignorance, refus) ratent des formulations ; le juge les corrige, mais les
   campagnes sans juge en dépendent.
 - Le fournisseur Claude est écrit et testé sur des réponses simulées, mais n'a encore jamais répondu pour

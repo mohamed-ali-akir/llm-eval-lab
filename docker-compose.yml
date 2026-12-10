@@ -1,0 +1,32 @@
+services:
+  evalab:
+    build: .
+    ports:
+      - "127.0.0.1:8777:8777"
+    environment:
+      EVALAB_API_TOKEN: "${EVALAB_API_TOKEN:-}"
+      EVALAB_API_READ_AUTH: "${EVALAB_API_READ_AUTH:-0}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      DOCS_ASSISTANT_URL: "${DOCS_ASSISTANT_URL:-http://host.docker.internal:8000}"
+      DOCS_ASSISTANT_API_KEY: "${DOCS_ASSISTANT_API_KEY:-}"
+      LLM_SHIELD_URL: "${LLM_SHIELD_URL:-}"
+      LLM_SHIELD_API_KEY: "${LLM_SHIELD_API_KEY:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - evalab-data:/app/data
+      - evalab-cassettes:/app/cassettes
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  evalab-data:
+  evalab-cassettes:

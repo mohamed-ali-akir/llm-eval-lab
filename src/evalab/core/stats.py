@@ -2,6 +2,7 @@
 
 import math
 import random
+from collections.abc import Mapping
 from statistics import NormalDist
 
 
@@ -97,3 +98,22 @@ def mcnemar_exact(gained: int, lost: int) -> float:
     if n == 0:
         return 1.0
     return min(1.0, 2 * binomial_cdf(min(gained, lost), n))
+
+
+def holm_bonferroni[K](pvalues: Mapping[K, float]) -> dict[K, float]:
+    """p-values ajustées par la procédure descendante de Holm-Bonferroni (contrôle le FWER).
+
+    Les p-values sont triées par ordre croissant ; la i-ème (0-indexée) est multipliée par (m - i),
+    puis rendue monotone (max cumulatif) et plafonnée à 1.0.
+    """
+    m = len(pvalues)
+    if m == 0:
+        return {}
+    ordre = sorted(pvalues.items(), key=lambda kv: kv[1])
+    ajustees: dict[K, float] = {}
+    precedente = 0.0
+    for i, (cle, p) in enumerate(ordre):
+        val = min(1.0, max(precedente, p * (m - i)))
+        ajustees[cle] = val
+        precedente = val
+    return ajustees

@@ -6,7 +6,14 @@ import pytest
 
 from evalab.core.models import Metric
 from evalab.core.regression import GateThresholds, compare, decide, passed
-from evalab.core.stats import binomial_cdf, mcnemar_exact, mean_ci, paired_bootstrap_ci, wilson_ci
+from evalab.core.stats import (
+    binomial_cdf,
+    holm_bonferroni,
+    mcnemar_exact,
+    mean_ci,
+    paired_bootstrap_ci,
+    wilson_ci,
+)
 
 ACC = Metric.ACCURACY.value
 HAL = Metric.HALLUCINATION.value
@@ -163,3 +170,11 @@ def test_intervalle_selon_le_type_de_note() -> None:
     assert mean_ci([0.0] * 34) == wilson_ci(0, 34)
     low, high = mean_ci([0.5, 1.0, 0.5, 1.0])
     assert 0.5 <= low <= high <= 1.0
+
+
+def test_holm_bonferroni_controle_les_tests_multiples() -> None:
+    adj = holm_bonferroni({"m1": 0.01, "m2": 0.04, "m3": 0.03})
+    assert adj["m1"] == pytest.approx(0.03)  # 0.01 * 3 <= 0.05 (rejeté)
+    assert adj["m3"] == pytest.approx(0.06)  # 0.03 * 2 > 0.05 (non rejeté)
+    assert adj["m2"] == pytest.approx(0.06)  # max(0.06, 0.04 * 1) = 0.06 (monotone)
+    assert holm_bonferroni({}) == {}

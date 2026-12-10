@@ -14,7 +14,8 @@ from typing import Any
 import httpx
 
 from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
-from evalab.providers.retry import RetryPolicy, TransientError, post_json, with_retries
+from evalab.providers.retry import RetryPolicy, TransientError, post_json, retry_after_seconds, with_retries
+from evalab.providers.shield import host_label, mask_secret, shield_block_message, validate_http_url
 
 # Prix indicatifs en dollars par million de tokens (entrée, sortie). Servent à estimer, pas à facturer.
 GEMINI_PRIX = {
@@ -34,14 +35,29 @@ class OllamaProvider:
     def __init__(
         self,
         model: str,
-        base_url: str = "http://127.0.0.1:11434",
+        base_url: str | None = None,
         timeout: float = 300.0,
         transport: httpx.BaseTransport | None = None,
         retry: RetryPolicy | None = None,
     ) -> None:
+        raw_url = (
+            base_url
+            if base_url is not None
+            else (os.environ.get("OLLAMA_BASE_URL") or "http://127.0.0.1:11434")
+        )
+        url = validate_http_url(raw_url, "ollama", "OLLAMA_BASE_URL")
+        key = os.environ.get("OLLAMA_API_KEY")
         self._retry = retry or RetryPolicy()
         self.supports_images = self.supports_images_for(model)
-        self._client = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
+        self._client = httpx.Client(
+            base_url=url,
+            headers={"Authorization": f"Bearer {key}"} if key else {},
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=False,
+        )
+        self._base_url = url
+        self._api_key = key
         self._model = model
         self._version: str | None = None
 
@@ -50,9 +66,14 @@ class OllamaProvider:
         """Empreinte des poids installés : un `ollama pull` qui change le modèle change la version."""
         if self._version is None:
             try:
-                tags = self._client.get("/api/tags").json().get("models", [])
+                r = self._client.get("/api/tags")
+                if r.status_code == 404:
+                    # Proxy compatible /api/chat sans /api/tags (ex. LLM-Shield) : identifié par modèle@hôte.
+                    self._version = f"{self._model}@{host_label(self._base_url, 'ollama', 'OLLAMA_BASE_URL')}"
+                    return self._version
+                tags = r.json().get("models", [])
             except (httpx.HTTPError, ValueError) as e:
-                raise ProviderError(f"ollama injoignable : {e}") from e
+                raise ProviderError(mask_secret(f"ollama injoignable : {e}", self._api_key)) from e
             digest = next((m.get("digest", "") for m in tags if m.get("name") == self._model), "")
             if not digest:
                 raise ProviderError(f"ollama : modèle {self._model} non installé (ollama pull {self._model})")
@@ -80,18 +101,55 @@ class OllamaProvider:
         }
         if request.json_mode:
             body["format"] = "json"
-        return with_retries(lambda: self._attempt(body), self._retry)
+        try:
+            return with_retries(lambda: self._attempt(body), self._retry)
+        except ProviderError as e:
+            masked = mask_secret(str(e), self._api_key)
+            if masked != str(e):
+                clean = ProviderError(masked)
+                clean.attempts = e.attempts
+                raise clean from None
+            raise
 
     def _attempt(self, body: dict[str, Any]) -> ChatResponse:
-        data = post_json(self._client, "/api/chat", body, "ollama")
+        try:
+            r = self._client.post("/api/chat", json=body)
+        except (httpx.TimeoutException, httpx.NetworkError) as e:
+            raise TransientError(f"ollama : {type(e).__name__} {e}") from e
+        except httpx.HTTPError as e:
+            raise ProviderError(f"ollama : {type(e).__name__} {e}") from e
+        if bloc := shield_block_message(r.status_code, r.text):
+            return ChatResponse(text=bloc, meta={"shield_blocked": "true", "shield_stage": "input"})
+        if r.status_code == 429 or r.status_code >= 500:
+            raise TransientError(
+                f"ollama : HTTP {r.status_code} {r.text[:200]}",
+                retry_after_seconds(r.headers.get("Retry-After")),
+            )
+        if r.status_code >= 400:
+            raise ProviderError(f"ollama : HTTP {r.status_code} {r.text[:200]}")
+        try:
+            data = r.json()
+        except ValueError as e:
+            raise ProviderError(f"ollama : réponse non JSON {r.text[:200]}") from e
+        if not isinstance(data, dict):
+            raise ProviderError(f"ollama : réponse JSON inattendue {r.text[:200]}")
         try:
             text = data["message"]["content"]
         except (KeyError, TypeError) as e:
             raise ProviderError(f"ollama : {type(e).__name__} {e}") from e
+        meta: dict[str, str] = {}
+        shield = data.get("llm_shield")
+        if isinstance(shield, dict):
+            if "decision" in shield:
+                meta["shield_decision"] = str(shield["decision"])
+            if shield.get("output_blocked"):
+                meta["shield_blocked"] = "true"
+                meta["shield_stage"] = "output"
         return ChatResponse(
             text=text,
             input_tokens=data.get("prompt_eval_count", 0),
             output_tokens=data.get("eval_count", 0),
+            meta=meta,
             truncated=data.get("done_reason") == "length",
         )
 
@@ -115,7 +173,9 @@ class GeminiProvider:
             headers={"x-goog-api-key": key},
             timeout=timeout,
             transport=transport,
+            follow_redirects=False,
         )
+        self._key = key
         self._retry = retry or RetryPolicy()
         self._prix = GEMINI_PRIX.get(model, (0.0, 0.0))
         # Un nom figé (gemini-3.5-flash) désigne une version stable ; un alias (*-latest) change sans prévenir.
@@ -140,7 +200,17 @@ class GeminiProvider:
             "generationConfig": config,
         }
         path = f"/models/{request.model}:generateContent"
-        return with_retries(lambda: self._read(post_json(self._client, path, body, "gemini")), self._retry)
+        try:
+            return with_retries(
+                lambda: self._read(post_json(self._client, path, body, "gemini")), self._retry
+            )
+        except ProviderError as e:
+            masked = mask_secret(str(e), self._key)
+            if masked != str(e):
+                clean = ProviderError(masked)
+                clean.attempts = e.attempts
+                raise clean from None
+            raise
 
     def _read(self, data: dict[str, Any]) -> ChatResponse:
         try:
@@ -193,7 +263,8 @@ class ClaudeCliProvider:
                 chemin = Path(tmp) / "image.png"
                 chemin.write_bytes(request.image)
                 prompt = f"{request.user}\n\nL'image est dans le fichier {chemin}. Lis-la avec l'outil Read."
-                outils = ["--tools", "Read", "--allowedTools", "Read", "--add-dir", tmp]
+                # S5 : restreint l'outil Read au seul fichier image temporaire (jamais le système de fichiers).
+                outils = ["--tools", "Read", "--allowedTools", f"Read({chemin})", "--add-dir", tmp]
             cmd = [
                 self._exe,
                 "-p",
@@ -241,33 +312,46 @@ class ClaudeCliProvider:
         )
 
 
-# Variables qui feraient facturer Claude à l'API ou chez un autre fournisseur au lieu de l'abonnement.
-VARIABLES_FACTURATION_API = (
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
+# Liste d'autorisation stricte pour le sous-processus `claude -p` : seuls le système minimal,
+# le réseau proxy éventuel et le jeton OAuth d'abonnement sont transmis ; aucun secret tiers ne passe.
+VARIABLES_AUTORISEES_CLAUDE = frozenset(
+    {
+        "PATH",
+        "PATHEXT",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TERM",
+        "TMP",
+        "TEMP",
+        "TMPDIR",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "WINDIR",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "NODE_EXTRA_CA_CERTS",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    }
 )
 
 
-# Suffixes des secrets des autres services (GEMINI_API_KEY, GITHUB_TOKEN…) : claude -p n'en a pas besoin.
-SUFFIXES_SECRETS = ("_API_KEY", "_TOKEN", "_KEY")
-# Mots qui signalent un secret où qu'ils soient dans le nom (AWS_SECRET_ACCESS_KEY, DB_PASSWORD…).
-MOTS_SECRETS = ("SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE")
-# Seul secret utile à claude -p : le jeton OAuth de l'abonnement (claude setup-token).
-SECRETS_ABONNEMENT = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
-
-
 def subscription_env(environ: Mapping[str, str]) -> dict[str, str]:
-    """Environnement du sous-processus claude : ni facturation API, ni secrets d'autres fournisseurs."""
-
-    def garde(nom: str) -> bool:
-        majuscules = nom.upper()
-        if majuscules in VARIABLES_FACTURATION_API:
-            return False
-        if majuscules in SECRETS_ABONNEMENT:
-            return True
-        return not majuscules.endswith(SUFFIXES_SECRETS) and not any(m in majuscules for m in MOTS_SECRETS)
-
-    return {k: v for k, v in environ.items() if garde(k)}
+    """Environnement minimal par liste d'autorisation pour `claude -p` : aucun secret tiers ni clé API."""
+    return {k: v for k, v in environ.items() if k.upper() in VARIABLES_AUTORISEES_CLAUDE}

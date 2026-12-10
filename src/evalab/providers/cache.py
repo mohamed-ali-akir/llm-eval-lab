@@ -54,6 +54,7 @@ class CachedProvider:
                 hit.cost_usd,
                 hit.latency_ms,
                 cached=True,
+                meta=dict(hit.meta),
                 truncated=hit.truncated,
             )
         if self._mode == CacheMode.REPLAY or self._inner is None:
@@ -73,7 +74,7 @@ class CachedProvider:
         return self._mode == CacheMode.AUTO and self._inner is not None and version == self._inner.version
 
     def _store(self, key: str, r: ChatResponse) -> None:
-        entry = {
+        entry: dict[str, object] = {
             "key": key,
             "version": self._inner.version if self._inner else "",
             "text": r.text,
@@ -83,6 +84,8 @@ class CachedProvider:
             "latency_ms": round(r.latency_ms, 1),
             "truncated": r.truncated,
         }
+        if r.meta:
+            entry["meta"] = r.meta
         with self._lock:
             self._entries[key] = (str(entry["version"]), r)
             self._cassette.parent.mkdir(parents=True, exist_ok=True)

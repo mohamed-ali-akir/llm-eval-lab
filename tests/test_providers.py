@@ -153,10 +153,11 @@ def test_claude_sans_secrets_d_autres_fournisseurs() -> None:
             "GOOGLE_APPLICATION_CREDENTIALS": "c",
             "SSH_PRIVATE_KEY_PATH": "k",
             "CLAUDE_CODE_OAUTH_TOKEN": "abonnement",
-            "TOKEN_COUNT": "garde",
+            "CUSTOM_UNUSUAL_VAR": "filtre-par-liste-blanche",
+            "HOME": "/home/u",
         }
     )
-    assert env == {"PATH": "p", "CLAUDE_CODE_OAUTH_TOKEN": "abonnement", "TOKEN_COUNT": "garde"}
+    assert env == {"PATH": "p", "HOME": "/home/u", "CLAUDE_CODE_OAUTH_TOKEN": "abonnement"}
 
 
 def _gemini_ok() -> httpx.Response:

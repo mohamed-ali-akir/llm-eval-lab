@@ -32,3 +32,20 @@ def load_config(root: Path | None = None) -> Config:
         chemin("cassettes", "cassettes"),
         raw,
     )
+
+
+def resolve_dataset(cfg: Config, dataset: str | None) -> Path:
+    """Résout un nom de jeu (`datasets/<nom>`) ou un chemin vers un dossier de jeu de données."""
+    if not dataset:
+        return cfg.dataset
+    par_nom = cfg.root / "datasets" / dataset
+    if (par_nom / "cases.jsonl").is_file():
+        return par_nom
+    chemin = Path(dataset)
+    if not chemin.is_absolute():
+        chemin = (cfg.root / chemin).resolve()
+    if (chemin / "cases.jsonl").is_file():
+        return chemin
+    raise FileNotFoundError(
+        f"jeu de données introuvable : « {dataset} » (ni dans {par_nom}, ni dans {chemin})"
+    )

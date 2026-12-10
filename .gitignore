@@ -7,14 +7,12 @@ __pycache__/
 *.egg-info/
 .env
 .env.*
+!.env.example
 data/evalab.db*
 data/generated/
 data/images_perso/*
 !data/images_perso/.gitkeep
 web/node_modules/
 web/dist/
-.claude/settings.local.json
-.claude/progress.md
-.claude/worktrees/
 data/*.log
 cassettes/mock__*

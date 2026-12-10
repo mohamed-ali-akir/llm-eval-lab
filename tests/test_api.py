@@ -218,3 +218,66 @@ def test_file_de_relecture_marque_le_hasard(client: TestClient) -> None:
 
 def test_sans_jeton_les_ecritures_restent_libres(client: TestClient) -> None:
     assert client.post("/api/reviews", json=_relecture(client)).status_code == 201
+
+
+def test_en_tetes_de_securite_sur_toutes_les_reponses(client: TestClient) -> None:
+    for r in (client.get("/api/health"), client.get("/api/runs/inconnu")):
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["X-Frame-Options"] == "DENY"
+        assert "default-src 'self'" in r.headers["Content-Security-Policy"]
+
+
+def test_corps_trop_gros_refuse_en_413(client: TestClient) -> None:
+    r = client.post(
+        "/api/reviews", content=b"x" * (11 * 1024 * 1024), headers={"Content-Type": "application/json"}
+    )
+    assert r.status_code == 413
+
+
+def test_lectures_protegees_si_demande(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EVALAB_API_TOKEN", "secret-de-test")
+    monkeypatch.setenv("EVALAB_API_READ_AUTH", "1")
+    protege = TestClient(create_app(load_config(tmp_path)), base_url="http://localhost")
+    assert protege.get("/api/health").status_code == 200  # sonde de vie toujours libre
+    assert protege.get("/api/runs").status_code == 401
+    ok = protege.get("/api/runs", headers={"Authorization": "Bearer secret-de-test"})
+    assert ok.status_code == 200
+
+
+def test_comparaison_refuse_des_juges_differents(client: TestClient, tmp_path: Path) -> None:
+    res = CliRunner().invoke(
+        cli, ["run", "mock:ignorant", "-s", "hallucination", "-s", "factual", "--per-suite", "2"]
+    )
+    assert res.exit_code == 0, res.output
+    a, b = (r["id"] for r in client.get("/api/runs").json())
+    from evalab.store.db import Store
+
+    store = Store(load_config(tmp_path).db)
+    store.set_judge(b, "judge:autre")
+    store.close()
+    assert client.get("/api/compare", params={"a": a, "b": b}).status_code == 409
+    forcee = client.get("/api/compare", params={"a": a, "b": b, "force": "true"})
+    assert forcee.status_code == 200 and forcee.json()["warnings"]
+
+
+def test_rate_limit_pagination_et_echelle_relecture(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    review = _relecture(client)
+    assert client.post("/api/reviews", json={**review, "value": 0.3}).status_code == 422
+    assert client.get("/api/runs/last/review-queue", params={"n": 201}).status_code == 422
+    assert client.get("/api/reviews", params={"limit": 10, "offset": 0}).status_code == 200
+    assert client.get("/api/calibrations", params={"limit": 5, "offset": 0}).status_code == 200
+
+    monkeypatch.setenv("EVALAB_RATE_LIMIT", "2")
+    monkeypatch.setenv("EVALAB_API_TOKEN", "secret-de-test")
+    monkeypatch.setenv("EVALAB_API_READ_AUTH", "1")
+    limite = TestClient(create_app(load_config(tmp_path)), base_url="http://localhost")
+    # Même les tentatives 401 (anti brute-force) consomment le quota de débit.
+    assert limite.get("/api/runs").status_code == 401
+    assert limite.get("/api/runs").status_code == 401
+    r3 = limite.get("/api/runs")
+    assert r3.status_code == 429 and r3.headers["Retry-After"] == "60"
+    assert limite.get("/api/health").status_code == 200  # health toujours exempté

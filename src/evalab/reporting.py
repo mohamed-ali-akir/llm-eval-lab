@@ -1,5 +1,6 @@
 """Vues calculées partagées par la CLI et l'API : résumé d'une campagne, observabilité, détail d'un cas."""
 
+import json
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -11,19 +12,38 @@ from evalab.scorer import load_rows
 from evalab.store.db import Store
 
 
+def _parse_meta(raw: Any) -> dict[str, str]:
+    if isinstance(raw, dict):
+        return {str(k): str(v) for k, v in raw.items()}
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
+
+
 def run_summary(store: Store, run_id: str, cases: list[Case]) -> dict[str, Any]:
     run = store.run(run_id)
     if run is None:
         raise KeyError(run_id)
     rows = load_rows(store, run_id, cases)
     resume = summarize(rows, run["judge"])
-    statuts = Counter(
-        r["status"] for r in store.query("SELECT status FROM results WHERE run_id=?", (run_id,))
-    )
+    result_rows = store.query("SELECT status, meta FROM results WHERE run_id=?", (run_id,))
+    statuts = Counter(r["status"] for r in result_rows)
+    shield_blocked = 0
+    with_citations = 0
+    for r in result_rows:
+        m = _parse_meta(r.get("meta"))
+        if m.get("shield_blocked") == "true":
+            shield_blocked += 1
+        if int(m.get("citations_count") or "0") > 0:
+            with_citations += 1
     par_suite: dict[str, dict[str, float]] = defaultdict(dict)
     groupes: dict[tuple[str, str], list[float]] = defaultdict(list)
-    for r in final_scores(rows, run["judge"]).values():
-        groupes[(r.suite, r.metric)].append(r.value)
+    for sc in final_scores(rows, run["judge"]).values():
+        groupes[(sc.suite, sc.metric)].append(sc.value)
     for (suite, metric), valeurs in sorted(groupes.items()):
         par_suite[suite][metric] = sum(valeurs) / len(valeurs)
     return {
@@ -32,6 +52,7 @@ def run_summary(store: Store, run_id: str, cases: list[Case]) -> dict[str, Any]:
         "tronquees": store.query(
             "SELECT COUNT(*) AS n FROM results WHERE run_id=? AND truncated=1", (run_id,)
         )[0]["n"],
+        "rag_shield": {"shield_blocked": shield_blocked, "with_citations": with_citations},
         "metriques": [
             {
                 "metric": s.metric.value,
@@ -105,6 +126,7 @@ def case_rows(store: Store, run_id: str, cases: list[Case]) -> list[dict[str, An
                 "image": case.image,
                 "status": r["status"],
                 "response": r["response"] or r["error"] or "",
+                "meta": _parse_meta(r.get("meta")),
                 "scores": notes,
                 "echec": echec,
             }
@@ -113,11 +135,12 @@ def case_rows(store: Store, run_id: str, cases: list[Case]) -> list[dict[str, An
 
 
 def case_detail(store: Store, run_id: str, case: Case) -> dict[str, Any]:
-    result = store.query("SELECT * FROM results WHERE run_id=? AND case_id=?", (run_id, case.id))
-    reponse = result[0]["response"] if result else None
+    result_rows = store.query("SELECT * FROM results WHERE run_id=? AND case_id=?", (run_id, case.id))
+    result = {**result_rows[0], "meta": _parse_meta(result_rows[0].get("meta"))} if result_rows else None
+    reponse = result["response"] if result else None
     return {
         "case": case.model_dump(),
-        "result": result[0] if result else None,
+        "result": result,
         "scores": store.query(
             "SELECT metric, value, source, rationale FROM scores WHERE run_id=? AND case_id=? ORDER BY metric, source",
             (run_id, case.id),
@@ -150,6 +173,7 @@ def comparison_payload(cmp: Comparison, decision: GateDecision | None) -> dict[s
                 "gained": c.gained,
                 "lost": c.lost,
                 "p_value": c.p_value,
+                "p_adjusted": c.p_adjusted,
                 "lower_is_better": m in LOWER_IS_BETTER,
             }
             for m, c in cmp.metrics.items()

@@ -21,6 +21,10 @@ const ONGLETS: [string, string][] = [
 
 export function App() {
   const [route, setRoute] = useState<Route>(lireRoute());
+  const [editionJeton, setEditionJeton] = useState(false);
+  const [jeton, setJeton] = useState(() =>
+    typeof localStorage !== "undefined" ? (localStorage.getItem("evalab_token") ?? "") : ""
+  );
   useEffect(() => {
     const maj = () => setRoute(lireRoute());
     window.addEventListener("hashchange", maj);
@@ -28,6 +32,14 @@ export function App() {
   }, []);
   const aller = (page: string, id?: string) => {
     window.location.hash = id ? `/${page}/${id}` : `/${page}`;
+  };
+  const enregistrerJeton = () => {
+    if (typeof localStorage !== "undefined") {
+      const propre = jeton.trim();
+      if (propre) localStorage.setItem("evalab_token", propre);
+      else localStorage.removeItem("evalab_token");
+    }
+    setEditionJeton(false);
   };
   return (
     <>
@@ -38,7 +50,26 @@ export function App() {
             {nom}
           </a>
         ))}
+        <button type="button" className="jeton-btn" onClick={() => setEditionJeton((v) => !v)}>
+          {jeton ? "Jeton API ✓" : "Jeton API"}
+        </button>
       </nav>
+      {editionJeton && (
+        <div className="carte" role="region" aria-label="Configuration du jeton API">
+          <label>
+            Jeton Bearer (<code>EVALAB_API_TOKEN</code>){" "}
+            <input
+              type="password"
+              placeholder="Laisser vide si non configuré"
+              value={jeton}
+              onChange={(e) => setJeton(e.target.value)}
+            />
+          </label>{" "}
+          <button type="button" onClick={enregistrerJeton}>
+            Appliquer
+          </button>
+        </div>
+      )}
       <main>
         {route.page === "campagnes" && <Campagnes ouvrir={(id) => aller("campagne", id)} />}
         {route.page === "campagne" && route.id && <Campagne id={route.id} />}

@@ -21,6 +21,9 @@ jobs:
       - run: pip install --no-deps -e .
       - run: npm ci
         working-directory: web
+      - name: Audit des dépendances frontend
+        run: npm audit --audit-level=high
+        working-directory: web
       - name: Vérification complète
         run: python scripts/check.py
       - name: Barrière de régression (rejeu des cassettes, sans clé)

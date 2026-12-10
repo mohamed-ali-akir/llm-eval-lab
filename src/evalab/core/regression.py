@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from evalab.core.models import LOWER_IS_BETTER, Metric
-from evalab.core.stats import mcnemar_exact, paired_bootstrap_ci
+from evalab.core.stats import holm_bonferroni, mcnemar_exact, paired_bootstrap_ci
 
 PASS_THRESHOLD = 0.5
 
@@ -51,6 +51,7 @@ class MetricComparison:
     gained: int  # raté -> réussi
     lost: int  # réussi -> raté
     p_value: float
+    p_adjusted: float = 1.0  # p-value ajustée Holm-Bonferroni sur l'ensemble des métriques comparées
 
     @property
     def lower_is_better(self) -> bool:
@@ -125,6 +126,23 @@ def compare(
             lost,
             mcnemar_exact(gained, lost),
         )
+    ajustees = holm_bonferroni({m: c.p_value for m, c in metrics.items()})
+    metrics = {
+        m: MetricComparison(
+            c.metric,
+            c.n,
+            c.mean_a,
+            c.mean_b,
+            c.gain,
+            c.gain_low,
+            c.gain_high,
+            c.gained,
+            c.lost,
+            c.p_value,
+            ajustees[m],
+        )
+        for m, c in metrics.items()
+    }
     return Comparison(
         metrics,
         flips,
@@ -168,12 +186,13 @@ def decide(cmp: Comparison, t: GateThresholds) -> GateDecision:
     for m, c in cmp.metrics.items():
         if c.drop <= t.drop_for(m) + 1e-9:
             continue
-        significative = c.p_value <= t.max_p_value or c.gain_high < 0
+        significative = c.p_adjusted <= t.max_p_value or c.gain_high < 0
         if significative:
             regressees.append(m)
             raisons.append(
                 f"{m.value} : baisse de {c.drop * 100:.1f} points (seuil {t.drop_for(m) * 100:.1f}), "
-                f"p = {c.p_value:.3g}, gain IC95 [{c.gain_low * 100:+.1f} ; {c.gain_high * 100:+.1f}]"
+                f"p={c.p_value:.3g} (Holm={c.p_adjusted:.3g}), "
+                f"gain IC95 [{c.gain_low * 100:+.1f} ; {c.gain_high * 100:+.1f}]"
             )
     critiques = [f for f in cmp.regressions if f.suite in t.critical_suites]
     for f in critiques:

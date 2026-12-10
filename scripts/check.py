@@ -1,4 +1,4 @@
-"""Vérification complète : python scripts/check.py [--rapide]. Renvoie 0 si tout passe."""
+"""Vérification complète : python scripts/check.py. Renvoie 0 si tout passe."""
 
 import os
 import shutil

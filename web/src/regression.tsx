@@ -12,6 +12,9 @@ function TableComparaison({ cmp }: { cmp: Comparison }) {
         A = {cmp.a} → B = {cmp.b} · {cmp.cases} cas communs
         {cmp.missing > 0 && <> · <b className="mauvais">{cmp.missing} note(s) de A absentes de B</b></>}
       </p>
+      {cmp.warnings && cmp.warnings.length > 0 && (
+        <p className="mauvais">Attention : {cmp.warnings.join(" ; ")}</p>
+      )}
       <table>
         <thead>
           <tr>
@@ -24,6 +27,7 @@ function TableComparaison({ cmp }: { cmp: Comparison }) {
             <th className="nombre">réussi → raté</th>
             <th className="nombre">raté → réussi</th>
             <th className="nombre">p McNemar</th>
+            <th className="nombre">p Holm</th>
           </tr>
         </thead>
         <tbody>
@@ -42,6 +46,11 @@ function TableComparaison({ cmp }: { cmp: Comparison }) {
               <td className="nombre">{m.lost}</td>
               <td className="nombre">{m.gained}</td>
               <td className="nombre">{m.p_value < 0.001 ? "< 0,001" : m.p_value.toFixed(3).replace(".", ",")}</td>
+              <td className="nombre">
+                {(m.p_adjusted ?? m.p_value) < 0.001
+                  ? "< 0,001"
+                  : (m.p_adjusted ?? m.p_value).toFixed(3).replace(".", ",")}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -115,8 +124,17 @@ function ChoixCampagne({ valeur, changer, avecReference }: { valeur: string; cha
 }
 
 function Resultat({ a, b }: { a: string; b: string }) {
-  const [cmp, erreur] = useData(() => apiRegression.compare(a, b), [a, b]);
-  if (!cmp) return <Etat erreur={erreur} />;
+  const [force, setForce] = useState(false);
+  const [cmp, erreur] = useData(() => apiRegression.compare(a, b, force), [a, b, force]);
+  if (!cmp) {
+    const est409 = erreur?.includes("409") && a !== REFERENCE && !force;
+    return (
+      <>
+        <Etat erreur={erreur} />
+        {est409 && <button onClick={() => setForce(true)}>Comparer quand même (force)</button>}
+      </>
+    );
+  }
   return (
     <>
       <Verdict cmp={cmp} />

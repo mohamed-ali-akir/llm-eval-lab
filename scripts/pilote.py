@@ -1,7 +1,7 @@
 """Pilote le produit réel et affiche ce qu'il observe : python scripts/pilote.py [--reel].
 
 Sans option : parcours hors ligne sur une copie du projet (fournisseur mock, rejeu, API en mémoire).
-Avec --reel : courte campagne sur Ollama (qwen2.5:3b), notée par le juge qwen3:8b local, dans la vraie base.
+Avec --reel : courte campagne sur Ollama (qwen2.5:7b, Apache 2.0), notée par le juge qwen3:8b local, dans la vraie base.
 """
 
 import argparse
@@ -50,7 +50,7 @@ def main() -> int:
             evalab(
                 RACINE,
                 "run",
-                "ollama:qwen2.5:3b",
+                "ollama:qwen2.5:7b",
                 "-p",
                 "assistant-v2",
                 "--per-suite",

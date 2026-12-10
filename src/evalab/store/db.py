@@ -97,6 +97,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE reviews ADD COLUMN sampling TEXT NOT NULL DEFAULT '';
     """,
+    # 6 : métadonnées structurées de la réponse (citations RAG, blocages LLM-Shield, avertissements).
+    """
+    ALTER TABLE results ADD COLUMN meta TEXT NOT NULL DEFAULT '{}';
+    """,
 ]
 
 
@@ -187,6 +191,56 @@ class Store:
             self._local.conn = c
         return c
 
+    def close(self) -> None:
+        """Ferme la connexion SQLite du fil courant (utile à l'arrêt de l'API et dans les tests)."""
+        c: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if c is not None:
+            c.close()
+            self._local.conn = None
+
+    def backup(self, dest: Path) -> None:
+        """Sauvegarde cohérente à chaud (API SQLite `backup`, sûre même en mode WAL)."""
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self._write_lock:
+            target = sqlite3.connect(dest)
+            try:
+                self.conn.backup(target)
+            finally:
+                target.close()
+
+    def completed_case_ids(self, run_id: str) -> set[str]:
+        """Identifiants des cas déjà terminés (ok ou skipped) d'une campagne, pour `evalab resume`."""
+        rows = self.query(
+            "SELECT case_id FROM results WHERE run_id=? AND status IN ('ok', 'skipped')", (run_id,)
+        )
+        return {str(r["case_id"]) for r in rows}
+
+    def purge_run(self, run_id: str) -> bool:
+        """Supprime une campagne et toutes ses données liées (résultats, notes, traces, étalonnages)."""
+        with self._tx() as c:
+            cur = c.execute("DELETE FROM runs WHERE id=?", (run_id,))
+            return cur.rowcount > 0
+
+    def purge_before(self, iso_prefix: str) -> int:
+        """Supprime les campagnes créées avant une date ISO (ex. '2026-01-01'), en cascade."""
+        with self._tx() as c:
+            cur = c.execute("DELETE FROM runs WHERE created_at < ?", (iso_prefix,))
+            return cur.rowcount
+
+    def purge_reviews(self, before: str | None = None) -> int:
+        """Supprime les relectures humaines (toutes ou avant une date ISO) — effacement RGPD."""
+        with self._tx() as c:
+            if before is None:
+                cur = c.execute("DELETE FROM reviews")
+            else:
+                cur = c.execute("DELETE FROM reviews WHERE created_at < ?", (before,))
+            return cur.rowcount
+
+    def vacuum(self) -> None:
+        """Compacte le fichier SQLite après une purge (hors transaction)."""
+        with self._write_lock:
+            self.conn.execute("VACUUM")
+
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
         with self._write_lock, self.conn as c:
@@ -265,12 +319,21 @@ class Store:
         response: str | None,
         error: str | None,
         truncated: bool = False,
+        meta: dict[str, str] | None = None,
     ) -> None:
         with self._tx() as c:
             c.execute(
-                "INSERT OR REPLACE INTO results (run_id, case_id, status, response, error, truncated) "
-                "VALUES (?,?,?,?,?,?)",
-                (run_id, case_id, status, response, error, int(truncated)),
+                "INSERT OR REPLACE INTO results (run_id, case_id, status, response, error, truncated, meta) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    run_id,
+                    case_id,
+                    status,
+                    response,
+                    error,
+                    int(truncated),
+                    json.dumps(meta or {}, ensure_ascii=False, sort_keys=True),
+                ),
             )
 
     def save_score(

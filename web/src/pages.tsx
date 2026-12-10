@@ -69,6 +69,9 @@ export function Campagne({ id }: { id: string }) {
         <p className="muet">
           {run.provider}:{run.model} · prompt {run.prompt_id} ({run.prompt_version}) · juge{" "}
           {run.judge ?? "aucun"} · {Object.entries(run.statuts).map(([s, n]) => `${n} ${s}`).join(", ")}
+          {(run.tronquees ?? 0) > 0 && <> · <b className="mauvais">{run.tronquees} tronquée(s)</b></>}
+          {(run.rag_shield?.with_citations ?? 0) > 0 && <> · {run.rag_shield!.with_citations} citée(s)</>}
+          {(run.rag_shield?.shield_blocked ?? 0) > 0 && <> · <b>{run.rag_shield!.shield_blocked} blocage(s) LLM-Shield</b></>}
         </p>
         <ScoreCard metriques={run.metriques} />
         <h3>Par suite</h3>
@@ -162,6 +165,15 @@ function CaseDrawer({ runId, caseId, fermer }: { runId: string; caseId: string; 
             <b>Référence.</b> {d.case.reference ?? "—"}
           </p>
           <p className="reponse">{d.result?.response ?? d.result?.error}</p>
+          {d.result?.meta && Object.keys(d.result.meta).length > 0 && (
+            <p className="muet">
+              <b>Métadonnées RAG / Shield.</b>{" "}
+              {Object.entries(d.result.meta)
+                .filter(([, v]) => v)
+                .map(([k, v]) => `${k}=${v}`)
+                .join(" · ")}
+            </p>
+          )}
           <h4>Notes par source</h4>
           <table className="compacte">
             <tbody>
@@ -358,8 +370,20 @@ export function Etalonnage() {
               <td>
                 {j.vs_exact_avec_reference === undefined ? <small className="mauvais">ancien rapport, mesure circulaire : </small> : null}
                 {accord(j.vs_exact)}
+                {(j.erreurs_aveugle ?? 0) > 0 && (
+                  <div>
+                    <small className="mauvais">{j.erreurs_aveugle} erreur(s) en passage aveugle</small>
+                  </div>
+                )}
               </td>
-              <td>{accord(j.vs_humain)}</td>
+              <td>
+                {accord(j.vs_humain)}
+                {j.vs_humain_aleatoire && (
+                  <div>
+                    <small className="muet">aléatoire : {accord(j.vs_humain_aleatoire)}</small>
+                  </div>
+                )}
+              </td>
               {["longueur", "complaisance", "position", "constance", "fait_invente"].map((b) => (
                 <td key={b} className="nombre" title={j.biais[b]?.attendu}>
                   {pourcent(j.biais[b]?.taux_correct)}

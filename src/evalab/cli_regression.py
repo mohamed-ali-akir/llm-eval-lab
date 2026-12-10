@@ -37,14 +37,14 @@ def print_comparison(cmp: Comparison, label_a: str, label_b: str) -> None:
     typer.echo(f"\nCOMPARAISON  A = {label_a}  ->  B = {label_b}  ({cmp.cases} cas communs)")
     typer.echo(
         f"  {'métrique':<15} {'n':>3} {'A':>6} {'B':>6} {'gain':>7}  {'IC95 du gain':<17} "
-        f"{'r->x':>4} {'x->r':>4} {'p McNemar':>9}"
+        f"{'r->x':>4} {'x->r':>4} {'p McNemar':>9} {'p Holm':>8}"
     )
     for m, c in cmp.metrics.items():
         sens = " (plus bas = mieux)" if c.lower_is_better else ""
         typer.echo(
             f"  {NOMS[m]:<15} {c.n:>3} {c.mean_a:>6.0%} {c.mean_b:>6.0%} {c.gain * 100:>+6.1f}  "
             f"[{c.gain_low * 100:+5.1f} ; {c.gain_high * 100:+5.1f}] {c.lost:>4} {c.gained:>4} "
-            f"{c.p_value:>9.3g}{sens}"
+            f"{c.p_value:>9.3g} {c.p_adjusted:>8.3g}{sens}"
         )
     typer.echo("  gain en points, positif = mieux ; r->x : réussi -> raté ; x->r : raté -> réussi")
     for titre, bascules in (
@@ -92,25 +92,32 @@ def register(app: typer.Typer) -> None:
     def compare_cmd(
         run_a: Annotated[str, typer.Argument(help="Campagne de référence (identifiant, préfixe, last).")],
         run_b: Annotated[str, typer.Argument(help="Campagne candidate.")],
+        dataset: Annotated[
+            str | None, typer.Option("--dataset", "-d", help="Jeu de données (auto-détecté si omis).")
+        ] = None,
         force: Annotated[
             bool, typer.Option(help="Comparer même avec des jeux de données ou des juges différents.")
         ] = False,
     ) -> None:
         """Compare deux campagnes sur leurs cas communs : différence appariée, McNemar, bascules."""
+        from evalab.config import resolve_dataset
+
         cfg = load_config()
         store = Store(cfg.db)
-        cases = dataset_store.load(cfg.dataset)
+        ids = [store.resolve_run(ref) for ref in (run_a, run_b)]
+        runs = [store.run(rid) or {} for rid in ids]
+        nom_jeu = runs[0].get("dataset")
+        if dataset:
+            dossier = resolve_dataset(cfg, dataset)
+        elif isinstance(nom_jeu, str) and (cfg.root / "datasets" / nom_jeu / "cases.jsonl").is_file():
+            dossier = cfg.root / "datasets" / nom_jeu
+        else:
+            dossier = cfg.dataset
+        cases = dataset_store.load(dossier)
         suites = {c.id: c.suite for c in cases}
-        notes = []
-        labels = []
-        runs = []
-        for ref in (run_a, run_b):
-            run_id = store.resolve_run(ref)
-            run = store.run(run_id) or {}
-            runs.append(run)
-            notes.append(run_scores(store, run_id, cases))
-            labels.append(f"{run.get('label')} [{run_id}]")
-        ecarts = incomparable(runs[0], runs[1], dataset_store.dataset_hash(cfg.dataset))
+        notes = [run_scores(store, rid, cases) for rid in ids]
+        labels = [f"{run.get('label')} [{rid}]" for run, rid in zip(runs, ids, strict=True)]
+        ecarts = incomparable(runs[0], runs[1], dataset_store.dataset_hash(dossier))
         if ecarts and not force:
             for e in ecarts:
                 typer.echo(f"ERREUR : {e}", err=True)

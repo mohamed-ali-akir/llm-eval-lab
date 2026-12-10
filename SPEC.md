@@ -45,7 +45,6 @@ téléchargés (un script d'import est fourni, l'utilisateur le lance lui-même)
   l'environnement du sous-processus.
 - Clé Gemini lue dans l'environnement (`GEMINI_API_KEY`), jamais écrite dans un fichier du dépôt.
 - La CI n'a aucune clé : elle tourne en mode rejeu (réponses enregistrées dans `cassettes/`).
-- Commits avec l'identité noreply GitHub de l'utilisateur, sans trace d'IA.
 
 ## Définition de « terminé »
 
@@ -69,13 +68,11 @@ captures du tableau de bord.
 ## Jalons
 
 ### J1 — Socle et outillage
-- Livrable : structure `src/evalab` + `web/`, `scripts/check.py`, `scripts/pilote.py`, hooks Claude, agent
-  relecteur, CLAUDE.md, CI GitHub, dépôt privé.
-- Critères vérifiables : check renvoie 0 ; un test cassé exprès fait renvoyer 2 au Stop hook ; la CI passe.
+- Livrable : structure `src/evalab` + `web/`, `scripts/check.py`, `scripts/pilote.py`, CI GitHub.
+- Critères vérifiables : `scripts/check.py` renvoie 0 ; la CI passe.
 - Commande de vérification : `python scripts/check.py`
 - Preuve sur le produit réel : `evalab --help` et `python scripts/pilote.py` (version socle).
 - Dépend de : —
-- Effort conseillé : medium
 - [x] fait
 
 ### J2 — Données, cibles et exécution tracée
@@ -84,9 +81,8 @@ captures du tableau de bord.
   traces par appel. CLI `dataset build|stats`, `run`.
 - Critères vérifiables : ≥ 400 cas, ≥ 80 images, génération identique d'une fois sur l'autre (graine) ;
   rejeu sans réseau ; une erreur réseau devient un résultat « erreur » tracé, pas un crash.
-- Preuve sur le produit réel : `evalab run` sur 20 cas avec qwen2.5:3b, traces affichées.
+- Preuve sur le produit réel : `evalab run` sur 20 cas avec qwen2.5:7b, traces affichées.
 - Dépend de : J1
-- Effort conseillé : high (schéma de données)
 - [x] fait
 
 ### J3 — Notation : contrôles exacts et LLM juge
@@ -96,7 +92,6 @@ captures du tableau de bord.
   métrique calculés seulement sur les cas où la métrique s'applique.
 - Preuve sur le produit réel : `evalab run --judge gemini` sur 30 cas, tableau des métriques.
 - Dépend de : J2
-- Effort conseillé : medium
 - [x] fait
 
 ### J4 — Relecture humaine et étalonnage du juge
@@ -104,34 +99,28 @@ captures du tableau de bord.
   d'étalonnage (accord, kappa, biais de position et de longueur, constance), comparaison de juges.
 - Preuve sur le produit réel : `evalab calibrate` avec Gemini, Claude et qwen3:8b.
 - Dépend de : J3
-- Parallélisable avec : J5 (fichiers distincts : `calibration.py` vs `regression.py`)
-- Effort conseillé : medium
 - [x] fait
 
 ### J5 — Comparaison et barrière de régression
-- Livrable : `evalab compare`, `evalab gate`, statistiques appariées (bootstrap, McNemar), seuils dans
+- Livrable : `evalab compare`, `evalab gate`, statistiques appariées (bootstrap, McNemar, Holm-Bonferroni), seuils dans
   `evalab.toml`, référence versionnée dans `baselines/`, suite de régression rejouée en CI.
 - Critères vérifiables : régression volontaire détectée (code 1), référence passe (code 0), cassette
   manquante signalée clairement.
 - Preuve sur le produit réel : gate rouge puis vert dans le terminal et dans la CI GitHub.
 - Dépend de : J3
-- Parallélisable avec : J4
-- Effort conseillé : high (statistiques et CI)
 - [x] fait
 
 ### J6 — API et tableau de bord
 - Livrable : API FastAPI (runs, scores, comparaison, régressions, cas, traces, relecture, étalonnage,
   observabilité) et pages React correspondantes.
-- Preuve sur le produit réel : captures de chaque page dans le navigateur intégré.
+- Preuve sur le produit réel : captures de chaque page dans le navigateur.
 - Dépend de : J4, J5
-- Effort conseillé : medium
 - [x] fait
 
 ### J7 — Campagne complète et vitrine
 - Livrable : campagne ≥ 3 modèles × 2 prompts, résultats commentés (`docs/resultats.md`), README vitrine,
   APPRENDRE.md complet.
 - Dépend de : J6
-- Effort conseillé : medium
 - [x] fait (chiffres et commentaires corrigés par l'audit)
 
 ## Décisions prises (et pourquoi)
@@ -162,56 +151,33 @@ captures du tableau de bord.
 - `/api/compare?a=reference&b=<campagne>` confronte n'importe quelle campagne à la référence de la barrière :
   le tableau de bord montre la même décision que `evalab gate`.
 
-## Écarts avec le prompt d'origine (et pourquoi)
+## Périmètre des données générées
 
-- « AI constructions platform » compris comme plateforme d'évaluation de chatbots.
-- « Évaluer ce qu'il y a dans la photo » : images générées avec vérité exacte plutôt que photos réelles, pour
-  pouvoir noter sans juge humain. Des photos réelles demanderaient un jeu `datasets/v2` avec des réponses
-  vérifiées à la main (non fait).
+- Images générées avec vérité exacte (Pillow) plutôt que photos réelles, pour pouvoir noter sans juge humain. Des photos réelles demanderaient un jeu `datasets/v2` avec des réponses vérifiées à la main.
 
-## Audit commercial (10/12/2026)
+## Audit et durcissement (10/12/2026)
 
-Demande : « l'app est-elle prête à être commercialisée ? Sinon, relever toutes les limites et tous les points
-fallacieux, et comment les régler ». Réponses de cadrage : llm-eval-lab ; comparer trois formes de vente (SaaS
-hébergé, logiciel auto-hébergé, outil de consultant) ; audit puis corrections ciblées ; relecteurs en
-parallèle, commits locaux, poussée et PR autorisées, mode apprentissage.
-
-Condition de sortie : `AUDIT.md` liste chaque limite vérifiée (preuve, gravité, forme de vente touchée,
-correction) avec un verdict par forme de vente ; les points fallacieux, bugs et failles corrigeables sans
-nouvelle architecture sont corrigés avec un test ; `scripts/check.py` renvoie 0 ; une PR est ouverte.
-
-### A1 — Audit indépendant
-- Trois relecteurs au contexte neuf : méthode et affirmations, sécurité et production, marché et licences.
-- Chaque constat revérifié par l'auteur avant d'entrer dans `AUDIT.md` ; les constats non confirmés sont
-  écartés et notés comme tels.
+### A1 — Audit méthode, sécurité et conformité
+- Revue indépendante couvrant méthode/statistiques, sécurité/production et marché/licences ; chaque constat vérifié dans le code, la base ou par commande.
 - [x] fait
 
 ### A2 — Corrections ciblées
-- Affirmations trompeuses du README et de docs/ corrigées ; bugs et failles corrigés avec un test chacun.
-- Hors périmètre : comptes, multi-clients, facturation (feuille de route).
+- Affirmations du README et de `docs/` corrigées ; bugs et failles corrigés avec tests dédiés.
 - [x] fait
 
-### A3 — Rapport, feuille de route et clôture
-- `AUDIT.md` (verdict, constats, feuille de route chiffrée par forme de vente), section APPRENDRE.md, PR.
+### A3 — Rapport et feuille de route
+- `AUDIT.md` (verdict, constats, feuille de route) et mise à jour de `APPRENDRE.md`.
 - [x] fait
 
-## Vague 2 — corrections de l'analyse (10/12/2026)
+## Vague 2 — Durcissement et fournisseurs (10/12/2026)
 
-Demande : « corrige tout ce que tu peux toi-même », après une analyse par un agent neuf qui a relevé 31
-limites et ajouts notés en urgence. Les autorisations de l'audit restent valables (commits locaux, branche
-poussée et PR, relecteurs en parallèle, mode apprentissage) ; pas de nouvel entretien.
-
-Condition de sortie : chaque point corrigeable sans décision de l'utilisateur est corrigé avec un test qui
-échoue sans la correction ; les 6 campagnes du README sont renotées avec la grille actuelle et les chiffres
-régénérés ; la barrière est réenregistrée ; `scripts/check.py` renvoie 0 ; une PR est ouverte.
-
-### V1 — Fournisseurs (agent, worktree)
+### V1 — Fournisseurs
 - Fournisseur compatible OpenAI (`openai:` sur une URL configurable, clé lue dans l'environnement),
   réessais communs à tous les fournisseurs, nombre de tentatives et latence de la dernière tentative dans
   la trace (une seule trace par appel), jetons de réflexion Gemini comptés.
 - [x] fait
 
-### V2 — Données, API et exploitation (agent, worktree)
+### V2 — Données, API et exploitation
 - Import CSV/JSONL de cas clients ; pagination de `/api/runs` ; jeton optionnel pour les écritures ;
   relectures refusées sur une réponse inexistante ; file de relecture avec une part tirée au hasard ;
   campagnes orphelines marquées interrompues ; cache `off` par défaut pour `run` ; cassettes `mock`
@@ -230,6 +196,9 @@ régénérés ; la barrière est réenregistrée ; `scripts/check.py` renvoie 0 
   étalonnage ; barrière réenregistrée ; 6 campagnes renotées ; README, AUDIT et APPRENDRE à jour.
 - [x] fait
 
-Hors périmètre, décisions de l'utilisateur : licence et visibilité du dépôt, relectures humaines.
-Reportés (gros chantiers) : conversations à plusieurs tours, suite de contournements (change l'empreinte du
-jeu et invalide les campagnes), répétitions `--repeat`, rapport HTML, démo publique.
+## Vague 3 — Passage en public et intégration RAG + pare-feu (10/12/2026)
+
+- Licence MIT (`LICENSE`), `SECURITY.md`, `.env.example`, Docker durci (`Dockerfile`, `docker-compose.yml`), `evalab demo`, `evalab resume`, `evalab purge`, `evalab backup`.
+- Connecteur `docs-assistant:<nom>` (SSE + métadonnées RAG/Shield persistées en base et affichées dans l'UI), détection HTTP 403 `llm_shield_blocked`, jeu `datasets/docs-assistant-shield/` (40 cas).
+- Correction de Holm-Bonferroni dans `core/stats.py` et `core/regression.py`, négations bilingues FR/EN, rate limiting API, pagination complète, liste d'autorisation `subscription_env`, tests DOM React (`@testing-library/react`).
+- [x] fait

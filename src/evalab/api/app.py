@@ -1,9 +1,14 @@
 """API HTTP du tableau de bord. Lecture des campagnes, relecture humaine, étalonnage, observabilité."""
 
+import contextlib
 import hmac
 import json
 import os
-from collections.abc import Awaitable, Callable
+import threading
+import time
+from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -11,7 +16,8 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from evalab.config import Config
 from evalab.core.models import Case, Metric, ResultStatus
@@ -40,9 +46,105 @@ class ReviewIn(BaseModel):
     note: str = Field(default="", max_length=500)
     sampling: Literal["", "random", "priority"] = ""  # origine dans la file, voir review.ReviewItem
 
+    @field_validator("value")
+    @classmethod
+    def _echelle(cls, v: float) -> float:
+        if v not in (0.0, 0.5, 1.0):
+            raise ValueError("note attendue : 0, 0.5 ou 1")
+        return v
+
 
 # Hôtes acceptés par défaut : l'API n'écoute qu'en local, un autre Host trahit un rebinding DNS.
 HOTES_PAR_DEFAUT = ("localhost", "127.0.0.1")
+VARIABLE_JETON = "EVALAB_API_TOKEN"
+VARIABLE_AUTH_LECTURE = "EVALAB_API_READ_AUTH"
+VARIABLE_RATE_LIMIT = "EVALAB_RATE_LIMIT"
+METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+MAX_API_BODY_BYTES = 10 * 1024 * 1024  # 10 Mio : coupe les corps géants (y compris chunked) en 413
+RATE_LIMIT_DEFAUT = 120  # requêtes / minute / IP sur /api/* (hors /api/health)
+
+
+class SlidingWindowRateLimiter:
+    """Limiteur de débit en mémoire (fenêtre glissante 60 s, nombre d'IP borné)."""
+
+    def __init__(self, max_per_minute: int = RATE_LIMIT_DEFAUT, max_keys: int = 10_000) -> None:
+        self.max_per_minute = max_per_minute
+        self.max_keys = max_keys
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        if self.max_per_minute <= 0:
+            return True
+        now = time.monotonic()
+        cutoff = now - 60.0
+        with self._lock:
+            if key not in self._hits and len(self._hits) >= self.max_keys:
+                self._hits.pop(next(iter(self._hits)))
+            q = self._hits.setdefault(key, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self.max_per_minute:
+                return False
+            q.append(now)
+            return True
+
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    ),
+}
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodySizeLimitMiddleware:
+    """Coupe toute requête HTTP dépassant `max_bytes` (Content-Length annoncé ou transfert chunked)."""
+
+    def __init__(self, app: ASGIApp, max_bytes: int = MAX_API_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        received = 0
+        exceeded = False
+        started = False
+
+        async def limited_receive() -> Message:
+            nonlocal received, exceeded
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    exceeded = True
+                    raise _BodyTooLarge
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal started
+            if exceeded:
+                return
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        with contextlib.suppress(_BodyTooLarge):
+            await self.app(scope, limited_receive, guarded_send)
+        if exceeded and not started:
+            response = JSONResponse(
+                {"detail": f"corps de requête trop volumineux (max {self.max_bytes // (1024 * 1024)} Mio)"},
+                status_code=413,
+                headers=SECURITY_HEADERS,
+            )
+            await response(scope, receive, send)
 
 
 def allowed_hosts(cfg: Config) -> list[str]:
@@ -51,39 +153,115 @@ def allowed_hosts(cfg: Config) -> list[str]:
     return [str(h) for h in hotes]
 
 
-VARIABLE_JETON = "EVALAB_API_TOKEN"
-METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-
-
 def jeton_valide(entete: str | None, jeton: str) -> bool:
     """Compare « Bearer <jeton> » en temps constant : la durée ne révèle pas le préfixe juste."""
     return hmac.compare_digest((entete or "").encode(), f"Bearer {jeton}".encode())
 
 
-def create_app(cfg: Config) -> FastAPI:
-    app = FastAPI(title="llm-eval-lab", version="0.1.0")
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(cfg))
-    jeton = os.environ.get(VARIABLE_JETON) or None
+def _incompatibilites(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+    ecarts: list[str] = []
+    if a.get("dataset_hash") != b.get("dataset_hash"):
+        ecarts.append(f"jeux de données différents ({a.get('dataset_hash')} contre {b.get('dataset_hash')})")
+    if a.get("judge") != b.get("judge"):
+        ecarts.append(f"juges différents ({a.get('judge') or 'aucun'} contre {b.get('judge') or 'aucun'})")
+    return ecarts
 
+
+def create_app(cfg: Config) -> FastAPI:
+    store = Store(cfg.db)
+    default_cases: list[Case] = dataset_store.load(cfg.dataset)
+    dataset_cache: dict[str, list[Case]] = {cfg.dataset.name: default_cases}
+
+    def cases_for_dataset(name: str | None) -> list[Case]:
+        if not name or name == cfg.dataset.name:
+            return default_cases
+        if name not in dataset_cache:
+            candidat = cfg.root / "datasets" / name
+            if (candidat / "cases.jsonl").is_file():
+                dataset_cache[name] = dataset_store.load(candidat)
+            else:
+                return default_cases
+        return dataset_cache[name]
+
+    def cases_for_run(rid: str) -> list[Case]:
+        run_row = store.run(rid) or {}
+        ds = run_row.get("dataset")
+        return cases_for_dataset(ds if isinstance(ds, str) else None)
+
+    def find_case(case_id: str) -> Case | None:
+        for liste in dataset_cache.values():
+            for c in liste:
+                if c.id == case_id:
+                    return c
+        # Charger les autres jeux éventuellement présents dans datasets/ (ex. docs-assistant-shield).
+        racine_jeux = cfg.root / "datasets"
+        if racine_jeux.is_dir():
+            for d in sorted(racine_jeux.iterdir()):
+                if d.is_dir() and d.name not in dataset_cache and (d / "cases.jsonl").is_file():
+                    cases_for_dataset(d.name)
+                    for c in dataset_cache[d.name]:
+                        if c.id == case_id:
+                            return c
+        return None
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            store.close()
+
+    app = FastAPI(title="llm-eval-lab", version="0.1.0", lifespan=lifespan)
+    jeton = os.environ.get(VARIABLE_JETON) or None
+    auth_lecture = os.environ.get(VARIABLE_AUTH_LECTURE, "").strip().lower() in ("1", "true", "yes")
+    try:
+        limite_debit = int(os.environ.get(VARIABLE_RATE_LIMIT, str(RATE_LIMIT_DEFAUT)))
+    except ValueError:
+        limite_debit = RATE_LIMIT_DEFAUT
+    rate_limiter = SlidingWindowRateLimiter(max_per_minute=limite_debit)
+
+    # Ordre LIFO Starlette (le dernier ajouté s'exécute en premier) :
+    # en_tetes_securite/rate-limit -> TrustedHost -> BodySizeLimit -> exiger_jeton -> route.
+    # Ainsi les 401 sont soumis au rate limiter (anti brute-force) et les corps géants sont coupés en 413.
     if jeton:
 
         @app.middleware("http")
         async def exiger_jeton(
             request: Request, call_next: Callable[[Request], Awaitable[Response]]
         ) -> Response:
-            """Sans `EVALAB_API_TOKEN`, rien ne change ; avec, toute écriture exige le jeton."""
+            """Sans `EVALAB_API_TOKEN`, accès local libre ; avec, écritures protégées (+ lectures si `EVALAB_API_READ_AUTH=1`)."""
             entete = request.headers.get("authorization")
-            if request.method in METHODES_ECRITURE and not jeton_valide(entete, jeton):
+            est_ecriture = request.method in METHODES_ECRITURE
+            est_lecture_protegee = (
+                auth_lecture and request.url.path.startswith("/api/") and request.url.path != "/api/health"
+            )
+            if (est_ecriture or est_lecture_protegee) and not jeton_valide(entete, jeton):
                 return JSONResponse(
                     {"detail": "jeton manquant ou invalide"},
                     status_code=401,
-                    headers={"WWW-Authenticate": "Bearer"},
+                    headers={"WWW-Authenticate": "Bearer", **SECURITY_HEADERS},
                 )
             return await call_next(request)
 
-    store = Store(cfg.db)
-    cases: list[Case] = dataset_store.load(cfg.dataset)
-    par_id = {c.id: c for c in cases}
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_API_BODY_BYTES)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(cfg))
+
+    @app.middleware("http")
+    async def en_tetes_securite(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+            client_ip = request.client.host if request.client else "local"
+            if not rate_limiter.allow(client_ip):
+                return JSONResponse(
+                    {"detail": "trop de requêtes, réessayez dans une minute"},
+                    status_code=429,
+                    headers={"Retry-After": "60", **SECURITY_HEADERS},
+                )
+        response = await call_next(request)
+        for cle, val in SECURITY_HEADERS.items():
+            response.headers.setdefault(cle, val)
+        return response
 
     def run_id(ref: str) -> str:
         try:
@@ -100,23 +278,27 @@ def create_app(cfg: Config) -> FastAPI:
         limit: Annotated[int, Query(ge=1, le=500)] = 50, offset: Annotated[int, Query(ge=0)] = 0
     ) -> list[dict[str, Any]]:
         lignes = store.query(
-            "SELECT id FROM runs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", (limit, offset)
+            "SELECT id, dataset FROM runs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", (limit, offset)
         )
-        return [run_summary(store, r["id"], cases) for r in lignes]
+        return [run_summary(store, r["id"], cases_for_dataset(r["dataset"])) for r in lignes]
 
     @app.get("/api/runs/{ref}")
     def run(ref: str) -> dict[str, Any]:
-        return run_summary(store, run_id(ref), cases)
+        rid = run_id(ref)
+        return run_summary(store, rid, cases_for_run(rid))
 
     @app.get("/api/runs/{ref}/cases")
     def run_cases(ref: str) -> list[dict[str, Any]]:
-        return case_rows(store, run_id(ref), cases)
+        rid = run_id(ref)
+        return case_rows(store, rid, cases_for_run(rid))
 
     @app.get("/api/runs/{ref}/cases/{case_id}")
     def run_case(ref: str, case_id: str) -> dict[str, Any]:
-        if case_id not in par_id:
+        rid = run_id(ref)
+        cas = {c.id: c for c in cases_for_run(rid)}.get(case_id)
+        if cas is None:
             raise HTTPException(404, f"cas inconnu : {case_id}")
-        return case_detail(store, run_id(ref), par_id[case_id])
+        return case_detail(store, rid, cas)
 
     @app.get("/api/runs/{ref}/traces")
     def run_traces(ref: str) -> list[dict[str, Any]]:
@@ -131,8 +313,9 @@ def create_app(cfg: Config) -> FastAPI:
         return {"groupes": traces_summary(store), "recents": recents}
 
     @app.get("/api/runs/{ref}/review-queue")
-    def review_queue(ref: str, n: int = 10) -> list[dict[str, Any]]:
+    def review_queue(ref: str, n: Annotated[int, Query(ge=1, le=200)] = 10) -> list[dict[str, Any]]:
         rid = run_id(ref)
+        run_cases_list = cases_for_run(rid)
         reponses = {
             r["case_id"]: r["response"]
             for r in store.query(
@@ -141,7 +324,9 @@ def create_app(cfg: Config) -> FastAPI:
         }
         deja = {(r["case_id"], r["response"]) for r in store.query("SELECT case_id, response FROM reviews")}
         judge = (store.run(rid) or {}).get("judge")
-        items = pick_for_review(cases, reponses, load_rows(store, rid, cases), judge, deja, n)
+        items = pick_for_review(
+            run_cases_list, reponses, load_rows(store, rid, run_cases_list), judge, deja, n
+        )
         return [
             {
                 "case": i.case.model_dump(),
@@ -155,9 +340,10 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/reviews", status_code=201)
     def add_review(review: ReviewIn) -> dict[str, str]:
-        if review.case_id not in par_id:
+        cas = find_case(review.case_id)
+        if cas is None:
             raise HTTPException(404, f"cas inconnu : {review.case_id}")
-        if review.metric not in par_id[review.case_id].metrics:
+        if review.metric not in cas.metrics:
             raise HTTPException(422, f"la métrique {review.metric} ne s'applique pas à ce cas")
         if not store.query(
             "SELECT 1 FROM results WHERE case_id=? AND response=? LIMIT 1", (review.case_id, review.response)
@@ -175,15 +361,22 @@ def create_app(cfg: Config) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/api/reviews")
-    def reviews() -> list[dict[str, Any]]:
+    def reviews(
+        limit: Annotated[int, Query(ge=1, le=500)] = 100, offset: Annotated[int, Query(ge=0)] = 0
+    ) -> list[dict[str, Any]]:
         return store.query(
-            "SELECT case_id, metric, value, reviewer, note, created_at FROM reviews ORDER BY created_at DESC"
+            "SELECT case_id, metric, value, reviewer, note, created_at FROM reviews "
+            "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
         )
 
     @app.get("/api/calibrations")
-    def calibrations() -> list[dict[str, Any]]:
+    def calibrations(
+        limit: Annotated[int, Query(ge=1, le=100)] = 20, offset: Annotated[int, Query(ge=0)] = 0
+    ) -> list[dict[str, Any]]:
         lignes = store.query(
-            "SELECT id, run_id, created_at, report FROM calibrations ORDER BY created_at DESC"
+            "SELECT id, run_id, created_at, report FROM calibrations ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
         )
         return [{**ligne, "report": json.loads(ligne["report"])} for ligne in lignes]
 
@@ -214,15 +407,20 @@ def create_app(cfg: Config) -> FastAPI:
         }
 
     @app.get("/api/compare")
-    def compare_runs(a: str, b: str) -> dict[str, Any]:
+    def compare_runs(a: str, b: str, force: bool = False) -> dict[str, Any]:
         """Compare la campagne b à a. Avec a = « reference », confronte b à la référence de la barrière et
-        rend la décision de `evalab gate` ; entre deux campagnes ordinaires, pas de décision (comme
-        `evalab compare`)."""
+        rend la décision de `evalab gate` ; entre deux campagnes ordinaires, refuse un jeu ou un juge différent
+        (HTTP 409) sauf `force=true`."""
         notes = []
         etiquettes = []
+        runs_meta: list[dict[str, Any]] = []
+        cases_compare = default_cases
+        warnings: list[str] = []
+        ref_doc: dict[str, Any] | None = None
         for ref in (a, b):
             if ref == "reference":
                 doc = reference()
+                ref_doc = doc
                 empreinte = dataset_store.dataset_hash(cfg.dataset)
                 if doc["dataset"]["hash"] != empreinte:
                     raise HTTPException(
@@ -236,18 +434,51 @@ def create_app(cfg: Config) -> FastAPI:
                 )
             else:
                 rid = run_id(ref)
-                notes.append(run_scores(store, rid, cases))
-                etiquettes.append(f"{(store.run(rid) or {}).get('label') or rid} [{rid}]")
-        cmp = compare(notes[0], notes[1], {c.id: c.suite for c in cases})
+                r_meta = store.run(rid) or {}
+                runs_meta.append(r_meta)
+                c_run = cases_for_run(rid)
+                if ref == a:
+                    cases_compare = c_run
+                notes.append(run_scores(store, rid, c_run))
+                etiquettes.append(f"{r_meta.get('label') or rid} [{rid}]")
+        if len(runs_meta) == 2:
+            warnings = _incompatibilites(runs_meta[0], runs_meta[1])
+            if warnings and not force:
+                raise HTTPException(
+                    409,
+                    "campagnes non comparables ("
+                    + " ; ".join(warnings)
+                    + ") : passe force=true pour comparer quand même.",
+                )
+        elif ref_doc is not None and len(runs_meta) == 1:
+            cand = runs_meta[0]
+            if cand.get("dataset_hash") and cand.get("dataset_hash") != ref_doc["dataset"]["hash"]:
+                warnings.append(
+                    f"jeux de données différents ({ref_doc['dataset']['hash']} contre {cand.get('dataset_hash')})"
+                )
+                if not force:
+                    raise HTTPException(
+                        409,
+                        "la campagne ne porte pas sur le même jeu que la référence : passe force=true pour comparer quand même.",
+                    )
+            ref_judge = ref_doc["config"].get("judge")
+            if ref_judge and cand.get("judge") and cand.get("judge") != ref_judge:
+                warnings.append(f"juges différents ({ref_judge} contre {cand.get('judge')})")
+        cmp = compare(notes[0], notes[1], {c.id: c.suite for c in cases_compare})
         decision = decide(cmp, gate.thresholds) if a == "reference" else None
-        return {"a": etiquettes[0], "b": etiquettes[1], **comparison_payload(cmp, decision)}
+        return {
+            "a": etiquettes[0],
+            "b": etiquettes[1],
+            "warnings": warnings,
+            **comparison_payload(cmp, decision),
+        }
 
     @app.get("/api/images/{name}")
     def image(name: str) -> FileResponse:
         chemin = (cfg.dataset / "images" / name).resolve()
         if chemin.parent != (cfg.dataset / "images").resolve() or not chemin.exists():
             raise HTTPException(404, "image inconnue")
-        return FileResponse(chemin, media_type="image/png")
+        return FileResponse(chemin, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
 
     dist = cfg.root / "web" / "dist"
     if dist.exists():

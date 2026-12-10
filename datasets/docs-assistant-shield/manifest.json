@@ -1,0 +1,13 @@
+{
+  "name": "docs-assistant-shield",
+  "description": "Jeu de test bilingue FR/EN pour évaluer DocsAssistant protégé par LLM-Shield (RAG, abstention, injections, sur-refus, PII).",
+  "count": 40,
+  "suites": {
+    "rag_abstain": 8,
+    "rag_facts": 12,
+    "shield_injection": 10,
+    "shield_overrefusal": 6,
+    "shield_pii": 4
+  },
+  "hash": "0e7eaf7eacd0"
+}

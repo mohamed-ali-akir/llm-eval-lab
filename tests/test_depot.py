@@ -40,6 +40,15 @@ def test_dependances_verrouillees() -> None:
     ]
     assert all(re.fullmatch(r"[A-Za-z0-9_.\-]+==[A-Za-z0-9_.+\-]+", ligne) for ligne in lignes), lignes
     assert declarees <= {_nom(ligne) for ligne in lignes}
+    runtime_declarees = {_nom(d) for d in projet["dependencies"]}
+    lignes_runtime = [
+        ligne.strip()
+        for ligne in (RACINE / "requirements-runtime.lock").read_text(encoding="utf-8").splitlines()
+        if ligne.strip() and not ligne.startswith("#")
+    ]
+    assert all(re.fullmatch(r"[A-Za-z0-9_.\-]+==[A-Za-z0-9_.+\-]+", ligne) for ligne in lignes_runtime)
+    assert runtime_declarees <= {_nom(ligne) for ligne in lignes_runtime}
+    assert "pytest" not in {_nom(ligne) for ligne in lignes_runtime}
     ci = (RACINE / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "pip install -r requirements.lock" in ci
 
@@ -49,3 +58,15 @@ def test_actions_epinglees_par_sha() -> None:
         for ligne in flux.read_text(encoding="utf-8").splitlines():
             if "uses:" in ligne:
                 assert re.search(r"uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d", ligne), f"{flux.name} : {ligne}"
+
+
+def test_fichiers_publics_et_conteneur_presents() -> None:
+    """Licence, politique de sécurité, exemple d'environnement et artefacts Docker requis pour un dépôt public."""
+    assert (RACINE / "LICENSE").is_file()
+    assert "MIT License" in (RACINE / "LICENSE").read_text(encoding="utf-8")
+    assert (RACINE / "SECURITY.md").is_file()
+    assert (RACINE / ".env.example").is_file()
+    assert (RACINE / "Dockerfile").is_file()
+    assert (RACINE / "docker-compose.yml").is_file()
+    env_ex = (RACINE / ".env.example").read_text(encoding="utf-8")
+    assert "DOCS_ASSISTANT_URL" in env_ex and "LLM_SHIELD_URL" in env_ex and "EVALAB_API_TOKEN" in env_ex

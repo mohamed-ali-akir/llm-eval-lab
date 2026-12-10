@@ -2,6 +2,8 @@
 name = "evalab"
 version = "0.1.0"
 description = "Plateforme d'évaluation de chatbots : LLM juge, relecture humaine, régressions, observabilité."
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
@@ -49,7 +51,7 @@ ignore = ["E501", "S603", "RUF001", "RUF002", "RUF003"]
 "tests/*" = ["T20"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"anthropic".msg = "Pas de clé API Anthropic : appelle Claude par evalab.providers.claude_cli (claude -p, abonnement)."
+"anthropic".msg = "Pas de SDK Anthropic : appelle Claude par evalab.providers.remote.ClaudeCliProvider (claude -p)."
 "requests".msg = "Utilise httpx (client unique, délais d'attente, tests avec MockTransport)."
 "openai".msg = "Pas de SDK fournisseur : ajoute un fournisseur httpx dans evalab.providers."
 
