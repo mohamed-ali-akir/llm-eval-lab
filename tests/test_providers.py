@@ -129,6 +129,44 @@ def test_claude_sans_variables_de_facturation_api() -> None:
     assert env == {"PATH": "p"}
 
 
+def test_claude_sans_secrets_d_autres_fournisseurs() -> None:
+    env = subscription_env(
+        {
+            "PATH": "p",
+            "GEMINI_API_KEY": "g",
+            "OPENAI_API_KEY": "o",
+            "GITHUB_TOKEN": "t",
+            "gh_token": "t",
+            "AWS_SECRET": "s",
+            "CLAUDE_CODE_OAUTH_TOKEN": "abonnement",
+            "TOKEN_COUNT": "garde",
+        }
+    )
+    assert env == {"PATH": "p", "CLAUDE_CODE_OAUTH_TOKEN": "abonnement", "TOKEN_COUNT": "garde"}
+
+
+def _gemini_ok() -> httpx.Response:
+    return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Paris"}]}}]})
+
+
+@pytest.mark.parametrize(
+    ("statut", "retry_after", "attendu"),
+    [(429, "7", 7.0), (503, "3600", 60.0), (429, "pas-un-nombre", 1.0), (503, None, 1.0)],
+)
+def test_gemini_respecte_retry_after(
+    monkeypatch: pytest.MonkeyPatch, statut: int, retry_after: str | None, attendu: float
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    en_tetes = {"Retry-After": retry_after} if retry_after else {}
+    reponses = [httpx.Response(statut, headers=en_tetes, text="quota"), _gemini_ok()]
+    attentes: list[float] = []
+    g = GeminiProvider(
+        "x", transport=httpx.MockTransport(lambda _: reponses.pop(0)), backoff=2.0, sleep=attentes.append
+    )
+    assert g.generate(REQ).text == "Paris"
+    assert attentes == [attendu]
+
+
 def test_ollama_version_vient_du_digest() -> None:
     t = httpx.MockTransport(
         lambda r: httpx.Response(200, json={"models": [{"name": "qwen2.5:3b", "digest": "abcdef1234567890"}]})

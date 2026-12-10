@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -28,16 +29,27 @@ from evalab.store.db import Store
 
 
 class ReviewIn(BaseModel):
-    case_id: str
-    response: str
+    case_id: str = Field(max_length=100)
+    response: str = Field(max_length=20_000)
     metric: Metric
     value: float = Field(ge=0, le=1)
     reviewer: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=500)
 
 
+# Hôtes acceptés par défaut : l'API n'écoute qu'en local, un autre Host trahit un rebinding DNS.
+HOTES_PAR_DEFAUT = ("localhost", "127.0.0.1", "testserver")
+
+
+def allowed_hosts(cfg: Config) -> list[str]:
+    """Hôtes autorisés : `[api] allowed_hosts` dans evalab.toml, sinon HOTES_PAR_DEFAUT."""
+    hotes = cfg.raw.get("api", {}).get("allowed_hosts", HOTES_PAR_DEFAUT)
+    return [str(h) for h in hotes]
+
+
 def create_app(cfg: Config) -> FastAPI:
     app = FastAPI(title="llm-eval-lab", version="0.1.0")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(cfg))
     store = Store(cfg.db)
     cases: list[Case] = dataset_store.load(cfg.dataset)
     par_id = {c.id: c for c in cases}
@@ -47,6 +59,10 @@ def create_app(cfg: Config) -> FastAPI:
             return store.resolve_run(ref)
         except KeyError as e:
             raise HTTPException(404, str(e)) from e
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "schema": store.schema_version}
 
     @app.get("/api/runs")
     def runs() -> list[dict[str, Any]]:
