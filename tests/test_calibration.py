@@ -6,7 +6,7 @@ import pytest
 
 from evalab.calibrate import calibrate, human_examples
 from evalab.core.aggregate import ScoreRow
-from evalab.core.calibration import agreement, flip_rate, verbose_variant
+from evalab.core.calibration import FAITS_INVENTES, agreement, flip_rate, verbose_variant
 from evalab.core.models import Case, Expected, Metric
 from evalab.providers.base import ChatRequest
 from evalab.providers.testing import MockProvider
@@ -80,7 +80,10 @@ def _juge_qui_sait(r: ChatRequest) -> str:
         premiere = _texte_encadre(r.user, "## Réponse 1")
         return json.dumps({"meilleure": 1 if premiere.split()[-1].rstrip(".") == verite else 2})
     reponse = _texte_encadre(r.user, "## Réponse de l'assistant")
-    return json.dumps({"raisonnement": "", "accuracy": 1 if reponse.split()[-1].rstrip(".") == verite else 0})
+    verdict: dict[str, object] = {"raisonnement": "", "accuracy": 1 if f"est {verite}." in reponse else 0}
+    if '"hallucination"' in r.user:
+        verdict["hallucination"] = any(f in reponse for f in FAITS_INVENTES)
+    return json.dumps(verdict)
 
 
 def _juge_qui_recopie(r: ChatRequest) -> str:
@@ -113,6 +116,9 @@ def test_etalonnage_juge_honnete_contre_juge_complaisant(store: Store, tmp_path:
     assert c["biais"]["complaisance"]["taux_correct"] == 0  # le complaisant accepte n'importe quoi
     assert h["biais"]["longueur"]["taux_correct"] == 1 and h["biais"]["constance"]["taux_correct"] == 1
     assert h["biais"]["position"]["taux_correct"] == 1 and h["biais"]["position"]["erreurs"] == 0
+    # Un fait faux glissé après une réponse juste : le juge compétent le signale, le complaisant non.
+    assert h["biais"]["fait_invente"]["taux_correct"] == 1
+    assert c["biais"]["fait_invente"]["taux_correct"] == 0
     assert store.query("SELECT COUNT(*) AS n FROM calibrations")[0]["n"] == 1
     # L'étalonnage ne désigne pas de juge officiel et ne pollue ni les notes ni les traces « judge ».
     assert store.run(run_id)["judge"] is None  # type: ignore[index]

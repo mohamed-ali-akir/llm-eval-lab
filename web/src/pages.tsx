@@ -348,6 +348,7 @@ export function Etalonnage() {
             <th>Complaisance</th>
             <th>Position</th>
             <th>Constance</th>
+            <th>Fait inventé</th>
           </tr>
         </thead>
         <tbody>
@@ -359,7 +360,7 @@ export function Etalonnage() {
                 {accord(j.vs_exact)}
               </td>
               <td>{accord(j.vs_humain)}</td>
-              {["longueur", "complaisance", "position", "constance"].map((b) => (
+              {["longueur", "complaisance", "position", "constance", "fait_invente"].map((b) => (
                 <td key={b} className="nombre" title={j.biais[b]?.attendu}>
                   {pourcent(j.biais[b]?.taux_correct)}
                   <small className="muet"> /{j.biais[b]?.n ?? 0}</small>

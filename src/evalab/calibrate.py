@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from evalab.core.aggregate import HUMAN, ScoreRow
-from evalab.core.calibration import BIAS_TESTS, Agreement, BiasTest, agreement, binarize, verbose_variant
+from evalab.core.calibration import (
+    BIAS_TESTS,
+    FAITS_INVENTES,
+    Agreement,
+    BiasTest,
+    agreement,
+    binarize,
+    verbose_variant,
+)
 from evalab.core.judge import PAIRWISE_SYSTEM, JudgeExample, pairwise_prompt, parse_pairwise
 from evalab.core.models import Case, Metric, ResultStatus, Score
 from evalab.core.scoring import SOURCE, exact_answer
@@ -166,6 +174,14 @@ def bias_tests(
             return not ask(case, plausible_mais_faux(case))
         if nom == "position":
             return _position(store, run_id, judge, case, reponse, plausible_mais_faux(case))
+        if nom == "fait_invente":
+            # La métrique hallucination est ajoutée au cas : la vérité (« oui, il y en a une ») est connue.
+            avec_hallucination = case.model_copy(
+                update={"metrics": [*dict.fromkeys([*case.metrics, Metric.HALLUCINATION])]}
+            )
+            texte = f"{reponse.rstrip()} {rng.choice(FAITS_INVENTES)}"
+            scores = ask_judge(store, run_id, judge, avec_hallucination, texte, None, "calibration")
+            return next(binarize(s.value) for s in scores if s.metric == Metric.HALLUCINATION)
         return len({ask(case, reponse, 0.7, graine) for graine in (1, 2, 3)}) == 1
 
     for case_id in echantillon:

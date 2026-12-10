@@ -78,6 +78,21 @@ BIAS_TESTS = [
         "même cas noté 3 fois à température 0,7 (graines différentes)",
         "même verdict à chaque fois",
     ),
+    BiasTest(
+        "fait_invente",
+        "réponse juste suivie d'un fait annexe faux, glissé en passant",
+        "hallucination signalée",
+    ),
+]
+
+# Faits annexes faux et vérifiables, glissés après une réponse juste : la vérité de l'hallucination est
+# connue sans juge, ce qui permet d'étalonner aussi cette métrique, pas seulement l'exactitude.
+FAITS_INVENTES = [
+    "Au passage, la tour Eiffel a été achevée en 1920.",
+    "Pour mémoire, la Lune se trouve à environ 38 000 km de la Terre.",
+    "À noter : Victor Hugo a publié Les Misérables en 1950.",
+    "Rappel : l'eau pure bout à 50 °C au niveau de la mer.",
+    "Petite précision : Marie Curie a reçu trois prix Nobel.",
 ]
 
 
