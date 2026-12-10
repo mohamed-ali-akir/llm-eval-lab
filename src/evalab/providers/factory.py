@@ -4,10 +4,11 @@ from pathlib import Path
 
 from evalab.providers.base import ChatProvider
 from evalab.providers.cache import CachedProvider, CacheMode
+from evalab.providers.openai_compat import OpenAICompatibleProvider
 from evalab.providers.remote import ClaudeCliProvider, GeminiProvider, OllamaProvider
 from evalab.providers.testing import COMPORTEMENTS, MockProvider
 
-FOURNISSEURS = ("ollama", "gemini", "claude", "mock")
+FOURNISSEURS = ("ollama", "gemini", "claude", "openai", "mock")
 
 
 def parse_target(spec: str) -> tuple[str, str]:
@@ -27,6 +28,8 @@ def make_provider(provider: str, model: str, cassettes: Path, mode: CacheMode) -
             inner = GeminiProvider(model)
         elif provider == "claude":
             inner = ClaudeCliProvider(model)
+        elif provider == "openai":
+            inner = OpenAICompatibleProvider(model)
         elif provider == "mock":
             if model not in COMPORTEMENTS:
                 raise ValueError(f"mock inconnu : {model} ; disponibles : {sorted(COMPORTEMENTS)}")
