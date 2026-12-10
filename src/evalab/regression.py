@@ -119,8 +119,9 @@ def run_suite(
         git_sha=None,
         config={"gate": True, "per_suite": gate.per_suite, "seed": gate.seed, "cache": cache},
     )
-    outcomes = execute(store, run_id, cases, target, model, system, cfg.dataset, concurrency)
-    rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency)
+    with store.closing_on_error(run_id):
+        outcomes = execute(store, run_id, cases, target, model, system, cfg.dataset, concurrency)
+        rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency)
     store.finish_run(run_id)
     manquantes = store.query(
         "SELECT DISTINCT kind, provider, model FROM spans WHERE run_id=? AND status='error' AND error LIKE ?",

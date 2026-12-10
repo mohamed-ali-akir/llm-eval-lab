@@ -180,6 +180,18 @@ class Store:
         with self._tx() as c:
             c.execute("UPDATE runs SET status=? WHERE id=?", (status, run_id))
 
+    @contextmanager
+    def closing_on_error(self, run_id: str) -> Iterator[None]:
+        """Marque la campagne « interrupted » (Ctrl-C) ou « failed » (exception) avant de relancer."""
+        try:
+            yield
+        except KeyboardInterrupt:
+            self.finish_run(run_id, "interrupted")
+            raise
+        except Exception:
+            self.finish_run(run_id, "failed")
+            raise
+
     def set_judge(self, run_id: str, judge: str) -> None:
         with self._tx() as c:
             c.execute("UPDATE runs SET judge=? WHERE id=?", (judge, run_id))

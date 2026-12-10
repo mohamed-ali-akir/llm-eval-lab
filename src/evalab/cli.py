@@ -114,7 +114,8 @@ def run(
         if i % 10 == 0 or i == n:
             print(f"  {i}/{n}")
 
-    outcomes = execute(store, run_id, cases, provider, model, system, cfg.dataset, concurrency, progres)
+    with store.closing_on_error(run_id):
+        outcomes = execute(store, run_id, cases, provider, model, system, cfg.dataset, concurrency, progres)
     store.finish_run(run_id)
     compte = {s: sum(1 for o in outcomes if o.status == s) for s in ResultStatus}
     print(
