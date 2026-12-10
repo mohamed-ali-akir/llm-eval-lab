@@ -215,7 +215,7 @@ function CaseDrawer({ runId, caseId, fermer }: { runId: string; caseId: string; 
           </table>
           {d.result?.response && (
             <FormulaireRelecture
-              item={{ case: d.case, response: d.result.response, reason: "relecture manuelle", priority: 0 }}
+              item={{ case: d.case, response: d.result.response, reason: "relecture manuelle", priority: 0, sampling: "" }}
               fait={recharger}
             />
           )}
@@ -234,7 +234,7 @@ function FormulaireRelecture({ item, fait }: { item: ReviewItem; fait: () => voi
     localStorage.setItem("relecteur", relecteur);
     try {
       for (const [metric, value] of Object.entries(valeurs)) {
-        await api.addReview({ case_id: item.case.id, response: item.response, metric: metric as Metric, value, reviewer: relecteur, note });
+        await api.addReview({ case_id: item.case.id, response: item.response, metric: metric as Metric, value, reviewer: relecteur, note, sampling: item.sampling });
       }
       setMessage("Relecture enregistrée.");
       setValeurs({});

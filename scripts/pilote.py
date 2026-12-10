@@ -73,7 +73,17 @@ def main() -> int:
         shutil.copy(RACINE / "evalab.toml", copie / "evalab.toml")
         codes = [
             evalab(copie, "dataset", "stats"),
-            evalab(copie, "run", "mock:ignorant", "--per-suite", "2", "--label", "pilote hors ligne"),
+            evalab(
+                copie,
+                "run",
+                "mock:ignorant",
+                "--per-suite",
+                "2",
+                "--cache",
+                "record",
+                "--label",
+                "pilote hors ligne",
+            ),
             evalab(
                 copie,
                 "run",

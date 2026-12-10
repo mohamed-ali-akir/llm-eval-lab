@@ -1,10 +1,14 @@
 """Stockage SQLite des campagnes, résultats, notes, traces et relectures humaines."""
 
+import ctypes
 import json
+import os
+import socket
 import sqlite3
+import sys
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -87,7 +91,45 @@ MIGRATIONS: list[str] = [
         AND s.kind = 'target' AND s.status = 'ok' AND s.output_tokens >= 512
     );
     """,
+    # 5 : origine de la relecture dans la file. « random » = tirée au hasard (seule part qui mesure l'accord
+    # juge-humain sans biais), « priority » = désaccord ou juge seul, '' = choisie à la main ou ancienne.
+    """
+    ALTER TABLE reviews ADD COLUMN sampling TEXT NOT NULL DEFAULT '';
+    """,
 ]
+
+
+CLE_PROCESSUS = "process"  # dans runs.config : {"pid": ..., "host": ...} du processus qui a lancé la campagne
+PREFIXE_BARRIERE = "gate:"  # label des suites lancées par `evalab gate`
+
+
+def pid_alive(pid: int) -> bool:
+    """Vrai si un processus de ce PID existe sur cette machine. Dans le doute (droits), on le croit vivant."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        # os.kill(pid, 0) termine le processus sous Windows : on interroge le noyau à la place.
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # 5 = accès refusé : le processus existe
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def now() -> str:
@@ -180,7 +222,7 @@ class Store:
                     dataset_hash,
                     judge,
                     git_sha,
-                    json.dumps(config),
+                    json.dumps({**config, CLE_PROCESSUS: {"pid": os.getpid(), "host": socket.gethostname()}}),
                 ),
             )
         return run_id
@@ -260,23 +302,36 @@ class Store:
             )
 
     def save_review(
-        self, case_id: str, response: str, metric: str, value: float, reviewer: str, note: str = ""
+        self,
+        case_id: str,
+        response: str,
+        metric: str,
+        value: float,
+        reviewer: str,
+        note: str = "",
+        sampling: str = "",
     ) -> None:
         with self._tx() as c:
             c.execute(
-                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at)"
-                " VALUES (?,?,?,?,?,?,?) ON CONFLICT (case_id, response, metric, reviewer)"
-                " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at",
-                (case_id, response, metric, value, reviewer, note, now()),
+                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at, sampling)"
+                " VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (case_id, response, metric, reviewer)"
+                " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at,"
+                " sampling=excluded.sampling",
+                (case_id, response, metric, value, reviewer, note, now(), sampling),
             )
 
-    def reviews_for_run(self, run_id: str) -> list[dict[str, Any]]:
-        """Relectures dont le texte correspond à une réponse de cette campagne (moyenne si plusieurs relecteurs)."""
+    def reviews_for_run(self, run_id: str, sampling: str | None = None) -> list[dict[str, Any]]:
+        """Relectures dont le texte correspond à une réponse de cette campagne (moyenne si plusieurs relecteurs).
+
+        `sampling="random"` ne garde que les relectures tirées au hasard : la base d'un kappa juge-humain
+        sans le biais de la file prioritaire.
+        """
+        filtre, params = ("", (run_id,)) if sampling is None else (" AND v.sampling = ?", (run_id, sampling))
         return self.query(
             "SELECT v.case_id, v.metric, AVG(v.value) AS value FROM reviews v"
             " JOIN results r ON r.case_id = v.case_id AND r.response = v.response"
-            " WHERE r.run_id = ? GROUP BY v.case_id, v.metric",
-            (run_id,),
+            f" WHERE r.run_id = ?{filtre} GROUP BY v.case_id, v.metric",
+            params,
         )
 
     def save_calibration(self, run_id: str, report: dict[str, Any]) -> str:
@@ -295,10 +350,38 @@ class Store:
         rows = self.query("SELECT * FROM runs WHERE id=?", (run_id,))
         return rows[0] if rows else None
 
+    def interrupt_orphans(self, is_alive: Callable[[int], bool] | None = None) -> list[str]:
+        """Marque « interrupted » les campagnes « running » dont le processus n'existe plus sur cette machine.
+
+        Un processus tué (kill -9, fermeture du terminal) ne passe pas par `closing_on_error`. Le PID et
+        l'hôte sont dans `config` (voir `create_run`) ; une campagne d'un autre hôte, ou d'avant cet
+        enregistrement, est laissée telle quelle : impossible d'y savoir si le processus vit encore.
+        """
+        vivant = is_alive or pid_alive
+        hote = socket.gethostname()
+        orphelines = []
+        for r in self.query("SELECT id, config FROM runs WHERE status='running'"):
+            cfg = json.loads(r["config"] or "{}")
+            pid = cfg.get(CLE_PROCESSUS, {}).get("pid")
+            if cfg.get(CLE_PROCESSUS, {}).get("host") == hote and isinstance(pid, int) and not vivant(pid):
+                orphelines.append(str(r["id"]))
+        with self._tx() as c:
+            for run_id in orphelines:
+                c.execute("UPDATE runs SET status='interrupted' WHERE id=? AND status='running'", (run_id,))
+        return orphelines
+
     def resolve_run(self, ref: str) -> str:
-        """Accepte un identifiant complet, un préfixe, ou « last »."""
+        """Accepte un identifiant complet, un préfixe, ou « last ».
+
+        « last » est la dernière campagne ordinaire : les suites de la barrière (label « gate:… ») sont
+        exclues, sinon un `evalab gate` glissé entre deux commandes changerait la campagne visée.
+        """
+        self.interrupt_orphans()
         if ref == "last":
-            rows = self.query("SELECT id FROM runs ORDER BY created_at DESC LIMIT 1")
+            rows = self.query(
+                "SELECT id FROM runs WHERE label NOT LIKE ? ORDER BY created_at DESC LIMIT 1",
+                (PREFIXE_BARRIERE + "%",),
+            )
         else:
             rows = self.query("SELECT id FROM runs WHERE id LIKE ? ORDER BY created_at DESC", (ref + "%",))
         if not rows:

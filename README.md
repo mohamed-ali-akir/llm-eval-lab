@@ -98,6 +98,12 @@ evalab report last                          # la carte des scores dans le termin
 evalab serve                                # tableau de bord sur http://127.0.0.1:8777
 ```
 
+`evalab run` rappelle toujours la cible (`--cache off` par défaut) ; `--cache auto` réutilise les réponses de
+`cassettes/`, `--cache record` les enregistre. Les cassettes du faux modèle (`cassettes/mock__*`) ne sont pas suivies.
+
+Pour évaluer tes propres cas, importe un CSV (colonnes de `datasets/exemples/cas_clients.csv`) ou un JSONL :
+`evalab dataset import mes_cas.csv --name clients` écrit `datasets/clients/` ; pointe `dataset` de `evalab.toml` dessus.
+
 Avec de vrais modèles :
 
 ```bash
@@ -110,6 +116,9 @@ evalab review last                          # relecture humaine dans le terminal
 
 Gemini lit sa clé dans la variable d'environnement `GEMINI_API_KEY`. Claude passe par la commande
 `claude -p` de l'abonnement ; aucune clé API Anthropic n'est utilisée.
+
+Si la variable `EVALAB_API_TOKEN` est définie, `evalab serve` exige l'en-tête `Authorization: Bearer <jeton>`
+pour toute écriture ; le tableau de bord le lit dans `localStorage.evalab_token`.
 
 ## Tests
 

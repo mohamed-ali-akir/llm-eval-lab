@@ -17,3 +17,4 @@ web/dist/
 .claude/progress.md
 .claude/worktrees/
 data/*.log
+cassettes/mock__*
