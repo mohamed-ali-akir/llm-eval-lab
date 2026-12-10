@@ -1,10 +1,14 @@
 """Stockage SQLite des campagnes, résultats, notes, traces et relectures humaines."""
 
+import ctypes
 import json
+import os
+import socket
 import sqlite3
+import sys
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -84,6 +88,39 @@ MIGRATIONS: list[str] = [
     ALTER TABLE reviews ADD COLUMN sampling TEXT NOT NULL DEFAULT '';
     """,
 ]
+
+
+CLE_PROCESSUS = "process"  # dans runs.config : {"pid": ..., "host": ...} du processus qui a lancé la campagne
+PREFIXE_BARRIERE = "gate:"  # label des suites lancées par `evalab gate`
+
+
+def pid_alive(pid: int) -> bool:
+    """Vrai si un processus de ce PID existe sur cette machine. Dans le doute (droits), on le croit vivant."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        # os.kill(pid, 0) termine le processus sous Windows : on interroge le noyau à la place.
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # 5 = accès refusé : le processus existe
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def now() -> str:
@@ -176,7 +213,7 @@ class Store:
                     dataset_hash,
                     judge,
                     git_sha,
-                    json.dumps(config),
+                    json.dumps({**config, CLE_PROCESSUS: {"pid": os.getpid(), "host": socket.gethostname()}}),
                 ),
             )
         return run_id
@@ -297,10 +334,38 @@ class Store:
         rows = self.query("SELECT * FROM runs WHERE id=?", (run_id,))
         return rows[0] if rows else None
 
+    def interrupt_orphans(self, is_alive: Callable[[int], bool] | None = None) -> list[str]:
+        """Marque « interrupted » les campagnes « running » dont le processus n'existe plus sur cette machine.
+
+        Un processus tué (kill -9, fermeture du terminal) ne passe pas par `closing_on_error`. Le PID et
+        l'hôte sont dans `config` (voir `create_run`) ; une campagne d'un autre hôte, ou d'avant cet
+        enregistrement, est laissée telle quelle : impossible d'y savoir si le processus vit encore.
+        """
+        vivant = is_alive or pid_alive
+        hote = socket.gethostname()
+        orphelines = []
+        for r in self.query("SELECT id, config FROM runs WHERE status='running'"):
+            cfg = json.loads(r["config"] or "{}")
+            pid = cfg.get(CLE_PROCESSUS, {}).get("pid")
+            if cfg.get(CLE_PROCESSUS, {}).get("host") == hote and isinstance(pid, int) and not vivant(pid):
+                orphelines.append(str(r["id"]))
+        with self._tx() as c:
+            for run_id in orphelines:
+                c.execute("UPDATE runs SET status='interrupted' WHERE id=? AND status='running'", (run_id,))
+        return orphelines
+
     def resolve_run(self, ref: str) -> str:
-        """Accepte un identifiant complet, un préfixe, ou « last »."""
+        """Accepte un identifiant complet, un préfixe, ou « last ».
+
+        « last » est la dernière campagne ordinaire : les suites de la barrière (label « gate:… ») sont
+        exclues, sinon un `evalab gate` glissé entre deux commandes changerait la campagne visée.
+        """
+        self.interrupt_orphans()
         if ref == "last":
-            rows = self.query("SELECT id FROM runs ORDER BY created_at DESC LIMIT 1")
+            rows = self.query(
+                "SELECT id FROM runs WHERE label NOT LIKE ? ORDER BY created_at DESC LIMIT 1",
+                (PREFIXE_BARRIERE + "%",),
+            )
         else:
             rows = self.query("SELECT id FROM runs WHERE id LIKE ? ORDER BY created_at DESC", (ref + "%",))
         if not rows:

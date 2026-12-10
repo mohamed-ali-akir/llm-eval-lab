@@ -261,8 +261,10 @@ def serve(
 def runs(limit: Annotated[int, typer.Option("--limit", "-n")] = 20) -> None:
     """Liste les dernières campagnes."""
     store = Store(_cfg().db)
+    for run_id in store.interrupt_orphans():
+        print(f"{run_id} : processus disparu, campagne marquée interrompue")
     for r in store.query("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)):
-        print(f"{r['id']}  {r['status']:<8} {r['label']:<45} juge={r['judge'] or '-'}")
+        print(f"{r['id']}  {r['status']:<11} {r['label']:<45} juge={r['judge'] or '-'}")
 
 
 @app.command()
