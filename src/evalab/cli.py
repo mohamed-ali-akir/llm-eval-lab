@@ -16,6 +16,7 @@ from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
 from evalab.dataset import store as dataset_store
 from evalab.prompts import load_prompt
+from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.runner import execute
@@ -91,6 +92,9 @@ def run(
     max_errors: Annotated[
         float, typer.Option(help="Part d'erreurs (cible ou juge) au-delà de laquelle la commande échoue.")
     ] = 0.05,
+    max_tokens: Annotated[
+        int, typer.Option(help="Limite de jetons de sortie de la cible (au-delà, réponse tronquée).")
+    ] = DEFAULT_MAX_TOKENS,
 ) -> None:
     """Pose les questions à une cible et enregistre réponses et traces."""
     cfg = _cfg()
@@ -109,7 +113,7 @@ def run(
         dataset_hash=dataset_store.dataset_hash(cfg.dataset),
         judge=None,
         git_sha=_git_sha(cfg),
-        config={"suites": suite, "per_suite": per_suite, "cache": cache},
+        config={"suites": suite, "per_suite": per_suite, "cache": cache, "max_tokens": max_tokens},
     )
     print(f"Campagne {run_id} : {len(cases)} cas sur {target} avec le prompt {prompt} ({system.version})")
 
@@ -118,7 +122,9 @@ def run(
             print(f"  {i}/{n}")
 
     with store.closing_on_error(run_id):
-        outcomes = execute(store, run_id, cases, provider, model, system, cfg.dataset, concurrency, progres)
+        outcomes = execute(
+            store, run_id, cases, provider, model, system, cfg.dataset, concurrency, progres, max_tokens
+        )
     store.finish_run(run_id)
     compte = {s: sum(1 for o in outcomes if o.status == s) for s in ResultStatus}
     print(
@@ -259,6 +265,14 @@ def _print_report(cfg: Config, store: Store, run_id: str) -> None:
     }
     if statuts.get("error"):
         print(f"  {statuts['error']} réponse(s) en erreur, absentes des taux ci-dessus.")
+    tronquees = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND truncated=1", (run_id,))[0][
+        "n"
+    ]
+    if tronquees:
+        print(
+            f"  {tronquees} réponse(s) coupée(s) par la limite de jetons : notées telles quelles, elles peuvent "
+            "manquer leur conclusion. Relance avec --max-tokens plus haut pour comparer à armes égales."
+        )
 
 
 @app.command()

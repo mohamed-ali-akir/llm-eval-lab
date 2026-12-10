@@ -29,6 +29,9 @@ def run_summary(store: Store, run_id: str, cases: list[Case]) -> dict[str, Any]:
     return {
         **run,
         "statuts": dict(statuts),
+        "tronquees": store.query(
+            "SELECT COUNT(*) AS n FROM results WHERE run_id=? AND truncated=1", (run_id,)
+        )[0]["n"],
         "metriques": [
             {
                 "metric": s.metric.value,

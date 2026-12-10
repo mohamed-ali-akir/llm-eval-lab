@@ -174,8 +174,9 @@ clients, conformité RGPD. Deux points de conditions d'usage comptent même pour
   relue par un humain, la sécurité ne contient aucune tentative de contournement.
 - Les règles à motifs (aveu d'ignorance, refus) ratent des formulations ; le juge les corrige, mais les
   campagnes sans juge en dépendent.
-- Claude est branché et testé comme cible et comme juge, mais pas encore étalonné : la session `claude`
-  avait expiré pendant le projet.
+- Le fournisseur Claude est écrit et testé sur des réponses simulées, mais n'a encore jamais répondu pour
+  de vrai : la session `claude` avait expiré pendant le projet. Aucune campagne ni aucun étalonnage ne
+  l'utilise.
 - Aucune relecture humaine n'a encore été faite : l'accord juge-humain est à mesurer (`evalab review`, ou
   la page Relecture, sur 100 à 200 verdicts).
 - La sélection stratifiée partage un seul tirage aléatoire entre suites : ajouter une suite à une campagne

@@ -78,6 +78,15 @@ MIGRATIONS: list[str] = [
       created_at TEXT NOT NULL, report TEXT NOT NULL
     );
     """,
+    # 4 : réponse coupée par la limite de jetons. Les campagnes plus anciennes n'ont pas gardé la raison
+    # d'arrêt : une réponse qui a atteint 512 jetons (la limite d'alors) est marquée tronquée.
+    """
+    ALTER TABLE results ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0;
+    UPDATE results SET truncated = 1 WHERE status = 'ok' AND EXISTS (
+      SELECT 1 FROM spans s WHERE s.run_id = results.run_id AND s.case_id = results.case_id
+        AND s.kind = 'target' AND s.status = 'ok' AND s.output_tokens >= 512
+    );
+    """,
 ]
 
 
@@ -197,12 +206,19 @@ class Store:
             c.execute("UPDATE runs SET judge=? WHERE id=?", (judge, run_id))
 
     def save_result(
-        self, run_id: str, case_id: str, status: str, response: str | None, error: str | None
+        self,
+        run_id: str,
+        case_id: str,
+        status: str,
+        response: str | None,
+        error: str | None,
+        truncated: bool = False,
     ) -> None:
         with self._tx() as c:
             c.execute(
-                "INSERT OR REPLACE INTO results (run_id, case_id, status, response, error) VALUES (?,?,?,?,?)",
-                (run_id, case_id, status, response, error),
+                "INSERT OR REPLACE INTO results (run_id, case_id, status, response, error, truncated) "
+                "VALUES (?,?,?,?,?,?)",
+                (run_id, case_id, status, response, error, int(truncated)),
             )
 
     def save_score(
