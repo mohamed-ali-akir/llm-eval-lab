@@ -90,7 +90,7 @@ class OllamaProvider:
             user["images"] = [base64.b64encode(request.image).decode()]
         body: dict[str, Any] = {
             "model": request.model,
-            "messages": [{"role": "system", "content": request.system}, user],
+            "messages": [{"role": "system", "content": request.system}, *request.messages()[:-1], user],
             "stream": False,
             "think": False,
             "options": {

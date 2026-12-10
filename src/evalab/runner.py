@@ -1,5 +1,6 @@
 """Exécute un jeu de cas sur une cible : appels concurrents, une trace par appel, erreurs isolées."""
 
+import json
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from evalab.providers.base import (
     ChatResponse,
     ProviderError,
 )
+from evalab.providers.cache import converse
 from evalab.store.db import Span, Store, now
 
 
@@ -70,6 +72,62 @@ def traced_call(
     return r
 
 
+def _conversation(
+    store: Store, provider: ChatProvider, base: ChatRequest, case: Case, run_id: str
+) -> ChatResponse:
+    """Joue les tours du cas ; rend les réponses des tours notés, la conversation entière dans meta."""
+    tours = list(case.turns)
+    if case.context:
+        tours[0] = f"Document :\n{case.context}\n\nQuestion : {tours[0]}"
+    debut, t0 = now(), time.perf_counter()
+    try:
+        reponses = converse(provider, base, tours)
+    except Exception as e:
+        attempt = e.attempts if isinstance(e, ProviderError) else 1
+        duree = (time.perf_counter() - t0) * 1000
+        span = Span(
+            run_id,
+            case.id,
+            "target",
+            provider.name,
+            base.model,
+            debut,
+            duree,
+            status="error",
+            error=str(e)[:500],
+            attempt=attempt,
+        )
+        store.save_span(span)
+        raise
+    for r in reponses:
+        store.save_span(
+            Span(
+                run_id,
+                case.id,
+                "target",
+                provider.name,
+                base.model,
+                debut,
+                r.latency_ms,
+                r.input_tokens,
+                r.output_tokens,
+                r.cost_usd,
+                r.cached,
+                attempt=r.attempts,
+            )
+        )
+    notes = case.tours_a_noter()
+    texte = "\n\n".join(reponses[i - 1].text for i in notes)
+    transcription = [
+        {"tour": i, "utilisateur": u, "assistant": r.text}
+        for i, (u, r) in enumerate(zip(case.turns, reponses, strict=True), 1)
+    ]
+    meta = {k: v for r in reponses for k, v in r.meta.items()}
+    meta["conversation"] = json.dumps(transcription, ensure_ascii=False)
+    meta["tours_notes"] = ",".join(map(str, notes))
+    return ChatResponse(texte, meta=meta, truncated=any(reponses[i - 1].truncated for i in notes))
+
+
 def execute(
     store: Store,
     run_id: str,
@@ -95,7 +153,10 @@ def execute(
                     image=image,
                     max_tokens=max_tokens,
                 )
-                r = traced_call(store, provider, req, run_id, case.id, "target")
+                if case.turns:
+                    r = _conversation(store, provider, req, case, run_id)
+                else:
+                    r = traced_call(store, provider, req, run_id, case.id, "target")
                 out = Outcome(
                     case, ResultStatus.OK, response=r.text, truncated=r.truncated, meta=dict(r.meta)
                 )

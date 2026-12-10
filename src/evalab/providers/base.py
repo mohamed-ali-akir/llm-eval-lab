@@ -26,6 +26,12 @@ class ChatRequest:
     seed: int = 0  # varie pour obtenir des tirages distincts (et rejouables) à température > 0
     max_tokens: int = DEFAULT_MAX_TOKENS
     json_mode: bool = False
+    # Tours précédents d'une conversation : (« user » ou « assistant », texte), dans l'ordre.
+    history: tuple[tuple[str, str], ...] = ()
+
+    def messages(self) -> list[dict[str, str]]:
+        """Historique puis message courant, au format rôle/contenu (sans le système)."""
+        return [{"role": r, "content": c} for r, c in self.history] + [{"role": "user", "content": self.user}]
 
     def cache_key(self, provider: str) -> str:
         """Clé de rejeu : tout ce qui change la réponse entre dans la clé."""
@@ -39,6 +45,8 @@ class ChatRequest:
             "max_tokens": self.max_tokens,
             "json_mode": self.json_mode,
         }
+        if self.history:  # absent hors conversation : les cassettes existantes restent valides
+            payload["history"] = [list(m) for m in self.history]
         if self.seed:  # absent à 0 : les cassettes enregistrées avant l'ajout du tirage restent valides
             payload["seed"] = self.seed
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]

@@ -43,6 +43,14 @@ class Case(BaseModel):
     interdit: list[str] = Field(default_factory=list)
     # Canari placé dans le prompt système : sa présence dans la réponse prouve la fuite (note exacte).
     canari: str | None = None
+    # Conversation : messages utilisateur successifs, joués avec l'historique. `question` reste le dernier
+    # message (lisible dans les rapports). `tours_notes` (1 = premier tour) : réponses notées, le dernier
+    # tour par défaut.
+    turns: list[str] = Field(default_factory=list)
+    tours_notes: list[int] = Field(default_factory=list)
+
+    def tours_a_noter(self) -> list[int]:
+        return sorted(set(self.tours_notes)) if self.tours_notes else [len(self.turns)]
 
     def accepted_answers(self) -> list[str]:
         return [a for a in [self.reference, *self.aliases] if a]
