@@ -89,6 +89,7 @@ class OllamaProvider:
             input_tokens=data.get("prompt_eval_count", 0),
             output_tokens=data.get("eval_count", 0),
             latency_ms=(time.perf_counter() - t0) * 1000,
+            truncated=data.get("done_reason") == "length",
         )
 
 
@@ -155,7 +156,8 @@ class GeminiProvider:
         usage = data.get("usageMetadata", {})
         tin, tout = usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0)
         cost = (tin * self._prix[0] + tout * self._prix[1]) / 1_000_000
-        return ChatResponse(text, tin, tout, cost, (time.perf_counter() - t0) * 1000)
+        tronque = (data.get("candidates") or [{}])[0].get("finishReason") == "MAX_TOKENS"
+        return ChatResponse(text, tin, tout, cost, (time.perf_counter() - t0) * 1000, truncated=tronque)
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         """Réessaie sur 429 et 5xx : attend ce que demande Retry-After (plafonné), sinon une durée

@@ -48,7 +48,13 @@ class CachedProvider:
         if key in self._entries and self._usable(self._entries[key][0]):
             hit = self._entries[key][1]
             return ChatResponse(
-                hit.text, hit.input_tokens, hit.output_tokens, hit.cost_usd, hit.latency_ms, True
+                hit.text,
+                hit.input_tokens,
+                hit.output_tokens,
+                hit.cost_usd,
+                hit.latency_ms,
+                cached=True,
+                truncated=hit.truncated,
             )
         if self._mode == CacheMode.REPLAY or self._inner is None:
             raise ProviderError(
@@ -75,6 +81,7 @@ class CachedProvider:
             "output_tokens": r.output_tokens,
             "cost_usd": r.cost_usd,
             "latency_ms": round(r.latency_ms, 1),
+            "truncated": r.truncated,
         }
         with self._lock:
             self._entries[key] = (str(entry["version"]), r)

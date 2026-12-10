@@ -47,6 +47,7 @@ class ChatResponse:
     latency_ms: float = 0.0
     cached: bool = False
     meta: dict[str, str] = field(default_factory=dict)
+    truncated: bool = False  # réponse coupée par la limite de jetons (max_tokens)
 
 
 class ChatProvider(Protocol):
