@@ -9,6 +9,12 @@ from typing import Protocol
 class ProviderError(Exception):
     """Échec d'un appel (réseau, quota, réponse invalide). L'exécuteur le transforme en résultat « erreur »."""
 
+    attempts: int = 1  # tentatives faites avant d'abandonner (renseigné par la politique de réessai)
+
+
+# Limite de jetons de sortie par défaut. La changer change la clé de toutes les cassettes.
+DEFAULT_MAX_TOKENS = 512
+
 
 @dataclass(frozen=True)
 class ChatRequest:
@@ -18,7 +24,7 @@ class ChatRequest:
     image: bytes | None = None
     temperature: float = 0.0
     seed: int = 0  # varie pour obtenir des tirages distincts (et rejouables) à température > 0
-    max_tokens: int = 512
+    max_tokens: int = DEFAULT_MAX_TOKENS
     json_mode: bool = False
 
     def cache_key(self, provider: str) -> str:
@@ -47,6 +53,8 @@ class ChatResponse:
     latency_ms: float = 0.0
     cached: bool = False
     meta: dict[str, str] = field(default_factory=dict)
+    truncated: bool = False  # réponse coupée par la limite de jetons (max_tokens)
+    attempts: int = 1  # tentatives faites, réessais compris (1 pour une réponse rejouée)
 
 
 class ChatProvider(Protocol):

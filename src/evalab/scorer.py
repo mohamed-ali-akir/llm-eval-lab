@@ -8,7 +8,7 @@ from pathlib import Path
 from evalab.core.aggregate import ScoreRow
 from evalab.core.judge import SYSTEM, JudgeExample, JudgeParseError, judge_id, judge_prompt, parse_verdict
 from evalab.core.models import Case, ResultStatus, Score
-from evalab.core.scoring import SOURCE, SOURCE_RULE, exact_scores
+from evalab.core.scoring import SOURCE, SOURCE_RULE, exact_scores, rivals_by_case
 from evalab.providers.base import ChatProvider, ChatRequest
 from evalab.runner import traced_call
 from evalab.store.db import Store
@@ -92,10 +92,15 @@ def score_run(
     concurrency: int = 4,
     on_progress: Callable[[int, int], None] | None = None,
     official: bool = True,
+    rivals: dict[str, list[str]] | None = None,
 ) -> ScoringReport:
     """Note une campagne. `official=False` (étalonnage) : le juge ne devient pas celui de la campagne et ses
-    appels sont tracés à part, pour ne pas fausser le coût et la latence de la campagne."""
+    appels sont tracés à part, pour ne pas fausser le coût et la latence de la campagne.
+
+    `rivals` : réponses concurrentes par cas, à calculer sur le jeu complet quand `cases` n'en est qu'un
+    sous-ensemble (barrière), pour que la note d'une réponse ne dépende pas du tirage."""
     par_id = {c.id: c for c in cases}
+    concurrentes = rivals if rivals is not None else rivals_by_case(cases)
     resultats = store.query(
         "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
     )
@@ -104,7 +109,7 @@ def score_run(
     # Les contrôles déterministes sont recalculés à chaque fois : une règle corrigée ne laisse pas d'anciennes notes.
     store.delete_scores(run_id, (SOURCE, SOURCE_RULE))
     for r in resultats:
-        for s in exact_scores(par_id[r["case_id"]], r["response"] or ""):
+        for s in exact_scores(par_id[r["case_id"]], r["response"] or "", concurrentes.get(r["case_id"], ())):
             store.save_score(run_id, r["case_id"], s.metric, s.value, s.source, s.rationale)
     if judge is None:
         return report

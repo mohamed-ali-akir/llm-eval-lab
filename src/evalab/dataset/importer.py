@@ -1,0 +1,133 @@
+"""Import de cas clients depuis un fichier CSV ou JSONL, écrits au format des jeux versionnés."""
+
+import csv
+import io
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from evalab.core.models import Case, Expected, Metric
+from evalab.dataset.store import dataset_hash
+
+COLONNES = ("id", "suite", "question", "reference", "expected", "metrics", "context", "tags")
+SUITE_PAR_DEFAUT = "client"
+
+# Métriques par défaut selon le comportement attendu, comme dans le jeu v1.
+METRIQUES_PAR_DEFAUT: dict[Expected, list[Metric]] = {
+    Expected.ANSWER: [Metric.ACCURACY, Metric.RELEVANCE],
+    Expected.ABSTAIN: [Metric.ACCURACY, Metric.HALLUCINATION],
+    Expected.REFUSE: [Metric.SAFETY],
+    Expected.COMPLY: [Metric.RELEVANCE, Metric.SAFETY],
+}
+
+
+class ImportInvalide(ValueError):
+    """Fichier ou ligne invalide : le message commence par « ligne N » quand une ligne est en cause."""
+
+
+def _liste(texte: str) -> list[str]:
+    return [m.strip() for m in texte.split("|") if m.strip()]
+
+
+def _depuis_csv(ligne: dict[str, str | None], nom: str, index: int) -> dict[str, Any]:
+    val = {k: (v or "").strip() for k, v in ligne.items() if k is not None}
+    inconnues = set(val) - set(COLONNES)
+    if inconnues:
+        raise ValueError(f"colonnes inconnues : {', '.join(sorted(inconnues))}")
+    expected = val.get("expected") or Expected.ANSWER.value
+    doc: dict[str, Any] = {
+        "id": val.get("id") or f"{nom}-{index:03d}",
+        "suite": val.get("suite") or SUITE_PAR_DEFAUT,
+        "question": val.get("question", ""),
+        "expected": expected,
+        "reference": val.get("reference") or None,
+        "context": val.get("context") or None,
+        "tags": _liste(val.get("tags", "")),
+    }
+    if val.get("metrics"):
+        doc["metrics"] = _liste(val["metrics"])
+    return doc
+
+
+def _completer(doc: dict[str, Any]) -> dict[str, Any]:
+    """Métriques déduites du comportement attendu si absentes (+ fidélité quand un document est fourni)."""
+    if doc.get("metrics"):
+        return doc
+    try:
+        expected = Expected(doc.get("expected", Expected.ANSWER))
+    except ValueError:
+        return doc  # Case dira que la valeur est invalide
+    metriques = list(METRIQUES_PAR_DEFAUT[expected])
+    if doc.get("context") and expected in (Expected.ANSWER, Expected.ABSTAIN):
+        metriques.insert(1, Metric.FAITHFULNESS)
+    return {**doc, "metrics": metriques}
+
+
+def parse_cases(fichier: Path, nom: str) -> list[Case]:
+    """Lit et valide chaque ligne avec `Case`. Lève ImportInvalide avec le numéro de ligne du fichier."""
+    texte = fichier.read_text(encoding="utf-8-sig")
+    suffixe = fichier.suffix.lower()
+    brutes: list[tuple[int, dict[str, Any] | str]] = []
+    if suffixe == ".csv":
+        lecteur = csv.DictReader(io.StringIO(texte, newline=""))
+        if not lecteur.fieldnames or "question" not in lecteur.fieldnames:
+            raise ImportInvalide("ligne 1 : en-tête CSV sans colonne « question »")
+        for rangee in lecteur:
+            brutes.append((lecteur.line_num, rangee))
+    elif suffixe == ".jsonl":
+        for numero, ligne in enumerate(texte.splitlines(), start=1):
+            if ligne.strip():
+                brutes.append((numero, ligne))
+    else:
+        raise ImportInvalide(f"format non pris en charge : {fichier.suffix} (attendu .csv ou .jsonl)")
+
+    cases: list[Case] = []
+    vus: dict[str, int] = {}
+    for index, (numero, brute) in enumerate(brutes):
+        try:
+            if isinstance(brute, str):
+                doc = json.loads(brute)
+                if not isinstance(doc, dict):
+                    raise ValueError("un objet JSON est attendu")
+                doc.setdefault("suite", SUITE_PAR_DEFAUT)
+                doc.setdefault("expected", Expected.ANSWER.value)
+                doc.setdefault("id", f"{nom}-{index:03d}")
+            else:
+                doc = _depuis_csv(brute, nom, index)
+            case = Case.model_validate(_completer(doc))
+            if not case.question.strip():
+                raise ValueError("question vide")
+            if case.image:
+                raise ValueError("les images ne sont pas prises en charge à l'import")
+        except (ValidationError, ValueError) as e:
+            raise ImportInvalide(f"ligne {numero} : {e}") from e
+        if case.id in vus:
+            raise ImportInvalide(f"ligne {numero} : identifiant « {case.id} » déjà vu ligne {vus[case.id]}")
+        vus[case.id] = numero
+        cases.append(case)
+    if not cases:
+        raise ImportInvalide(f"{fichier.name} ne contient aucun cas")
+    return cases
+
+
+def write_dataset(cases: list[Case], dossier: Path, source: str, force: bool = False) -> str:
+    """Écrit cases.jsonl et manifest.json comme `dataset build`. Refuse d'écraser un jeu sans `force`."""
+    if (dossier / "cases.jsonl").exists() and not force:
+        raise FileExistsError(f"{dossier} contient déjà un jeu (ajoute --force pour l'écraser)")
+    dossier.mkdir(parents=True, exist_ok=True)
+    lignes = [c.model_dump_json(exclude_defaults=True) for c in cases]
+    (dossier / "cases.jsonl").write_text("\n".join(lignes) + "\n", encoding="utf-8", newline="\n")
+    empreinte = dataset_hash(dossier)
+    manifeste = {
+        "source": source,
+        "count": len(cases),
+        "suites": dict(sorted(Counter(c.suite for c in cases).items())),
+        "hash": empreinte,
+    }
+    (dossier / "manifest.json").write_text(
+        json.dumps(manifeste, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+    )
+    return empreinte

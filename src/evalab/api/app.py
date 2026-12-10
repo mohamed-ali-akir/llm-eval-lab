@@ -1,12 +1,15 @@
 """API HTTP du tableau de bord. Lecture des campagnes, relecture humaine, étalonnage, observabilité."""
 
+import hmac
 import json
+import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -35,6 +38,7 @@ class ReviewIn(BaseModel):
     value: float = Field(ge=0, le=1)
     reviewer: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=500)
+    sampling: Literal["", "random", "priority"] = ""  # origine dans la file, voir review.ReviewItem
 
 
 # Hôtes acceptés par défaut : l'API n'écoute qu'en local, un autre Host trahit un rebinding DNS.
@@ -47,9 +51,36 @@ def allowed_hosts(cfg: Config) -> list[str]:
     return [str(h) for h in hotes]
 
 
+VARIABLE_JETON = "EVALAB_API_TOKEN"
+METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def jeton_valide(entete: str | None, jeton: str) -> bool:
+    """Compare « Bearer <jeton> » en temps constant : la durée ne révèle pas le préfixe juste."""
+    return hmac.compare_digest((entete or "").encode(), f"Bearer {jeton}".encode())
+
+
 def create_app(cfg: Config) -> FastAPI:
     app = FastAPI(title="llm-eval-lab", version="0.1.0")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(cfg))
+    jeton = os.environ.get(VARIABLE_JETON) or None
+
+    if jeton:
+
+        @app.middleware("http")
+        async def exiger_jeton(
+            request: Request, call_next: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            """Sans `EVALAB_API_TOKEN`, rien ne change ; avec, toute écriture exige le jeton."""
+            entete = request.headers.get("authorization")
+            if request.method in METHODES_ECRITURE and not jeton_valide(entete, jeton):
+                return JSONResponse(
+                    {"detail": "jeton manquant ou invalide"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            return await call_next(request)
+
     store = Store(cfg.db)
     cases: list[Case] = dataset_store.load(cfg.dataset)
     par_id = {c.id: c for c in cases}
@@ -65,11 +96,13 @@ def create_app(cfg: Config) -> FastAPI:
         return {"status": "ok", "schema": store.schema_version}
 
     @app.get("/api/runs")
-    def runs() -> list[dict[str, Any]]:
-        return [
-            run_summary(store, r["id"], cases)
-            for r in store.query("SELECT id FROM runs ORDER BY created_at DESC")
-        ]
+    def runs(
+        limit: Annotated[int, Query(ge=1, le=500)] = 50, offset: Annotated[int, Query(ge=0)] = 0
+    ) -> list[dict[str, Any]]:
+        lignes = store.query(
+            "SELECT id FROM runs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", (limit, offset)
+        )
+        return [run_summary(store, r["id"], cases) for r in lignes]
 
     @app.get("/api/runs/{ref}")
     def run(ref: str) -> dict[str, Any]:
@@ -110,7 +143,13 @@ def create_app(cfg: Config) -> FastAPI:
         judge = (store.run(rid) or {}).get("judge")
         items = pick_for_review(cases, reponses, load_rows(store, rid, cases), judge, deja, n)
         return [
-            {"case": i.case.model_dump(), "response": i.response, "reason": i.reason, "priority": i.priority}
+            {
+                "case": i.case.model_dump(),
+                "response": i.response,
+                "reason": i.reason,
+                "priority": i.priority,
+                "sampling": i.sampling,
+            }
             for i in items
         ]
 
@@ -120,8 +159,18 @@ def create_app(cfg: Config) -> FastAPI:
             raise HTTPException(404, f"cas inconnu : {review.case_id}")
         if review.metric not in par_id[review.case_id].metrics:
             raise HTTPException(422, f"la métrique {review.metric} ne s'applique pas à ce cas")
+        if not store.query(
+            "SELECT 1 FROM results WHERE case_id=? AND response=? LIMIT 1", (review.case_id, review.response)
+        ):
+            raise HTTPException(404, f"aucune réponse enregistrée avec ce texte pour le cas {review.case_id}")
         store.save_review(
-            review.case_id, review.response, review.metric, review.value, review.reviewer, review.note
+            review.case_id,
+            review.response,
+            review.metric,
+            review.value,
+            review.reviewer,
+            review.note,
+            review.sampling,
         )
         return {"status": "ok"}
 

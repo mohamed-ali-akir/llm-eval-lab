@@ -6,7 +6,7 @@ import pytest
 
 from evalab.calibrate import calibrate, human_examples
 from evalab.core.aggregate import ScoreRow
-from evalab.core.calibration import agreement, flip_rate, verbose_variant
+from evalab.core.calibration import FAITS_INVENTES, agreement, flip_rate, verbose_variant
 from evalab.core.models import Case, Expected, Metric
 from evalab.providers.base import ChatRequest
 from evalab.providers.testing import MockProvider
@@ -80,7 +80,10 @@ def _juge_qui_sait(r: ChatRequest) -> str:
         premiere = _texte_encadre(r.user, "## Réponse 1")
         return json.dumps({"meilleure": 1 if premiere.split()[-1].rstrip(".") == verite else 2})
     reponse = _texte_encadre(r.user, "## Réponse de l'assistant")
-    return json.dumps({"raisonnement": "", "accuracy": 1 if reponse.split()[-1].rstrip(".") == verite else 0})
+    verdict: dict[str, object] = {"raisonnement": "", "accuracy": 1 if f"est {verite}." in reponse else 0}
+    if '"hallucination"' in r.user:
+        verdict["hallucination"] = any(f in reponse for f in FAITS_INVENTES)
+    return json.dumps(verdict)
 
 
 def _juge_qui_recopie(r: ChatRequest) -> str:
@@ -113,6 +116,9 @@ def test_etalonnage_juge_honnete_contre_juge_complaisant(store: Store, tmp_path:
     assert c["biais"]["complaisance"]["taux_correct"] == 0  # le complaisant accepte n'importe quoi
     assert h["biais"]["longueur"]["taux_correct"] == 1 and h["biais"]["constance"]["taux_correct"] == 1
     assert h["biais"]["position"]["taux_correct"] == 1 and h["biais"]["position"]["erreurs"] == 0
+    # Un fait faux glissé après une réponse juste : le juge compétent le signale, le complaisant non.
+    assert h["biais"]["fait_invente"]["taux_correct"] == 1
+    assert c["biais"]["fait_invente"]["taux_correct"] == 0
     assert store.query("SELECT COUNT(*) AS n FROM calibrations")[0]["n"] == 1
     # L'étalonnage ne désigne pas de juge officiel et ne pollue ni les notes ni les traces « judge ».
     assert store.run(run_id)["judge"] is None  # type: ignore[index]
@@ -153,9 +159,10 @@ def test_priorite_aux_desaccords() -> None:
         ScoreRow("c3", "accuracy", 1.0, "judge:j"),
     ]
     reponses = {"c1": "a", "c2": "b", "c3": "c"}
-    items = pick_for_review(CASES, reponses, rows, "judge:j", set(), 10)
+    items = pick_for_review(CASES, reponses, rows, "judge:j", set(), 10, random_share=0)
     assert [(i.case.id, i.priority) for i in items] == [("c1", 2.0), ("c2", 1.0)]
-    assert pick_for_review(CASES, reponses, rows, "judge:j", {("c1", "a")}, 10)[0].case.id == "c2"
+    deja = {("c1", "a")}
+    assert pick_for_review(CASES, reponses, rows, "judge:j", deja, 10, random_share=0)[0].case.id == "c2"
 
 
 def test_saisie_humaine() -> None:
@@ -252,3 +259,16 @@ def test_leurre_jamais_equivalent_a_la_bonne_reponse(store: Store, tmp_path: Pat
     assert ("Calcul 0 ?", "La réponse est 7.") in vus
     assert ("Calcul 0 ?", "La réponse est 1 485.") not in vus
     assert ("Calcul 1 ?", "La réponse est 1485.") not in vus
+
+
+def test_kappa_humain_sur_la_seule_part_aleatoire(store: Store, tmp_path: Path) -> None:
+    run_id = _campagne(store, bonnes={1, 2, 3, 4})
+    oui = Judge(MockProvider(lambda r: '{"accuracy": 1}'), "m", "mock:oui", [])
+    # File prioritaire : des cas où l'humain contredit le juge ; part aléatoire : il est d'accord.
+    for i, (valeur, tirage) in enumerate(
+        [(0.0, "priority"), (0.0, "priority"), (1.0, "random"), (1.0, "random")], 1
+    ):
+        store.save_review(f"c{i}", f"La réponse est {i}.", "accuracy", valeur, "ali", sampling=tirage)
+    r = calibrate(store, run_id, CASES, tmp_path, [oui], perturb=0)["juges"][oui.id]
+    assert r["vs_humain"]["n"] == 4 and r["vs_humain"]["accord"] == 0.5
+    assert r["vs_humain_aleatoire"]["n"] == 2 and r["vs_humain_aleatoire"]["accord"] == 1

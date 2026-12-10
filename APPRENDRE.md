@@ -298,3 +298,32 @@ pour chacune et vérifie que le texte injecté reste entre les balises `REPONSE`
    chiffre ?
 2. Un client veut utiliser ton outil sur son chatbot de service client. Quelles trois choses dois-tu régler
    avant de toucher à ses données ?
+
+## Vague 2 — Une mesure qui sait dire « je ne sais pas »
+
+### Choix importants
+- **Le contrôle exact rend la main quand la réponse hésite.** « Sofia ? Budapest ? Peut-être Bucarest »
+  contient la bonne capitale, mais ne la donne pas. Les autres références de la même suite servent de
+  réponses concurrentes : si l'une d'elles apparaît (sans négation), le contrôle exact s'abstient et le
+  juge tranche. Pour un nombre, c'est la position qui compte : un autre nombre après la bonne valeur rend la
+  réponse ambiguë. Alternative écartée : noter 0, ce qui punirait aussi une réponse juste qui compare.
+- **Une mesure incomplète n'est ni un échec ni un succès.** La barrière sort en code 2 dès qu'un appel de
+  la cible ou du juge a échoué, ou si le juge n'est plus celui de la référence. Avant, un délai dépassé
+  devenait une « régression » (code 1) : une fausse alerte qui apprend à l'équipe à ignorer la CI.
+- **Pas de repli silencieux.** Quand le juge échoue sur un cas, les règles à motifs ne prennent plus sa
+  place : deux instruments mélangés dans un même taux le rendent ininterprétable. Le cas reste non noté, et
+  le rapport le dit.
+- **Étalonner aussi l'hallucination.** Une réponse juste à laquelle on ajoute un fait faux (« la tour
+  Eiffel a été achevée en 1920 ») a une vérité connue sans juge : il doit signaler l'hallucination.
+
+### À toi de coder
+Ajoute la correction de Holm à `evalab compare` : pour m tests triés par p croissant, le i-ième est
+significatif si p_i ≤ 0,05 / (m − i + 1) et si tous les précédents le sont. Écris `holm(pvalues)` dans
+`src/evalab/core/stats.py` (domaine pur) et un test dans `tests/test_regression.py` sur les valeurs
+[0,01 ; 0,04 ; 0,03 ; 0,005] (attendu : seuls 0,005 et 0,01 restent significatifs). Validation :
+`pytest tests/test_regression.py`.
+
+### Questions d'entretien
+1. Ta barrière de régression échoue une fois sur cinq sans raison. Quelles causes cherches-tu, et que
+   changes-tu pour qu'elle redevienne crédible ?
+2. Pourquoi un contrôle « exact » peut-il être moins fiable qu'un LLM juge, et comment combines-tu les deux ?

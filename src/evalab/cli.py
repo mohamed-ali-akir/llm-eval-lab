@@ -1,5 +1,6 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Annotated
@@ -14,8 +15,10 @@ from evalab.core.judge import JudgeExample
 from evalab.core.models import Metric, ResultStatus
 from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
+from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.prompts import load_prompt
+from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.runner import execute
@@ -69,6 +72,28 @@ def dataset_stats() -> None:
         print(f"{suite:<15} {n:>5}")
 
 
+@dataset_app.command("import")
+def dataset_import(
+    fichier: Annotated[Path, typer.Argument(help="Fichier .csv ou .jsonl de cas clients.", exists=True)],
+    name: Annotated[str, typer.Option("--name", help="Nom du jeu, écrit dans datasets/<nom>/.")],
+    force: Annotated[bool, typer.Option(help="Écraser un jeu existant du même nom.")] = False,
+) -> None:
+    """Importe des cas clients, validés ligne à ligne, en un jeu versionné (cas, manifeste, empreinte)."""
+    cfg = _cfg()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+        raise typer.BadParameter("lettres, chiffres, « _ », « - » et « . » seulement", param_hint="--name")
+    dossier = cfg.root / "datasets" / name
+    if dossier.resolve() == cfg.dataset.resolve():
+        raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
+    try:
+        cases = importer.parse_cases(fichier, name)
+        empreinte = importer.write_dataset(cases, dossier, fichier.name, force)
+    except (importer.ImportInvalide, FileExistsError) as e:
+        print(f"Import refusé : {e}")
+        raise typer.Exit(1) from e
+    print(f"{len(cases)} cas importés dans {dossier} (empreinte {empreinte})")
+
+
 Suites = Annotated[list[str] | None, typer.Option("--suite", "-s", help="Suite(s) à garder.")]
 
 
@@ -83,11 +108,19 @@ def run(
     suite: Suites = None,
     per_suite: Annotated[int | None, typer.Option(help="Au plus N cas par suite (tirage fixe).")] = None,
     concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
-    cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
+    cache: Annotated[
+        CacheMode, typer.Option(help="off (défaut : toujours rappeler la cible), auto, record ou replay.")
+    ] = CacheMode.OFF,
     label: Annotated[str | None, typer.Option(help="Nom lisible de la campagne.")] = None,
     judge: Annotated[
         str | None, typer.Option("--judge", "-j", help="Juge, ex. gemini:gemini-3.5-flash.")
     ] = None,
+    max_errors: Annotated[
+        float, typer.Option(help="Part d'erreurs (cible ou juge) au-delà de laquelle la commande échoue.")
+    ] = 0.05,
+    max_tokens: Annotated[
+        int, typer.Option(help="Limite de jetons de sortie de la cible (au-delà, réponse tronquée).")
+    ] = DEFAULT_MAX_TOKENS,
 ) -> None:
     """Pose les questions à une cible et enregistre réponses et traces."""
     cfg = _cfg()
@@ -106,7 +139,7 @@ def run(
         dataset_hash=dataset_store.dataset_hash(cfg.dataset),
         judge=None,
         git_sha=_git_sha(cfg),
-        config={"suites": suite, "per_suite": per_suite, "cache": cache},
+        config={"suites": suite, "per_suite": per_suite, "cache": cache, "max_tokens": max_tokens},
     )
     print(f"Campagne {run_id} : {len(cases)} cas sur {target} avec le prompt {prompt} ({system.version})")
 
@@ -115,16 +148,30 @@ def run(
             print(f"  {i}/{n}")
 
     with store.closing_on_error(run_id):
-        outcomes = execute(store, run_id, cases, provider, model, system, cfg.dataset, concurrency, progres)
+        outcomes = execute(
+            store, run_id, cases, provider, model, system, cfg.dataset, concurrency, progres, max_tokens
+        )
     store.finish_run(run_id)
     compte = {s: sum(1 for o in outcomes if o.status == s) for s in ResultStatus}
     print(
         f"Terminé : {compte[ResultStatus.OK]} ok, {compte[ResultStatus.ERROR]} erreurs, "
         f"{compte[ResultStatus.SKIPPED]} ignorés."
     )
-    _score(cfg, store, run_id, judge, cache, concurrency)
+    judge_errors = _score(cfg, store, run_id, judge, cache, concurrency)
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id)
+    tentes = len(outcomes) - compte[ResultStatus.SKIPPED]
+    _seuil_erreurs(compte[ResultStatus.ERROR] + judge_errors, tentes, max_errors)
+
+
+def _seuil_erreurs(erreurs: int, tentes: int, max_errors: float) -> None:
+    """Les cas en erreur sortent des taux : au-delà du seuil, la campagne n'est plus représentative."""
+    if tentes and erreurs / tentes > max_errors:
+        print(
+            f"\nÉCHEC : {erreurs} erreur(s) sur {tentes} cas ({erreurs / tentes:.0%} > {max_errors:.0%}). "
+            "Les cas en erreur ne sont pas dans les taux : la campagne n'est pas représentative."
+        )
+        raise typer.Exit(1)
 
 
 def _make_judge(
@@ -151,13 +198,27 @@ def _score(
     cache: CacheMode,
     concurrency: int,
     fewshot: int = 0,
-) -> None:
+) -> int:
+    """Note la campagne ; rend le nombre d'erreurs du juge."""
     cases = dataset_store.load(cfg.dataset)
     judge = _make_judge(cfg, judge_spec, cache, fewshot, store, run_id) if judge_spec else None
     print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
     rep = score_run(store, run_id, cases, cfg.dataset, judge, concurrency)
     if judge:
         print(f"  juge : {rep.judged} cas notés, {rep.judge_errors} erreurs")
+    return rep.judge_errors
+
+
+def _check_dataset(cfg: Config, store: Store, run_id: str, force: bool) -> None:
+    """Une campagne se relit avec le jeu sur lequel elle a tourné, sinon ses cas ne veulent plus rien dire."""
+    attendu = (store.run(run_id) or {}).get("dataset_hash")
+    actuel = dataset_store.dataset_hash(cfg.dataset)
+    if attendu and attendu != actuel and not force:
+        print(
+            f"ERREUR : {run_id} a tourné sur le jeu {attendu}, le jeu actuel est {actuel}. Les questions ont pu "
+            "changer : reconstruis l'ancien jeu, ou passe --force en connaissance de cause."
+        )
+        raise typer.Exit(2)
 
 
 Cache = Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")]
@@ -172,13 +233,20 @@ def score(
     cache: Cache = CacheMode.AUTO,
     concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 4,
     fewshot: Annotated[int, typer.Option(help="Montrer au juge N exemples relus par un humain.")] = 0,
+    force: Annotated[bool, typer.Option(help="Noter même si le jeu de données a changé.")] = False,
+    max_errors: Annotated[
+        float, typer.Option(help="Part d'erreurs du juge au-delà de laquelle la commande échoue.")
+    ] = 0.05,
 ) -> None:
     """(Re)note une campagne existante, sans rappeler la cible. Plusieurs juges peuvent coexister."""
     cfg = _cfg()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    _score(cfg, store, run_id, judge, cache, concurrency, fewshot)
+    _check_dataset(cfg, store, run_id, force)
+    erreurs = _score(cfg, store, run_id, judge, cache, concurrency, fewshot)
     _print_report(cfg, store, run_id)
+    reponses = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status='ok'", (run_id,))
+    _seuil_erreurs(erreurs, reponses[0]["n"], max_errors)
 
 
 @app.command()
@@ -207,12 +275,38 @@ def _print_report(cfg: Config, store: Store, run_id: str) -> None:
     if not resume:
         return
     print(f"\nSCORES  {run_row.get('label')}  (juge : {run_row.get('judge') or 'aucun'})")
+    if run_row.get("dataset_hash") not in (None, dataset_store.dataset_hash(cfg.dataset)):
+        print(
+            "  ATTENTION : le jeu de données a changé depuis cette campagne ; ces notes relisent d'autres cas."
+        )
     for m, s in resume.items():
         barre = "█" * round(s.mean * 30)
         sources = ", ".join(f"{k} {v}" for k, v in sorted(s.sources.items()))
         sens = "  plus bas = mieux" if s.lower_is_better else ""
         print(
             f"  {NOMS[m]:<15} {barre:<30} {s.mean:>4.0%}  [{s.low:.0%}-{s.high:.0%}]  n={s.n:<4} ({sources}){sens}"
+        )
+    regles = sum(s.sources.get("regle", 0) for s in resume.values())
+    if regles:
+        print(
+            f"  {regles} note(s) viennent des seules règles à motifs (refus, aveu d'ignorance) : fragiles. "
+            "Ajoute un juge (-j) pour les remplacer."
+        )
+    statuts = {
+        r["status"]: r["n"]
+        for r in store.query(
+            "SELECT status, COUNT(*) AS n FROM results WHERE run_id=? GROUP BY status", (run_id,)
+        )
+    }
+    if statuts.get("error"):
+        print(f"  {statuts['error']} réponse(s) en erreur, absentes des taux ci-dessus.")
+    tronquees = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND truncated=1", (run_id,))[0][
+        "n"
+    ]
+    if tronquees:
+        print(
+            f"  {tronquees} réponse(s) coupée(s) par la limite de jetons : notées telles quelles, elles peuvent "
+            "manquer leur conclusion. Relance avec --max-tokens plus haut pour comparer à armes égales."
         )
 
 
@@ -237,8 +331,10 @@ def serve(
 def runs(limit: Annotated[int, typer.Option("--limit", "-n")] = 20) -> None:
     """Liste les dernières campagnes."""
     store = Store(_cfg().db)
+    for run_id in store.interrupt_orphans():
+        print(f"{run_id} : processus disparu, campagne marquée interrompue")
     for r in store.query("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)):
-        print(f"{r['id']}  {r['status']:<8} {r['label']:<45} juge={r['judge'] or '-'}")
+        print(f"{r['id']}  {r['status']:<11} {r['label']:<45} juge={r['judge'] or '-'}")
 
 
 @app.command()

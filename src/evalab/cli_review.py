@@ -25,7 +25,7 @@ def review(
     n: Annotated[int, typer.Option("-n", help="Nombre de réponses à relire.")] = 10,
     reviewer: Annotated[str, typer.Option(help="Ton nom ou tes initiales.")] = "moi",
 ) -> None:
-    """Relis des réponses dans le terminal. Les désaccords entre juge et règles passent en premier."""
+    """Relis des réponses dans le terminal : moitié désaccords et juge seul, moitié tirées au hasard."""
     cfg = load_config()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
@@ -40,14 +40,14 @@ def review(
     judge = (store.run(run_id) or {}).get("judge")
     items = pick_for_review(cases, reponses, load_rows(store, run_id, cases), judge, deja, n)
     if not items:
-        print("Rien à relire : aucune réponse en désaccord ou notée par le seul juge.")
+        print("Rien à relire : toutes les réponses de cette campagne ont déjà été relues.")
         return
     print(f"{len(items)} réponses à relire. Entrée vide = passer la métrique ; Ctrl+C pour arrêter.")
     for item in items:
         notes = ask_labels(item, input, print)
         note = input("  Commentaire (facultatif, sera montré au juge) > ").strip() if notes else ""
         for metric, valeur in notes.items():
-            store.save_review(item.case.id, item.response, metric, valeur, reviewer, note)
+            store.save_review(item.case.id, item.response, metric, valeur, reviewer, note, item.sampling)
     print(
         f"Relectures enregistrées. Pense à `evalab labels export` pour les versionner dans {FICHIER_RELECTURES}."
     )
@@ -61,7 +61,7 @@ def labels_export() -> None:
     """Écrit toutes les relectures dans data/reviews.jsonl (à commiter)."""
     cfg = load_config()
     rows = Store(cfg.db).query(
-        "SELECT case_id, response, metric, value, reviewer, note, created_at FROM reviews ORDER BY case_id, metric"
+        "SELECT case_id, response, metric, value, reviewer, note, created_at, sampling FROM reviews ORDER BY case_id, metric"
     )
     chemin = cfg.root / FICHIER_RELECTURES
     chemin.parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +80,13 @@ def labels_import() -> None:
     lignes = [json.loads(ligne) for ligne in chemin.read_text(encoding="utf-8").splitlines() if ligne.strip()]
     for r in lignes:
         store.save_review(
-            r["case_id"], r["response"], r["metric"], r["value"], r["reviewer"], r.get("note", "")
+            r["case_id"],
+            r["response"],
+            r["metric"],
+            r["value"],
+            r["reviewer"],
+            r.get("note", ""),
+            r.get("sampling", ""),
         )
     print(f"{len(lignes)} relectures importées")
 
@@ -128,6 +134,7 @@ def calibrate_cmd(
             "    (la seconde ligne est circulaire : elle vérifie surtout que le juge sait lire la référence)"
         )
         print(f"  accord avec les humains (toutes métriques) : {_fmt_accord(r['vs_humain'])}")
+        print(f"  … sur les seules relectures tirées au hasard : {_fmt_accord(r.get('vs_humain_aleatoire'))}")
         print(f"  accord avec les règles à motifs          : {_fmt_accord(r['vs_regles'])}")
         for nom, b in r["biais"].items():
             if b["taux_correct"] is None:

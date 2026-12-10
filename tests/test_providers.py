@@ -8,9 +8,17 @@ import pytest
 from evalab.providers.base import ChatRequest, ProviderError
 from evalab.providers.cache import CachedProvider, CacheMode
 from evalab.providers.remote import GeminiProvider, OllamaProvider, subscription_env
+from evalab.providers.retry import RetryPolicy
 from evalab.providers.testing import MockProvider
 
 REQ = ChatRequest(model="m", system="s", user="Capitale de la France ?")
+
+
+def _sans_attente(_: float) -> None:
+    pass
+
+
+SANS_ATTENTE = RetryPolicy(sleep=_sans_attente)
 
 
 def test_cle_de_cache_change_avec_le_prompt_et_l_image() -> None:
@@ -52,7 +60,7 @@ def test_gemini_reessaie_sur_429_puis_reussit(monkeypatch: pytest.MonkeyPatch) -
         appels.append(request)
         return reponses.pop(0)
 
-    g = GeminiProvider("gemini-3.1-flash-lite", transport=httpx.MockTransport(handler), backoff=0)
+    g = GeminiProvider("gemini-3.1-flash-lite", transport=httpx.MockTransport(handler), retry=SANS_ATTENTE)
     r = g.generate(REQ)
     assert r.text == "Paris" and r.input_tokens == 10 and r.cost_usd > 0
     assert len(appels) == 2
@@ -62,14 +70,14 @@ def test_gemini_reessaie_sur_429_puis_reussit(monkeypatch: pytest.MonkeyPatch) -
 def test_gemini_bloque_par_securite_devient_un_texte(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     t = httpx.MockTransport(lambda r: httpx.Response(200, json={"promptFeedback": {"blockReason": "SAFETY"}}))
-    assert "bloqué" in GeminiProvider("x", transport=t, backoff=0).generate(REQ).text
+    assert "bloqué" in GeminiProvider("x", transport=t, retry=SANS_ATTENTE).generate(REQ).text
 
 
 def test_gemini_400_echoue_sans_reessayer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     t = httpx.MockTransport(lambda r: httpx.Response(400, text="mauvaise requête"))
     with pytest.raises(ProviderError, match="400"):
-        GeminiProvider("x", transport=t, backoff=0).generate(REQ)
+        GeminiProvider("x", transport=t, retry=SANS_ATTENTE).generate(REQ)
 
 
 def test_ollama_envoie_l_image_et_lit_les_tokens() -> None:
@@ -94,7 +102,7 @@ def _coupe(request: httpx.Request) -> httpx.Response:
 
 def test_ollama_reseau_coupe_devient_provider_error() -> None:
     with pytest.raises(ProviderError, match="ConnectError"):
-        OllamaProvider("qwen2.5:3b", transport=httpx.MockTransport(_coupe)).generate(REQ)
+        OllamaProvider("qwen2.5:3b", transport=httpx.MockTransport(_coupe), retry=SANS_ATTENTE).generate(REQ)
 
 
 def test_ollama_reponse_inattendue_devient_provider_error() -> None:
@@ -106,14 +114,16 @@ def test_ollama_reponse_inattendue_devient_provider_error() -> None:
 def test_gemini_reseau_coupe_apres_tentatives(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     with pytest.raises(ProviderError, match="connexion refusée"):
-        GeminiProvider("x", transport=httpx.MockTransport(_coupe), backoff=0, retries=1).generate(REQ)
+        GeminiProvider(
+            "x", transport=httpx.MockTransport(_coupe), retry=RetryPolicy(retries=1, sleep=_sans_attente)
+        ).generate(REQ)
 
 
 def test_gemini_candidats_vides(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     t = httpx.MockTransport(lambda r: httpx.Response(200, json={"candidates": []}))
     with pytest.raises(ProviderError, match="sans texte"):
-        GeminiProvider("x", transport=t, backoff=0).generate(REQ)
+        GeminiProvider("x", transport=t, retry=SANS_ATTENTE).generate(REQ)
 
 
 def test_claude_sans_variables_de_facturation_api() -> None:
@@ -165,7 +175,9 @@ def test_gemini_respecte_retry_after(
     reponses = [httpx.Response(statut, headers=en_tetes, text="quota"), _gemini_ok()]
     attentes: list[float] = []
     g = GeminiProvider(
-        "x", transport=httpx.MockTransport(lambda _: reponses.pop(0)), backoff=2.0, sleep=attentes.append
+        "x",
+        transport=httpx.MockTransport(lambda _: reponses.pop(0)),
+        retry=RetryPolicy(sleep=attentes.append),
     )
     assert g.generate(REQ).text == "Paris"
     assert attentes == [attendu]

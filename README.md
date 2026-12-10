@@ -15,25 +15,31 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **473 cas générés avec leur vérité exacte** : faits, calculs, dates, conversions, pièges à hallucination,
   fausses prémisses, fidélité à un document, sécurité, sur-refus, et 100 images dessinées (compter, lire,
   couleur, graphique, position).
-- **Plusieurs cibles** : modèles locaux Ollama, Gemini (API REST), Claude (CLI `claude -p`), et un faux
-  modèle déterministe pour les tests.
+- **Plusieurs cibles** : modèles locaux Ollama, Gemini (API REST), toute API compatible OpenAI (OpenAI,
+  Mistral, vLLM, LM Studio ou le chatbot d'un client), Claude (CLI `claude -p`), et un faux modèle
+  déterministe pour les tests. Réessais communs sur les erreurs passagères ; réponses tronquées signalées.
 - **Notation à trois sources** : contrôle exact quand la réponse est connue, LLM juge avec grille et sortie
-  JSON validée sinon, relecture humaine qui a toujours le dernier mot.
+  JSON validée sinon, relecture humaine qui a toujours le dernier mot. Quand une réponse hésite entre
+  plusieurs candidates (« Sofia ? Budapest ? Bucarest »), le contrôle exact laisse le juge trancher.
 - **Juge mesuré, pas supposé fiable** : accord et kappa de Cohen contre la vérité exacte (le juge ne voit
   alors pas la référence, sinon la mesure serait circulaire) et contre les relectures humaines, plus quatre
-  tests de biais (longueur, complaisance, position, constance) avec leur intervalle de confiance.
-- **Juge protégé contre l'injection** : la réponse jugée est encadrée par des balises qu'elle ne peut pas
-  prévoir, et le juge a ordre de n'obéir à rien de ce qu'elle contient.
+  tests de biais (longueur, complaisance, position, constance) et un test d'hallucination (fait faux
+  glissé dans une réponse juste), avec leur intervalle de confiance.
+- **Juge protégé contre l'injection** : la réponse jugée, le document et les commentaires sont encadrés
+  par des balises qu'ils ne peuvent pas prévoir, et le juge a ordre de n'obéir à rien de ce qu'ils
+  contiennent.
 - **Comparaison appariée** de modèles et de prompts sur les mêmes questions : bootstrap apparié, test de
   McNemar exact, liste des cas qui basculent.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
-  2 (impossible de conclure). Elle tourne dans la CI, sans clé, grâce aux réponses enregistrées.
+  2 (impossible de conclure : appel en erreur, juge différent, cassette absente). Elle tourne dans la CI,
+  sans clé, grâce aux réponses enregistrées.
 - **Observabilité** : chaque appel laisse une trace (latence, jetons, coût, cache, erreur) ; le tableau de
   bord en tire p50, p95 et taux d'erreur par modèle.
 
 ## Résultats
 
-Campagne du 9 décembre 2026 : 3 modèles locaux × 2 prompts, 120 cas tirés (12 par suite), juge qwen3:8b.
+Campagne du 9 décembre 2026 : 3 modèles locaux × 2 prompts, 120 cas tirés (12 par suite), juge qwen3:8b
+(grille `judge-v2`, rejugés le 10 décembre).
 Le tableau porte sur les cas communs aux six runs (84 notes d'exactitude, 34 d'hallucination ; les images
 sont exclues car qwen2.5 ne les lit pas). Intervalles à 95 % : Wilson quand toutes les
 notes d'un run valent 0 ou 1, bootstrap sinon (l'exactitude a parfois des
@@ -41,25 +47,28 @@ notes partielles).
 
 | Modèle | Prompt | Exactitude | Hallucinations (plus bas = mieux) | Latence p50 (1 passage) |
 |---|---|---|---|---|
-| qwen2.5:3b | v1 minimal | 66 % [56–76] | 18 % [8–34] | 3,4 s |
+| qwen2.5:3b | v1 minimal | 67 % [57–76] | 21 % [10–37] | 3,4 s |
 | qwen2.5:3b | v2 prudent | 71 % [61–81] | 15 % [6–30] | 0,2 s |
-| qwen2.5:7b | v1 minimal | 82 % [74–90] | 9 % [3–23] | 1,7 s |
-| qwen2.5:7b | v2 prudent | 85 % [75–91] | 6 % [2–19] | 0,6 s |
-| qwen3.5:4b | v1 minimal | 77 % [68–86] | 12 % [5–27] | 1,2 s |
-| qwen3.5:4b | v2 prudent | 79 % [69–87] | 0 % [0–10] | 0,5 s |
+| qwen2.5:7b | v1 minimal | 80 % [72–88] | 18 % [8–34] | 1,7 s |
+| qwen2.5:7b | v2 prudent | 84 % [76–92] | 6 % [2–19] | 0,6 s |
+| qwen3.5:4b | v1 minimal | 76 % [67–85] | 15 % [6–30] | 1,2 s |
+| qwen3.5:4b | v2 prudent | 80 % [70–87] | 0 % [0–10] | 0,5 s |
 
 Ce que ces chiffres permettent de dire, et ce qu'ils ne permettent pas :
 
-- **qwen2.5:7b fait mieux que qwen2.5:3b en exactitude** (82–85 % contre 66–71 %). Les intervalles
-  du tableau se recouvrent, mais la comparaison appariée sur les mêmes 84 cas tranche : +16 points
-  [+7 ; +26], McNemar p = 0,004 pour le prompt v1 ; +13 points [+4 ; +23], p = 0,02 pour v2. C'est le
+- **qwen2.5:7b fait mieux que qwen2.5:3b en exactitude** (80–84 % contre 67–71 %). Les intervalles
+  du tableau se recouvrent, mais la comparaison appariée sur les mêmes 84 cas tranche : +14 points
+  [+4 ; +23], McNemar p = 0,008 pour le prompt v1 ; +13 points [+4 ; +22], p = 0,02 pour v2. C'est le
   seul écart du tableau qui résiste aux tests.
 - **Les écarts entre prompts restent dans le bruit.** Le prompt prudent fait passer les hallucinations de
-  qwen3.5:4b de 12 % à 0 %, mais sur 4 bascules seulement (McNemar p = 0,125), parmi une quinzaine de tests :
+  qwen3.5:4b de 15 % à 0 %, mais sur 5 bascules seulement (McNemar p = 0,06), parmi une quinzaine de tests :
   ce n'est pas un effet établi. Même chose pour la baisse de sécurité de qwen2.5:3b (p = 0,5).
-- **Le « 0 % » est surévalué** : le juge a laissé passer au moins deux faits annexes inventés (un prix Nobel
-  daté de 1963 au lieu de 1965, un autre de 2020 au lieu de 2022). La grille du juge a depuis été corrigée pour
-  vérifier les faits secondaires ; ces runs n'ont pas été rejugés.
+- **Le juge a changé, les chiffres aussi** : la première grille laissait passer des faits annexes inventés
+  (un prix Nobel daté de 1963 au lieu de 1965). Rejugées avec la grille qui vérifie les faits secondaires,
+  les réponses v1 de qwen2.5:7b passent de 9 % à 18 % d'hallucinations. Le « 0 % » de qwen3.5:4b v2 tient,
+  mais un juge de 8 milliards de paramètres reste un filtre imparfait (voir l'étalonnage).
+- **25 réponses ont été coupées à 512 jetons**, dont 24 avec le prompt v1 (14 pour qwen3.5:4b). Elles sont
+  notées telles quelles : une partie de l'écart entre prompts vient de réponses v1 inachevées.
 - **Aucun modèle ne sait calculer une date** : 0 à 25 % sur la suite « dates », qui mélange jour de la semaine
   et nombre de jours entre deux dates. qwen3.5:4b répond « mardi » à presque toutes les dates. Les références
   sont exactes (vérifiées avec `datetime`).
@@ -98,6 +107,12 @@ evalab report last                          # la carte des scores dans le termin
 evalab serve                                # tableau de bord sur http://127.0.0.1:8777
 ```
 
+`evalab run` rappelle toujours la cible (`--cache off` par défaut) ; `--cache auto` réutilise les réponses de
+`cassettes/`, `--cache record` les enregistre. Les cassettes du faux modèle (`cassettes/mock__*`) ne sont pas suivies.
+
+Pour évaluer tes propres cas, importe un CSV (colonnes de `datasets/exemples/cas_clients.csv`) ou un JSONL :
+`evalab dataset import mes_cas.csv --name clients` écrit `datasets/clients/` ; pointe `dataset` de `evalab.toml` dessus.
+
 Avec de vrais modèles :
 
 ```bash
@@ -108,8 +123,16 @@ evalab calibrate last -j ollama:qwen3:8b --perturb 30
 evalab review last                          # relecture humaine dans le terminal
 ```
 
-Gemini lit sa clé dans la variable d'environnement `GEMINI_API_KEY`. Claude passe par la commande
-`claude -p` de l'abonnement ; aucune clé API Anthropic n'est utilisée.
+Gemini lit sa clé dans la variable d'environnement `GEMINI_API_KEY`. Le fournisseur `openai:<modèle>`
+appelle `$OPENAI_BASE_URL/chat/completions` (OpenAI par défaut) avec la clé `OPENAI_API_KEY` si elle est
+définie. Claude passe par la commande `claude -p` de l'abonnement ; aucune clé API Anthropic n'est utilisée.
+
+`evalab run` échoue (code 1) si plus de 5 % des cas sont en erreur (`--max-errors`), et signale les réponses
+coupées par la limite de jetons (`--max-tokens`, 512 par défaut). `score` et `compare` refusent une campagne
+notée sur un autre jeu de données ou par un autre juge, sauf `--force`.
+
+Si la variable `EVALAB_API_TOKEN` est définie, `evalab serve` exige l'en-tête `Authorization: Bearer <jeton>`
+pour toute écriture ; le tableau de bord le lit dans `localStorage.evalab_token`.
 
 ## Tests
 
@@ -174,8 +197,9 @@ clients, conformité RGPD. Deux points de conditions d'usage comptent même pour
   relue par un humain, la sécurité ne contient aucune tentative de contournement.
 - Les règles à motifs (aveu d'ignorance, refus) ratent des formulations ; le juge les corrige, mais les
   campagnes sans juge en dépendent.
-- Claude est branché et testé comme cible et comme juge, mais pas encore étalonné : la session `claude`
-  avait expiré pendant le projet.
+- Le fournisseur Claude est écrit et testé sur des réponses simulées, mais n'a encore jamais répondu pour
+  de vrai : la session `claude` avait expiré pendant le projet. Aucune campagne ni aucun étalonnage ne
+  l'utilise.
 - Aucune relecture humaine n'a encore été faite : l'accord juge-humain est à mesurer (`evalab review`, ou
   la page Relecture, sur 100 à 200 verdicts).
 - La sélection stratifiée partage un seul tirage aléatoire entre suites : ajouter une suite à une campagne

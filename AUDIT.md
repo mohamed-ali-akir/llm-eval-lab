@@ -149,3 +149,40 @@ disponibilité, certification de sécurité. À n'envisager qu'avec une équipe 
 2. La forme de vente visée, ou l'usage en vitrine seule.
 3. Faire les relectures humaines (T8).
 4. Pour un client : palier payant de Gemini, clé API Anthropic du client, ou tout en local.
+
+## Vague 2 — analyse par un agent neuf et corrections (10/12/2026)
+
+Un second agent, sans accès aux conclusions précédentes, a relevé 31 limites et ajouts notés en urgence.
+Statut après corrections (chaque correction a un test qui échoue sans elle) :
+
+| Urgence | Point | Statut |
+|---|---|---|
+| 8 | Dépôt privé, sans licence ni topics | **décision** (licence, visibilité) |
+| 8 | Fournisseur compatible OpenAI / endpoint HTTP | **corrigé** : `openai:<modèle>` sur `OPENAI_BASE_URL` |
+| 7 | Contrôle exact naïf (« Sofia ? Budapest ? Bucarest » = juste) | **corrigé** : réponses concurrentes de la suite, nombre suivi d'un autre → au juge |
+| 7 | Erreur passagère → barrière en code 1 | **corrigé** : code 2 si erreur de la cible ou du juge |
+| 7 | Pas d'import de jeux clients | **corrigé** : `evalab dataset import` (CSV, JSONL) |
+| 6 | Réponses tronquées à 512 jetons notées comme valides | **corrigé** : drapeau en base (rétroactif à 512 jetons), `--max-tokens`, rapport |
+| 6 | Tableau du README noté avec la grille `judge-v1` | **corrigé** : 6 campagnes renotées, chiffres régénérés |
+| 6 | Erreurs hors du dénominateur, campagne vide « réussie » | **corrigé** : erreurs affichées, code 1 au-delà de `--max-errors` (5 %) |
+| 6 | Règles à motifs seules juges par défaut | **corrigé** en partie : signalées dans le rapport ; le juge reste optionnel |
+| 6 | Barrière acceptant un autre juge | **corrigé** : code 2 |
+| 6 | 0 relecture humaine | **décision** (100 à 200 relectures) |
+| 5 | Juge étalonné sur l'exactitude seulement | **corrigé** en partie : test « fait inventé » pour l'hallucination ; fidélité et sécurité restent à étalonner |
+| 5 | « Claude testé » jamais exécuté | **corrigé** (README) |
+| 5 | `compare` et `score` sans garde-fous | **corrigé** : jeu ou juge différent → code 2, sauf `--force` |
+| 5 | Jeu réécrit en place, vieux runs relus avec les cas actuels | **corrigé** : `score` refuse, `report` avertit |
+| 5 | File de relecture biaisée | **corrigé** : 50 % tirés au hasard, κ calculé à part |
+| 5 | Pas de réessais Ollama et Claude | **corrigé** : politique commune ; `evalab resume` reste à faire |
+| 5 | Repli silencieux sur les règles quand le juge échoue | **corrigé** : cas non noté |
+| 5 | Démo publique, contournements, plusieurs tours | **feuille de route** (le jeu v1 changerait d'empreinte) |
+| 4 | Campagnes orphelines « running » | **corrigé** : PID enregistré, rattrapage au démarrage |
+| 4 | Cache `auto` par défaut, cassettes `mock` suivies | **corrigé** : `off` par défaut, `mock__*` ignorées |
+| 4 | Pas de répétitions ni de variance ; pas de rapport HTML | **feuille de route** |
+| 4 | Surfaces d'injection : document, commentaires, relectures inventées | **corrigé** : encadrés ; relecture refusée sans réponse enregistrée |
+| 3 | Latence gonflée par les attentes, coût Gemini sous-estimé | **corrigé** : latence de la dernière tentative, jetons de réflexion comptés |
+| 3 | Dépendances non verrouillées, actions non épinglées, pas de Docker | **corrigé** en partie : `requirements.lock`, actions par SHA ; Docker reste à faire |
+| 3 | API sans pagination ni authentification | **corrigé** : `limit`/`offset`, jeton `EVALAB_API_TOKEN` pour les écritures |
+| 2 | Incohérences de documentation | **corrigé** |
+
+La correction de Holm pour `compare` reste volontairement un exercice d'APPRENDRE.md.
