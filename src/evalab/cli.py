@@ -1,5 +1,6 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Annotated
@@ -14,6 +15,7 @@ from evalab.core.judge import JudgeExample
 from evalab.core.models import Metric, ResultStatus
 from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
+from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.prompts import load_prompt
 from evalab.providers.cache import CacheMode
@@ -67,6 +69,28 @@ def dataset_stats() -> None:
     cfg = _cfg()
     for suite, n in dataset_store.stats(dataset_store.load(cfg.dataset)).items():
         print(f"{suite:<15} {n:>5}")
+
+
+@dataset_app.command("import")
+def dataset_import(
+    fichier: Annotated[Path, typer.Argument(help="Fichier .csv ou .jsonl de cas clients.", exists=True)],
+    name: Annotated[str, typer.Option("--name", help="Nom du jeu, écrit dans datasets/<nom>/.")],
+    force: Annotated[bool, typer.Option(help="Écraser un jeu existant du même nom.")] = False,
+) -> None:
+    """Importe des cas clients, validés ligne à ligne, en un jeu versionné (cas, manifeste, empreinte)."""
+    cfg = _cfg()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+        raise typer.BadParameter("lettres, chiffres, « _ », « - » et « . » seulement", param_hint="--name")
+    dossier = cfg.root / "datasets" / name
+    if dossier.resolve() == cfg.dataset.resolve():
+        raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
+    try:
+        cases = importer.parse_cases(fichier, name)
+        empreinte = importer.write_dataset(cases, dossier, fichier.name, force)
+    except (importer.ImportInvalide, FileExistsError) as e:
+        print(f"Import refusé : {e}")
+        raise typer.Exit(1) from e
+    print(f"{len(cases)} cas importés dans {dossier} (empreinte {empreinte})")
 
 
 Suites = Annotated[list[str] | None, typer.Option("--suite", "-s", help="Suite(s) à garder.")]

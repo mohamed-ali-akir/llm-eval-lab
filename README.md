@@ -98,6 +98,9 @@ evalab report last                          # la carte des scores dans le termin
 evalab serve                                # tableau de bord sur http://127.0.0.1:8777
 ```
 
+Pour évaluer tes propres cas, importe un CSV (colonnes de `datasets/exemples/cas_clients.csv`) ou un JSONL :
+`evalab dataset import mes_cas.csv --name clients` écrit `datasets/clients/` ; pointe `dataset` de `evalab.toml` dessus.
+
 Avec de vrais modèles :
 
 ```bash
