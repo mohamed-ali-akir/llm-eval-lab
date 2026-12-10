@@ -12,7 +12,18 @@ from pydantic import ValidationError
 from evalab.core.models import Case, Expected, Metric
 from evalab.dataset.store import dataset_hash
 
-COLONNES = ("id", "suite", "question", "reference", "expected", "metrics", "context", "tags")
+COLONNES = (
+    "id",
+    "suite",
+    "question",
+    "reference",
+    "expected",
+    "metrics",
+    "context",
+    "tags",
+    "turns",
+    "tours_notes",
+)
 SUITE_PAR_DEFAUT = "client"
 
 # Métriques par défaut selon le comportement attendu, comme dans le jeu v1.
@@ -49,6 +60,10 @@ def _depuis_csv(ligne: dict[str, str | None], nom: str, index: int) -> dict[str,
     }
     if val.get("metrics"):
         doc["metrics"] = _liste(val["metrics"])
+    if val.get("turns"):
+        doc["turns"] = _liste(val["turns"])  # messages séparés par « | »
+    if val.get("tours_notes"):
+        doc["tours_notes"] = [int(t) for t in _liste(val["tours_notes"])]
     return doc
 
 
@@ -97,7 +112,13 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
                 doc.setdefault("id", f"{nom}-{index:03d}")
             else:
                 doc = _depuis_csv(brute, nom, index)
+            if doc.get("turns") and not doc.get("question"):
+                doc["question"] = doc["turns"][-1]  # une conversation se lit par son dernier message
             case = Case.model_validate(_completer(doc))
+            if any(not 1 <= t <= len(case.turns) for t in case.tours_notes):
+                raise ValueError(f"tours_notes {case.tours_notes} hors des {len(case.turns)} tours")
+            if case.turns and any(not t.strip() for t in case.turns):
+                raise ValueError("message de conversation vide")
             if not case.question.strip():
                 raise ValueError("question vide")
             if case.image:

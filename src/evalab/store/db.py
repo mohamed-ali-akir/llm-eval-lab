@@ -207,6 +207,42 @@ class Store:
             self._toutes.clear()
         self._local = threading.local()
 
+    @staticmethod
+    def restore(source: Path, dest: Path, force: bool = False) -> None:
+        """Copie une sauvegarde dans `dest` par l'API SQLite (cohérente), après contrôle d'intégrité.
+
+        Refuse d'écraser une base qui contient des campagnes, sauf `force`."""
+        src = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
+        try:
+            try:
+                integrite = src.execute("PRAGMA integrity_check").fetchone()[0]
+            except sqlite3.DatabaseError as e:
+                raise ValueError(f"{source.name} n'est pas une base SQLite lisible ({e})") from e
+            if integrite != "ok":
+                raise ValueError(f"{source.name} : contrôle d'intégrité SQLite en échec")
+            tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "runs" not in tables:
+                raise ValueError(f"{source.name} n'est pas une base evalab (table runs absente)")
+            if dest.exists() and not force:
+                cible = sqlite3.connect(dest)
+                try:
+                    existe = "runs" in {
+                        r[0] for r in cible.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                    }
+                    n = cible.execute("SELECT COUNT(*) FROM runs").fetchone()[0] if existe else 0
+                finally:
+                    cible.close()
+                if n:
+                    raise FileExistsError(f"{dest.name} contient déjà {n} campagne(s) (ajoute --force)")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            cible = sqlite3.connect(dest)
+            try:
+                src.backup(cible)
+            finally:
+                cible.close()
+        finally:
+            src.close()
+
     def backup(self, dest: Path) -> None:
         """Sauvegarde cohérente à chaud (API SQLite `backup`, sûre même en mode WAL)."""
         dest.parent.mkdir(parents=True, exist_ok=True)

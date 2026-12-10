@@ -135,6 +135,7 @@ Guide complet (topologies proxy amont / façade, comparaison appariée nu vs pro
 ```bash
 evalab resume last                         # reprend une campagne interrompue ou partiellement en erreur
 evalab backup data/evalab-backup.db        # sauvegarde SQLite à chaud (online backup, sûr en WAL)
+evalab restore data/evalab-backup.db       # restauration (contrôle d'intégrité ; --force si la base a des campagnes)
 evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relectures anciennes
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 ```
@@ -170,7 +171,9 @@ rôle/contenu ; sans l'un des deux, une cible `http:` refuse une conversation). 
 seule entrée de cassette, rejouée en bloc. La transcription complète est gardée dans la base. Limite : le
 juge voit le dernier message et la réponse notée, pas toute la conversation ; un cas « mémoire » se note
 donc par sa référence exacte. Jeu d'exemple : `datasets/exemples/conversations` (10 conversations, dont
-6 « mémoire »). Mode de preuve : simulé (`tests/test_multitours.py`).
+6 « mémoire »). À l'import (`dataset import`), une conversation s'écrit en JSONL avec `turns`, ou en CSV
+avec les colonnes `turns` (messages séparés par « | ») et `tours_notes` ; les messages sont pseudonymisés en
+mission. Mode de preuve : simulé (`tests/test_multitours.py`, `tests/test_import_mission.py`).
 
 ### Rapport d'audit livrable
 
