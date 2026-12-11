@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from evalab.licences import verifier_licence
+from evalab.licences import verifier_licence, verifier_transport
 from evalab.providers.base import ChatProvider
 from evalab.providers.cache import CachedProvider, CacheMode
 from evalab.providers.docs_assistant import DocsAssistantProvider
@@ -50,6 +50,7 @@ def make_provider(
             cibles = charger_cibles(cibles_http) if cibles_http else {}
             if model not in cibles:
                 raise ValueError(f"cible http:{model} absente de {cibles_http} (section [http.{model}])")
+            verifier_transport(mission, f"http:{model}", cibles[model].url)
             inner = HttpProvider(cibles[model])
         elif provider == "mock":
             if model not in COMPORTEMENTS:

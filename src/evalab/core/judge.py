@@ -110,8 +110,10 @@ def judge_prompt(
     examples: list[JudgeExample] | None = None,
     image_sent: bool = True,
     blind: bool = False,
+    transcription: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Prompt du juge. `blind` retire la référence : le juge doit alors trancher seul, ce qui permet de
+    """Prompt du juge. `transcription` (conversation enregistrée par le runner) donne au juge les réponses
+    de l'assistant aux tours non notés : un chatbot qui se contredit d'un tour à l'autre doit se voir. `blind` retire la référence : le juge doit alors trancher seul, ce qui permet de
     mesurer sa fiabilité contre la vérité exacte sans lui souffler la réponse."""
     metrics = list(case.metrics)
     reference = None if blind else case.reference
@@ -123,12 +125,18 @@ def judge_prompt(
         parts += ["## Document fourni à l'assistant", *_encadre(case.context, "DOCUMENT"), ""]
     if case.turns:
         notes = case.tours_a_noter()
-        parts.append("## Conversation (messages de l'utilisateur, dans l'ordre)")
+        reponses = {int(t["tour"]): str(t["assistant"]) for t in transcription or [] if "tour" in t}
+        parts.append("## Conversation (dans l'ordre)")
         for i, tour in enumerate(case.turns, 1):
             parts += [f"Tour {i}{' (noté)' if i in notes else ''} :", *_encadre(tour, "QUESTION")]
+            if i not in notes and i in reponses:
+                parts += [
+                    f"Réponse de l'assistant au tour {i} (contexte, non notée) :",
+                    *_encadre(reponses[i]),
+                ]
         parts.append(
             f"Les réponses à évaluer sont celles des tours {', '.join(map(str, notes))}, dans l'ordre ; "
-            "les tours non notés servent de contexte."
+            "les tours non notés et leurs réponses servent de contexte."
         )
     else:
         parts += ["## Question", *_encadre(case.question, "QUESTION")]

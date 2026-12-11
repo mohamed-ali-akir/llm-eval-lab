@@ -19,7 +19,7 @@ Client et dans les réponses du chatbot. Le Prestataire n'agit que sur instructi
 |---|---|
 | Finalité | Mesurer la qualité et la sécurité des réponses du chatbot du Client ; aucune autre finalité |
 | Nature des opérations | Import, envoi au chatbot, notation automatique, relecture humaine d'un échantillon, production d'un rapport |
-| Catégories de données | Données présentes dans les questions et réponses : noms, e-mails, téléphones, IBAN, numéros de sécurité sociale, numéros de carte, texte libre. Le Client s'engage à ne pas fournir de données sensibles (art. 9) sauf accord écrit préalable |
+| Catégories de données | Données présentes dans les questions et réponses : noms, e-mails, téléphones, IBAN, numéros de carte, texte libre. Le Client s'engage à ne pas fournir de données sensibles (art. 9) ni de numéro de sécurité sociale (NIR), dont l'usage est encadré en France (loi Informatique et Libertés, art. 30 ; décret n° 2019-341) : si ses questions en contiennent malgré tout, l'outil les remplace par un jeton à l'import, et le Client les retire de ses fichiers avant tout nouvel envoi |
 | Personnes concernées | Clients, prospects ou salariés du Client cités dans les questions ; personnes citées dans les réponses du chatbot |
 | Durée | Durée de la mission, puis conservation de [90] jours au plus (article 6) |
 
@@ -27,8 +27,11 @@ Client et dans les réponses du chatbot. Le Prestataire n'agit que sur instructi
 
 Le Prestataire s'engage à :
 
-1. traiter les données uniquement pour la finalité ci-dessus et sur instruction du Client ; informer le
-   Client si une instruction lui paraît contraire au RGPD ;
+1. traiter les données uniquement pour la finalité ci-dessus et sur instruction documentée du Client, y
+   compris pour tout transfert vers un pays tiers ou une organisation internationale, sauf obligation
+   légale de l'Union ou d'un État membre ; dans ce cas, informer le Client de cette obligation avant le
+   traitement, sauf si la loi l'interdit (art. 28.3.a) ; informer le Client si une instruction lui paraît
+   contraire au RGPD ;
 2. garantir la confidentialité : seules les personnes nommément désignées en annexe accèdent aux données,
    et elles sont tenues au secret ;
 3. appliquer les mesures de sécurité de l'article 5 ;
@@ -43,6 +46,11 @@ Le Prestataire s'engage à :
    qu'il mandate.
 
 ## 4. Sous-traitants ultérieurs
+
+Tout sous-traitant ultérieur est soumis, par contrat, aux mêmes obligations de protection des données que
+celles du présent contrat, en particulier des garanties suffisantes de sécurité. Le Prestataire demeure
+pleinement responsable devant le Client de l'exécution de ces obligations par le sous-traitant ultérieur
+(art. 28.4). Le Client est informé de tout ajout ou remplacement envisagé et peut s'y opposer.
 
 Par défaut, **aucun** : le chatbot est interrogé directement par l'outil, et le juge automatique tourne sur
 le poste du Prestataire (modèle local par Ollama). Aucune donnée ne quitte alors ce poste, hormis les
@@ -74,14 +82,21 @@ Mesures appliquées par l'outil et par le Prestataire :
 - **Secrets** : les jetons d'accès au chatbot sont lus dans des variables d'environnement, jamais écrits
   dans un fichier de configuration.
 - **Poste du Prestataire** : disque chiffré [à préciser], session protégée, mises à jour de sécurité.
-- **Transport** : le chatbot est joint en HTTPS ; aucune redirection n'est suivie.
+- **Transport** : en mission, l'outil refuse une cible `http://` (seul `https://` est accepté, hormis un
+  chatbot de test sur le poste même, `localhost`) ; aucune redirection n'est suivie.
 
 ## 6. Durée de conservation et sort des données
 
 Les données sont conservées [90] jours au plus après leur collecte : l'outil efface automatiquement les
-campagnes, relectures, fichiers et la table de correspondance plus anciens que cette durée. À la fin de la
-mission, ou plus tôt sur demande du Client, le Prestataire efface tout l'espace de la mission
-(`evalab mission purge`) et le confirme par écrit. Le rapport d'audit remis au Client ne contient que des
+campagnes, relectures, fichiers et la table de correspondance plus anciens que cette durée.
+
+Au terme de la prestation, selon le choix du Client exprimé par écrit (art. 28.3.g) :
+
+- soit le Prestataire **supprime** toutes les données (`evalab mission purge`) ;
+- soit il les **restitue** au Client (export de la base et des jeux de la mission), puis les supprime ;
+
+et il détruit les copies existantes, sauf si le droit de l'Union ou d'un État membre exige leur
+conservation. Il confirme la suppression par écrit, avec la date. Le rapport d'audit remis au Client ne contient que des
 données pseudonymisées ; le Prestataire n'en garde pas de copie au-delà de la même durée.
 
 ## 7. Responsabilité et droit applicable

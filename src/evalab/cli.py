@@ -21,7 +21,7 @@ from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
 from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
-from evalab.licences import LicenceRefusee, verifier_licence
+from evalab.licences import RefusMission, verifier_licence
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
@@ -33,12 +33,12 @@ from evalab.store.db import Store
 
 
 class _Racine(TyperGroup):
-    """Groupe racine : un refus de licence en mission s'affiche avec sa raison (code 2)."""
+    """Groupe racine : un refus en mission (licence, transport) s'affiche avec sa raison (code 2)."""
 
     def invoke(self, ctx: Any) -> Any:
         try:
             return super().invoke(ctx)
-        except LicenceRefusee as e:
+        except RefusMission as e:
             print(f"ERREUR : {e}.")
             raise typer.Exit(2) from e
 
@@ -171,6 +171,7 @@ def dataset_import(
             cases = [
                 c.model_copy(
                     update={
+                        "id": pseudo.texte(c.id),
                         "suite": pseudo.texte(c.suite),
                         "tags": [pseudo.texte(t) for t in c.tags],
                         "question": pseudo(c.question),
@@ -182,7 +183,8 @@ def dataset_import(
                 )
                 for c in cases
             ]
-        empreinte = importer.write_dataset(cases, dossier, fichier.name, force)
+        source = pseudo.texte(fichier.name) if pseudo is not None else fichier.name
+        empreinte = importer.write_dataset(cases, dossier, source, force)
     except (importer.ImportInvalide, FileExistsError) as e:
         print(f"Import refusé : {e}")
         raise typer.Exit(1) from e
@@ -250,9 +252,10 @@ def run(
         suite = [pseudo.texte(s) for s in suite] if suite else suite
         label = pseudo.texte(label) if label else label
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
+    # Avant tout appel : une cible jouée pour rien parce que le juge est refusé coûte et expose les données.
+    for spec in (*cibles, *([judge] if judge else [])):
+        verifier_licence(cfg.dossier_mission, *parse_target(spec))
     if dry_run:
-        for spec in (*cibles, *([judge] if judge else [])):
-            verifier_licence(cfg.dossier_mission, *parse_target(spec))
         for spec in cibles:
             postes = estimation.estimer(cases, system.text, spec, judge, max_tokens, concurrency, cfg.raw)
             if repeat > 1:
@@ -396,6 +399,7 @@ def _campagne(
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
     if plafond_atteint() and judge:
+        store.finish_run(run_id, "interrupted")
         print(
             f"ARRÊT : plafond de {max_cost:.4f} $ atteint pendant la notation "
             f"(dépense {deja + estimation.depense(store, run_id, cfg.raw):.4f} $) ; "

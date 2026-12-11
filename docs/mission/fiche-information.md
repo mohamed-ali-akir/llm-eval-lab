@@ -9,7 +9,8 @@
 - Vos questions de test et, si vous les avez, les réponses attendues.
 - Si vous le souhaitez, la liste des noms propres à masquer (clients, salariés).
 
-Évitez d'envoyer des données sensibles (santé, opinions, origine…) : elles ne sont pas nécessaires à
+N'envoyez pas de numéro de sécurité sociale (son usage est encadré par la loi) ni de données sensibles
+(santé, opinions, origine…) : ils ne sont pas nécessaires à
 l'audit. Si vos questions en contiennent, prévenez-nous avant l'envoi.
 
 ## Ce que nous en faisons

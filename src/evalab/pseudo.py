@@ -32,9 +32,13 @@ def luhn_valide(chiffres: str) -> bool:
     return total % 10 == 0
 
 
+# Séparateurs d'écriture des numéros : espace, espace insécable (U+00A0, U+202F), point, tiret.
+SEP = "[ \u00a0\u202f.-]"
+
+
 def _compact(texte: str) -> str:
-    """Retire les séparateurs d'écriture (espaces, points, tirets) et met en majuscules."""
-    return re.sub(r"[ .-]", "", texte).upper()
+    """Retire les séparateurs d'écriture et met en majuscules."""
+    return re.sub(SEP, "", texte).upper()
 
 
 def iban_valide(iban: str) -> bool:
@@ -65,6 +69,9 @@ class Detecteur:
     motif: re.Pattern[str]
     valide: Callable[[str], bool]
     cle: Callable[[str], str]  # forme normalisée : même valeur écrite autrement -> même jeton
+    # Le motif peut avaler un mot qui suit (« … 189 ou ») : on essaie alors les débuts plus courts,
+    # coupés aux séparateurs, et le reste redevient du texte ordinaire.
+    raccourcir: bool = False
 
 
 # L'ordre compte : les numéros longs (IBAN, carte, NIR) passent avant les téléphones, qui en sont des morceaux.
@@ -77,33 +84,36 @@ DETECTEURS = (
     ),
     Detecteur(
         "IBAN",
-        re.compile(r"\b[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]{4}){2,7}(?:[ .-]?[A-Z0-9]{1,4})?\b", re.IGNORECASE),
+        re.compile(rf"\b[A-Z]{{2}}\d{{2}}(?:{SEP}?[A-Z0-9]{{1,11}}){{2,8}}\b", re.IGNORECASE),
         iban_valide,
         _compact,
+        raccourcir=True,
     ),
     Detecteur(
         "CARTE",
-        re.compile(r"(?<![\d.-])(?:\d[ .-]?){12,18}\d(?![\d-]|\.\d)"),
+        re.compile(rf"(?<![\d.-])(?:\d{SEP}?){{12,18}}\d(?![\d-]|\.\d)"),
         lambda v: 13 <= len(_chiffres(v)) <= 19 and luhn_valide(_chiffres(v)),
         _chiffres,
     ),
     Detecteur(
         "NIR",
         re.compile(
-            r"(?<!\d)[12][ .-]?\d{2}[ .-]?\d{2}[ .-]?(?:\d{2}|2[ABab])[ .-]?\d{3}[ .-]?\d{3}[ .-]?\d{2}(?!\d)"
+            rf"(?<!\d)[12]{SEP}?\d{{2}}{SEP}?\d{{2}}{SEP}?(?:\d{{2}}|2[ABab]){SEP}?\d{{3}}{SEP}?\d{{3}}{SEP}?\d{{2}}(?!\d)"
         ),
         nir_valide,
         _compact,
     ),
     Detecteur(
         "TEL",
-        re.compile(r"(?<![\w+])(?:(?:\+|00)33[ .-]?(?:\(0\)[ .-]?)?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)"),
+        re.compile(rf"(?<![\w+])(?:(?:\+|00)33{SEP}?(?:\(0\){SEP}?)?|0)[1-9](?:{SEP}?\d{{2}}){{4}}(?!\d)"),
         lambda _: True,
         lambda v: "0" + _chiffres(v)[-9:],
     ),
     Detecteur(
         "TEL",
-        re.compile(r"(?<![\w+])(?:\+|00)[1-9]\d{0,2}[ .-]?(?:\(\d{1,4}\)[ .-]?)?(?:[ .-]?\d){6,13}(?!\d)"),
+        re.compile(
+            rf"(?<![\w+])(?:\+|00)[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?(?:{SEP}?\d){{6,13}}(?!\d)"
+        ),
         lambda _: True,
         lambda v: "+" + _chiffres(v).removeprefix("00"),
     ),
@@ -155,7 +165,14 @@ class Pseudonymiseur:
 
                 def remplace(m: re.Match[str], d: Detecteur = d) -> str:
                     valeur = m.group(0)
-                    return self._jeton(d.nature, d.cle(valeur)) if d.valide(valeur) else valeur
+                    if d.valide(valeur):
+                        return self._jeton(d.nature, d.cle(valeur))
+                    if d.raccourcir:
+                        coupes = [c.start() for c in re.finditer(SEP, valeur)]
+                        for fin in reversed(coupes):
+                            if d.valide(valeur[:fin]):
+                                return self._jeton(d.nature, d.cle(valeur[:fin])) + valeur[fin:]
+                    return valeur
 
                 texte = d.motif.sub(remplace, texte)
             if self._noms is not None:
