@@ -1,9 +1,12 @@
 """Commandes de comparaison et de barrière de régression : `evalab compare` et `evalab gate`."""
 
+from collections import Counter
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
+from evalab import puissance
 from evalab.config import load_config
 from evalab.core.models import Metric
 from evalab.core.regression import Comparison, GateDecision, compare, decide
@@ -12,6 +15,7 @@ from evalab.providers.cache import CacheMode
 from evalab.regression import (
     GateConfig,
     GateSetupError,
+    SuiteRun,
     baseline_document,
     baseline_path,
     baseline_scores,
@@ -87,6 +91,25 @@ def print_decision(decision: GateDecision) -> None:
         typer.echo(f"  - {r}")
 
 
+def _afficher_puissance(gate: GateConfig, run: SuiteRun, chemin: Path) -> None:
+    """Puissance simulée de cette barrière (taux de la référence, ou de cette campagne sans référence)."""
+    suites = {c.id: c.suite for c in run.cases}
+    notes = baseline_scores(load_baseline(chemin)) if chemin.exists() else run.scores
+    p = puissance.simuler(
+        puissance.taux_par_suite(notes, suites),
+        Counter(suites.values()),
+        gate.thresholds,
+        simulations=100,
+        seed=gate.seed,
+    )
+    typer.echo(
+        f"Puissance simulée (baisse de {puissance.BAISSE * 100:.0f} points) : {p.puissance:.2f} ; "
+        f"faux échec : {p.faux_echec:.2f} (docs/puissance-barriere.md)"
+    )
+    if (alerte := puissance.avertissement(p)) is not None:
+        typer.echo(alerte)
+
+
 def register(app: typer.Typer) -> None:
     @app.command("compare")
     def compare_cmd(
@@ -160,6 +183,7 @@ def register(app: typer.Typer) -> None:
                 f"Campagne {run.run_id} : {len(run.cases)} cas, {run.target_errors} erreurs de la cible, "
                 f"{run.judge_errors} erreurs du juge"
             )
+            _afficher_puissance(gate, run, chemin)
             if update_baseline:
                 write_baseline(chemin, baseline_document(gate, run, cfg.dataset.name))
                 affiche = chemin.relative_to(cfg.root) if chemin.is_relative_to(cfg.root) else chemin

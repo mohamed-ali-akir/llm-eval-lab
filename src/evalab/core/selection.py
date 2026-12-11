@@ -20,6 +20,10 @@ def select_cases(
     par_suite: dict[str, list[Case]] = defaultdict(list)
     for c in choisis:
         par_suite[c.suite].append(c)
-    rng = random.Random(seed)
-    garde = {c.id for groupe in par_suite.values() for c in rng.sample(groupe, min(per_suite, len(groupe)))}
+    # Une graine par suite : ajouter ou retirer une suite ne change pas les cas tirés dans les autres.
+    garde = {
+        c.id
+        for suite, groupe in par_suite.items()
+        for c in random.Random(f"{seed}:{suite}").sample(groupe, min(per_suite, len(groupe)))
+    }
     return [c for c in choisis if c.id in garde]

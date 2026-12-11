@@ -106,7 +106,7 @@ def test_reference_de_la_barriere(client: TestClient, tmp_path: Path) -> None:
     assert client.get("/api/compare", params={"a": "reference", "b": "last"}).status_code == 404
     shutil.copytree(RACINE / "baselines", tmp_path / "baselines")
     gate = client.get("/api/gate").json()
-    assert gate["cases"] == 30 and "hallucination" in gate["thresholds"]["critical_suites"]
+    assert gate["cases"] == 100 and "hallucination" in gate["thresholds"]["critical_suites"]
     # La campagne du mock n'a pas le juge de la référence : refus, sauf comparaison forcée.
     assert client.get("/api/compare", params={"a": "reference", "b": "last"}).status_code == 409
     cmp = client.get("/api/compare", params={"a": "reference", "b": "last", "force": "true"}).json()
