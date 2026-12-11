@@ -322,8 +322,14 @@ questions d'entretien dans [APPRENDRE.md](APPRENDRE.md).
   `cassettes/`. Elle attrape seule les régressions du code de notation. Un changement de prompt ou de modèle
   doit d'abord être enregistré en local (`evalab gate --cache auto`), sinon la CI s'arrête en code 2
   (« impossible de conclure »). Une dérive du modèle lui-même demande une campagne réelle planifiée.
-- **La barrière a peu de puissance** : 30 cas, dont 3 à 24 par métrique. Elle voit une baisse forte ou une
-  bascule dans une suite critique, pas une baisse de quelques points.
+- **Puissance de la barrière** : 100 cas, 10 par suite (moins de 10 cas dans une suite : code 2), tirés
+  avec une graine par suite (ajouter une suite ne change pas les cas des autres). La puissance pour une
+  baisse de 10 points et le taux de faux échec sont simulés avec la décision même de `evalab gate`
+  ([docs/puissance-barriere.md](docs/puissance-barriere.md), régénéré par `python -m evalab.puissance`
+  et vérifié en CI) ; `evalab gate` les affiche et prévient si la puissance est sous 0,8. Revers mesuré :
+  avec 2 % de verdicts instables d'une campagne à l'autre, la barrière échoue à tort environ une fois sur
+  quatre, surtout à cause des suites critiques (une seule bascule suffit). En CI, le rejeu de cassettes
+  n'a pas d'instabilité. Une baisse de quelques points (moins de 10) reste peu visible.
 
 ## Statut : projet open source (MIT), pas un SaaS commercial
 

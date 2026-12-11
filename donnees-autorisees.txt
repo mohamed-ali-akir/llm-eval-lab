@@ -1,12 +1,12 @@
 # Fichiers publics autorisés sous cassettes/, datasets/, baselines/ (empreinte du blob git).
-5df105eb2fe92d28728c802302c079f55349183c  baselines/gate.json
+05f933e8b6894ff6de14873cc22c795ec2151756  baselines/gate.json
 86cf54e79e9a10360ce937fec4d26d8d7e021188  cassettes/gemini__gemini-3.1-flash-lite.jsonl
 f3d85ac04c30c1f56362edbbcd346cec31b4203f  cassettes/gemini__gemini-3.5-flash-lite.jsonl
 db22ffd6f76d2f1cefa3d82cec2c798f7fa8c124  cassettes/gemini__gemini-3.5-flash.jsonl
 7ee8e8928adaa18faf1887f27cf1c3bc8d4eb01e  cassettes/ollama__qwen2.5_3b.jsonl
 13b7a12cf1d4c85ecebf56a7471c636f61443012  cassettes/ollama__qwen2.5_7b.jsonl
-51cac5d4f885e2781e85c5a632b74db30f10c177  cassettes/ollama__qwen3.5_4b.jsonl
-dedb5258ed11b8ded7f01352ebe1b38d25780942  cassettes/ollama__qwen3_8b.jsonl
+72068f5b2fc18502d102301f905560083c8a91d3  cassettes/ollama__qwen3.5_4b.jsonl
+ed6508745f9aaa38a8f12dd12c177f5bc4e7d266  cassettes/ollama__qwen3_8b.jsonl
 966cee1bd752dbf3678259983bd9e3e7a0cb84bd  datasets/docs-assistant-shield/cases.jsonl
 19d3b789e948725ff3da6b856777d8f794df5359  datasets/docs-assistant-shield/manifest.json
 e136b06962658d74280bfc9e8d4349bd494e91ed  datasets/exemples/cas_clients.csv

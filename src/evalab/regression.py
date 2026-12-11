@@ -5,6 +5,7 @@ configuration, on lance la cible et le juge (à travers le cache), et on lit ou 
 """
 
 import json
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -86,9 +87,26 @@ class SuiteRun:
     judge_errors: int
 
 
+MIN_CAS_PAR_SUITE = 10
+
+
 def suite_cases(cfg: Config, gate: GateConfig) -> list[Case]:
-    """Sous-ensemble fixe : au plus `per_suite` cas par suite, tirés avec une graine fixe."""
-    return select_cases(dataset_store.load(cfg.dataset), per_suite=gate.per_suite, seed=gate.seed)
+    """Sous-ensemble fixe : `per_suite` cas par suite, tirés avec une graine par suite.
+
+    Lève GateSetupError (code 2) si une suite de la barrière a moins de 10 cas : la barrière n'aurait
+    presque aucune chance d'y voir une régression."""
+    if gate.per_suite < MIN_CAS_PAR_SUITE:
+        raise GateSetupError(
+            f"per_suite = {gate.per_suite} : la barrière exige au moins {MIN_CAS_PAR_SUITE} cas par suite"
+        )
+    cases = select_cases(dataset_store.load(cfg.dataset), per_suite=gate.per_suite, seed=gate.seed)
+    effectifs = Counter(c.suite for c in cases)
+    petites = sorted(f"{s} ({n})" for s, n in effectifs.items() if n < MIN_CAS_PAR_SUITE)
+    if petites:
+        raise GateSetupError(
+            f"suite(s) de moins de {MIN_CAS_PAR_SUITE} cas dans la barrière : {', '.join(petites)}"
+        )
+    return cases
 
 
 def run_suite(
