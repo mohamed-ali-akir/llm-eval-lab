@@ -1,5 +1,6 @@
 """Commandes de comparaison et de barrière de régression : `evalab compare` et `evalab gate`."""
 
+import dataclasses
 from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any
@@ -7,7 +8,7 @@ from typing import Annotated, Any
 import typer
 
 from evalab import puissance
-from evalab.config import load_config
+from evalab.config import Config, load_config
 from evalab.core.models import Metric
 from evalab.core.regression import Comparison, GateDecision, compare, decide
 from evalab.dataset import store as dataset_store
@@ -80,6 +81,55 @@ def incomparable(a: dict[str, Any], b: dict[str, Any], dataset_hash: str) -> lis
     if a.get("judge") != b.get("judge"):
         ecarts.append(f"juges différents ({a.get('judge') or 'aucun'} et {b.get('judge') or 'aucun'})")
     return ecarts
+
+
+def rapport_avant_apres(cmp: Comparison, decision: GateDecision, label_a: str, label_b: str, jeu: str) -> str:
+    """Rapport de contre-audit en Markdown : métriques avant/après, décision, et **tous** les cas qui
+    basculent (sans la troncature de l'affichage en console), pour le client qui a corrigé son chatbot."""
+    lignes = [
+        "# Contre-audit : comparaison avant / après correction",
+        "",
+        f"- Avant : {label_a}",
+        f"- Après : {label_b}",
+        f"- Jeu de questions : {jeu} ({cmp.cases} cas communs)",
+        f"- Décision : {'aucune régression au-delà des seuils' if decision.passed else 'RÉGRESSION'}",
+        *[f"  - {r}" for r in decision.reasons],
+        "",
+        "## Métriques",
+        "",
+        "| Métrique | n | Avant | Après | Gain (points) | IC95 du gain | Réussi → raté | Raté → réussi | p (Holm) |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for m, c in cmp.metrics.items():
+        lignes.append(
+            f"| {NOMS[m]} | {c.n} | {c.mean_a:.0%} | {c.mean_b:.0%} | {c.gain * 100:+.1f} | "
+            f"[{c.gain_low * 100:+.1f} ; {c.gain_high * 100:+.1f}] | {c.lost} | {c.gained} | {c.p_adjusted:.3g} |"
+        )
+    for titre, bascules in (
+        ("Cas corrigés (raté → réussi)", cmp.improvements),
+        ("Cas dégradés (réussi → raté)", cmp.regressions),
+    ):
+        lignes += ["", f"## {titre} : {len(bascules)}", ""]
+        if bascules:
+            lignes += ["| Cas | Suite | Métrique | Avant | Après |", "|---|---|---|---|---|"]
+            lignes += [
+                f"| {f.case_id} | {f.suite} | {NOMS[f.metric]} | {f.before:g} | {f.after:g} |"
+                for f in bascules
+            ]
+    if cmp.missing:
+        lignes += ["", f"## Notes de la référence absentes après correction : {len(cmp.missing)}", ""]
+        lignes += [f"- {case_id} ({metric})" for case_id, metric in cmp.missing]
+    return "\n".join(lignes) + "\n"
+
+
+def _jeu_de_la_barriere(cfg: Config, suite: str | None) -> Config:
+    """`--suite <nom>` : jeu de la mission (ou `datasets/<nom>`) à la place du jeu configuré."""
+    if not suite:
+        return cfg
+    for racine in (cfg.dossier_jeux, cfg.root / "datasets"):
+        if (racine / suite / "cases.jsonl").is_file():
+            return dataclasses.replace(cfg, dataset=racine / suite)
+    raise GateSetupError(f"suite « {suite} » introuvable dans {cfg.dossier_jeux} ni dans datasets/")
 
 
 def print_decision(decision: GateDecision) -> None:
@@ -165,12 +215,36 @@ def register(app: typer.Typer) -> None:
             str | None, typer.Option("--judge", "-j", help="Juge (défaut : section gate de evalab.toml).")
         ] = None,
         concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
+        suite: Annotated[
+            str | None,
+            typer.Option(help="Jeu de questions de la mission (défaut : jeu configuré dans evalab.toml)."),
+        ] = None,
+        reference: Annotated[
+            str | None,
+            typer.Option(
+                help="Nom de la référence (défaut : section gate) ; en mission, dans ses références."
+            ),
+        ] = None,
+        rapport: Annotated[
+            Path | None,
+            typer.Option(help="Écrit le rapport avant/après (Markdown) avec tous les cas qui basculent."),
+        ] = None,
     ) -> None:
-        """Rejoue la suite de régression, compare à la référence ; code 1 si régression, 2 si impossible."""
+        """Rejoue la suite de régression, compare à la référence ; code 1 si régression, 2 si impossible.
+
+        Contre-audit : après correction, le client rejoue la même suite sur son chatbot (`--target
+        http:<nom> --suite <jeu> --reference <nom>`) et obtient la liste des cas qui basculent."""
         cfg = load_config()
         gate = GateConfig.from_raw(cfg.raw).with_overrides(target, prompt, judge)
-        chemin = baseline_path(cfg, gate.baseline)
+        if reference:
+            gate = dataclasses.replace(gate, baseline=reference)
         store = Store(cfg.db)
+        try:
+            cfg = _jeu_de_la_barriere(cfg, suite)
+        except GateSetupError as e:
+            typer.echo(f"ERREUR : {e}", err=True)
+            raise typer.Exit(2) from e
+        chemin = baseline_path(cfg, gate.baseline)
         typer.echo(f"Suite de régression : {gate.target} + {gate.prompt}, juge {gate.judge}, cache {cache}")
         try:
             run = run_suite(cfg, store, gate, cache, concurrency)
@@ -191,9 +265,18 @@ def register(app: typer.Typer) -> None:
             raise typer.Exit(2) from e
         suites = {c.id: c.suite for c in run.cases}
         cmp = compare(baseline_scores(doc), run.scores, suites)
-        reference = f"référence {gate.baseline} ({doc['config']['target']} + {doc['config']['prompt']})"
-        print_comparison(cmp, reference, f"{gate.target} + {gate.prompt}")
+        libelle_ref = f"référence {gate.baseline} ({doc['config']['target']} + {doc['config']['prompt']})"
+        print_comparison(cmp, libelle_ref, f"{gate.target} + {gate.prompt}")
         decision = decide(cmp, gate.thresholds)
         print_decision(decision)
+        if rapport is not None:
+            rapport.write_text(
+                rapport_avant_apres(
+                    cmp, decision, libelle_ref, f"{gate.target} + {gate.prompt}", cfg.dataset.name
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+            typer.echo(f"Rapport avant/après : {rapport}")
         if not decision.passed:
             raise typer.Exit(1)
