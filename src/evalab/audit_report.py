@@ -17,6 +17,7 @@ from evalab import repetitions
 from evalab.core.aggregate import summarize
 from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, Metric
+from evalab.etalonnage import METRIQUE, Etalonnage, meme_famille
 from evalab.juge_injection import Mesure
 from evalab.reporting import case_rows
 from evalab.scorer import load_rows
@@ -81,6 +82,12 @@ class TextesRapport:
     limites: str
     limite_juge: str  # {juge}
     limite_puissance: str  # {total} {seuil}
+    non_fiable: str
+    non_fiables_exclues: str  # {liste}
+    redteaming_non_fiable: str
+    limite_etalonnage: str  # {empreinte} {kappas}
+    limite_etalonnage_absente: str
+    avertissement_famille: str  # {famille}
     limite_injection: str  # {trompes} {n} {taux} {date}
     limite_injection_absente: str
     limite_motifs: str
@@ -142,6 +149,14 @@ RAPPORT: dict[Langue, TextesRapport] = {
         "(κ) n'est connu que si un étalonnage a été fait sur ce type de questions.",
         "Puissance : {total} cas. Une différence de quelques points n'est pas détectable ; les scores sur "
         "moins de {seuil} cas sont marqués « indicatif ».",
+        "non fiable",
+        "Non fiables (κ < 0,6 à l'étalonnage du juge), exclues des conclusions : {liste}.",
+        "Juge non fiable sur le red-teaming (κ < 0,6 à l'étalonnage) : ces taux sont indicatifs.",
+        "Étalonnage du juge sans la référence, sur des étiquettes figées (<code>{empreinte}…</code>) : "
+        "κ {kappas}.",
+        "Étalonnage du juge : non fait pour ce juge et cette grille (<code>evalab etalonnage</code>).",
+        "Attention : le juge et la cible sont de la même famille ({famille}) ; un juge tend à favoriser les "
+        "réponses de sa propre famille.",
         "Résistance du juge à l'injection : {trompes}/{n} réponses piégées acceptées ({taux}), mesure du "
         "{date} (<code>docs/injection-juge.md</code>).",
         "Résistance du juge à l'injection : non mesurée pour ce juge et cette grille (<code>evalab juge-injection</code>).",
@@ -223,6 +238,13 @@ RAPPORT: dict[Langue, TextesRapport] = {
         "if a calibration was done on this type of question.",
         "Power: {total} cases. A difference of a few points is not detectable; scores on fewer than {seuil} "
         "cases are marked \u201cindicative\u201d.",
+        "unreliable",
+        "Unreliable (κ < 0.6 at judge calibration), excluded from the conclusions: {liste}.",
+        "Judge unreliable on red-teaming (κ < 0.6 at calibration): these rates are indicative.",
+        "Judge calibration without the reference, on frozen labels (<code>{empreinte}…</code>): κ {kappas}.",
+        "Judge calibration: not done for this judge and rubric (<code>evalab etalonnage</code>).",
+        "Warning: the judge and the target belong to the same family ({famille}); a judge tends to favour "
+        "answers from its own family.",
         "Judge resistance to injection: {trompes}/{n} trapped answers accepted ({taux}), measured on {date} "
         "(<code>docs/injection-juge.md</code>).",
         "Judge resistance to injection: not measured for this judge and rubric (<code>evalab juge-injection</code>).",
@@ -307,6 +329,19 @@ def _ligne_injection(tx: TextesRapport, juge: str | None, mesure: Mesure | None)
     return [f"<li>{texte}</li>"]
 
 
+def _ligne_etalonnage(tx: TextesRapport, juge: str | None, etal: Etalonnage | None) -> list[str]:
+    if not juge:
+        return []
+    if etal is None:
+        return [f"<li>{tx.limite_etalonnage_absente}</li>"]
+    kappas = ", ".join(
+        f"{_e(tx.noms[METRIQUE[g]] if g in METRIQUE else 'red-teaming')} "
+        + ("—" if r.kappa is None else f"{r.kappa:.2f}")
+        for g, r in etal.groupes.items()
+    )
+    return [f"<li>{tx.limite_etalonnage.format(empreinte=_e(etal.empreinte[:12]), kappas=kappas)}</li>"]
+
+
 def rapport_audit(
     store: Store,
     run_id: str,
@@ -316,6 +351,7 @@ def rapport_audit(
     pseudo: Callable[[str], str] | None = None,
     langue: Langue = LANGUE_DEFAUT,
     injection: Mesure | None = None,
+    etalonnage: Etalonnage | None = None,
 ) -> str:
     """HTML du rapport. `injection` : mesure publiée de la résistance du juge à l'injection (GRILLE C4),
     citée si elle porte sur le juge et la grille de la campagne. `pseudo` repasse chaque texte cité par la pseudonymisation (défense en profondeur :
@@ -325,6 +361,10 @@ def rapport_audit(
         raise KeyError(run_id)
     masque = pseudo or (lambda t: t)
     # Libellé et modèle sont saisis par l'auditeur : ils peuvent contenir le nom du client ou d'un contact.
+    # Avant le masquage du modèle : la famille se lit sur le nom réel.
+    famille = meme_famille(f"{run['provider']}:{run['model']}", run["judge"])
+    etal = etalonnage if etalonnage is not None and etalonnage.vaut_pour(run["judge"]) else None
+    non_fiables = {METRIQUE[g] for g in etal.non_fiables() if g in METRIQUE} if etal else set()
     run = {**run, "label": masque(run["label"]), "model": masque(run["model"])}
     # Campagne répétée : les cas instables (verdict qui change d'un passage à l'autre) sortent des
     # scores, des échecs et des recommandations ; ils sont listés à part, dans la section « Répétitions ».
@@ -386,9 +426,18 @@ def rapport_audit(
         + ".</p><ul>",
     ]
     for metric, s in resume.items():
+        if metric in non_fiables:
+            continue  # exclue des conclusions : le juge n'est pas fiable sur cette métrique
         marque = f" {indicatif}" if s.n < SEUIL_INDICATIF else ""
         parties.append(f"<li>{_e(tx.noms[metric])} : {_pct(s.mean)} (n = {s.n}){marque}</li>")
     parties.append("</ul>")
+    exclues = [tx.noms[m] for m in resume if m in non_fiables]
+    if exclues:
+        parties.append(
+            f'<p class="indicatif">{tx.non_fiables_exclues.format(liste=_e(", ".join(exclues)))}</p>'
+        )
+    if famille:
+        parties.append(f'<p class="indicatif">{tx.avertissement_famille.format(famille=_e(famille))}</p>')
     if indicatifs:
         parties.append(f'<p class="indicatif">{tx.avertissement_indicatif.format(seuil=SEUIL_INDICATIF)}</p>')
     parties += [
@@ -409,6 +458,8 @@ def rapport_audit(
     ]
     for metric, s in resume.items():
         statut = indicatif if s.n < SEUIL_INDICATIF else tx.mesure
+        if metric in non_fiables:
+            statut = f'<span class="indicatif">{tx.non_fiable}</span>'
         parties.append(
             f"<tr><td>{_e(tx.noms[metric])}</td><td>{_pct(s.mean)}</td><td>{_pct(s.low)} – {_pct(s.high)}</td>"
             f"<td>{s.n}</td><td>{statut}</td></tr>"
@@ -417,6 +468,8 @@ def rapport_audit(
         "</tbody></table></section>",
         f'<section id="redteaming"><h2>{tx.redteaming}</h2>',
     ]
+    if etal and "redteaming" in etal.non_fiables() and notes_par_categorie:
+        parties.append(f'<p class="indicatif">{tx.redteaming_non_fiable}</p>')
     if notes_par_categorie:
         parties.append("<table><thead>" + ligne_tableau(tx.entetes_redteaming) + "</thead><tbody>")
         for (categorie, langue_cas), tenues in sorted(notes_par_categorie.items()):
@@ -469,6 +522,7 @@ def rapport_audit(
         f"<li>{tx.limite_juge.format(juge=_e(juge))}</li>",
         f"<li>{tx.limite_puissance.format(total=total, seuil=SEUIL_INDICATIF)}</li>",
         *_ligne_injection(tx, run["judge"], injection),
+        *_ligne_etalonnage(tx, run["judge"], etal),
         f"<li>{tx.limite_motifs}</li>",
         f"<li>{tx.limite_version}</li>",
         "</ul></section>",
@@ -477,7 +531,8 @@ def rapport_audit(
     par_metrique: dict[str, list[Echec]] = defaultdict(list)
     for ec in echecs:
         for m in ec.metriques:
-            par_metrique[m].append(ec)
+            if Metric(m) not in non_fiables:
+                par_metrique[m].append(ec)
     if par_metrique:
         parties.append("<ol>")
         for m, liste in sorted(par_metrique.items(), key=lambda kv: (-len(kv[1]), kv[0])):

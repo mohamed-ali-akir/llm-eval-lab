@@ -21,6 +21,7 @@ from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
 from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
+from evalab.etalonnage import meme_famille
 from evalab.licences import RefusMission, verifier_licence, verifier_transport
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
@@ -273,6 +274,13 @@ def run(
         label = pseudo.texte(label) if label else label
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
     _verifier_avant_appel(cfg, [*cibles, *([judge] if judge else [])])
+    for spec in cibles:
+        commune = meme_famille(spec, judge)
+        if commune:
+            print(
+                f"ATTENTION : juge et cible de la même famille ({commune}) ; un juge tend à favoriser "
+                "les réponses de sa famille. Préférer un juge d'une autre famille."
+            )
     if dry_run:
         for spec in cibles:
             postes = estimation.estimer(cases, system.text, spec, judge, max_tokens, concurrency, cfg.raw)
@@ -643,6 +651,7 @@ def audit_report(
     ] = None,
 ) -> None:
     """Rapport d'audit livrable : un fichier HTML autonome, imprimable en PDF."""
+    from evalab import etalonnage
     from evalab.audit_report import rapport_audit
     from evalab.juge_injection import MESURE_JSON, charger_mesure
 
@@ -660,6 +669,7 @@ def audit_report(
         pseudo=pseudo.texte if pseudo else None,
         langue=cfg.langue,
         injection=charger_mesure(cfg.root / MESURE_JSON),
+        etalonnage=etalonnage.charger_mesure(cfg.root / etalonnage.MESURE_JSON),
     )
     store.close()
     if cfg.dossier_mission is not None:
