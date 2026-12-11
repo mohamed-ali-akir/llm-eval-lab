@@ -21,19 +21,57 @@ jobs:
       - run: pip install --no-deps -e .
       - run: npm ci
         working-directory: web
-      - name: Audit des dépendances frontend
-        run: npm audit --audit-level=high
-        working-directory: web
       - name: Vérification complète
         run: python scripts/check.py
       - name: Barrière de régression (rejeu des cassettes, sans clé)
         run: evalab gate --cache replay
         env:
           PYTHONIOENCODING: utf-8
+  # Dépendances Python figées : aucune vulnérabilité connue tolérée.
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit==2.10.1
+      - name: Audit de requirements.lock et requirements-runtime.lock
+        run: |
+          pip-audit --strict --no-deps --disable-pip -r requirements.lock
+          pip-audit --strict --no-deps --disable-pip -r requirements-runtime.lock
+  # Dépendances de production du frontend : aucune vulnérabilité, quel que soit le niveau.
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - run: npm audit --omit=dev
+        working-directory: web
+  # Installation reproductible : l'image produit une campagne et un rapport d'audit, sans réseau ni clé.
+  docker-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: docker build -t llm-eval-lab .
+      - name: Démo et rapport par docker compose
+        run: |
+          docker compose build evalab
+          docker compose run --rm evalab evalab demo
+          docker compose run --rm evalab evalab audit-report last --out data/rapport-demo.html
+          docker compose run --rm evalab grep -q "Résumé exécutif" data/rapport-demo.html
+      - name: Même démo sans aucun accès réseau
+        run: >-
+          docker run --rm --network none llm-eval-lab sh -c
+          "evalab demo && evalab audit-report last --out data/r.html && grep -q 'Annexe : traçabilité' data/r.html"
+      - name: Image non root
+        run: test "$(docker run --rm llm-eval-lab id -u)" != "0"
   # Note code de GRILLE.md : liste fermée des preuves dans scripts/grille.py, rapport en artefact.
   # Chaque job cité comme preuve « ci » dans grille.py doit figurer dans `needs`.
   grille:
-    needs: [check]
+    needs: [check, pip-audit, npm-audit, docker-demo]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
