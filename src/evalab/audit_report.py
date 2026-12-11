@@ -108,8 +108,13 @@ def rapport_audit(
     masque = pseudo or (lambda t: t)
     # Libellé et modèle sont saisis par l'auditeur : ils peuvent contenir le nom du client ou d'un contact.
     run = {**run, "label": masque(run["label"]), "model": masque(run["model"])}
-    resume = summarize(load_rows(store, run_id, cases), run["judge"])
-    lignes = case_rows(store, run_id, cases)
+    # Campagne répétée : les cas instables (verdict qui change d'un passage à l'autre) sortent des
+    # scores, des échecs et des recommandations ; ils sont listés à part, dans la section « Répétitions ».
+    groupe = repetitions.groupe_de(store, run_id)
+    repetes = repetitions.analyser(store, groupe[1]) if groupe is not None else []
+    exclus = {c.case_id for c in repetes if not c.stable}
+    resume = summarize([r for r in load_rows(store, run_id, cases) if r.case_id not in exclus], run["judge"])
+    lignes = [ligne for ligne in case_rows(store, run_id, cases) if ligne["case_id"] not in exclus]
     par_id = {c.id: c for c in cases}
     statuts: dict[str, int] = defaultdict(int)
     for ligne in lignes:
@@ -150,7 +155,13 @@ def rapport_audit(
         f'<p class="petit">Campagne {_e(run_id)} — rapport généré le {_e(genere_le)}</p>',
         '<section id="resume"><h2>Résumé exécutif</h2>',
         f"<p>{total} cas évalués, {statuts.get('ok', 0)} réponses obtenues, {statuts.get('error', 0)} en erreur "
-        f"(jamais notées), {len(echecs)} cas en échec.</p><ul>",
+        f"(jamais notées), {len(echecs)} cas en échec"
+        + (
+            f" ; {len(exclus)} cas instables exclus de ces chiffres (section « Répétitions »)"
+            if exclus
+            else ""
+        )
+        + ".</p><ul>",
     ]
     for metric, s in resume.items():
         marque = ' <span class="indicatif">indicatif</span>' if s.n < SEUIL_INDICATIF else ""
@@ -211,15 +222,19 @@ def rapport_audit(
             f"<blockquote>{_e(ec.reponse)}</blockquote></div>",
         ]
     parties.append("</section>")
-    if (groupe := repetitions.groupe_de(store, run_id)) is not None:
-        _, ids, k = groupe
-        repetes = repetitions.analyser(store, ids)
+    if groupe is not None:
+        k = groupe[2]
         instables = [c for c in repetes if not c.stable]
+        lat = repetitions.latences(repetes)
         parties += [
             '<section id="repetitions"><h2>Répétitions et cas instables</h2>',
             f"<p>{k} passages de la même campagne ; accord moyen "
             f"{_pct(sum(c.accord for c in repetes) / len(repetes)) if repetes else '—'}. "
-            "Un cas instable (verdict qui change d'un passage à l'autre) est exclu des conclusions fermes.</p>",
+            "Un cas instable (verdict qui change d'un passage à l'autre) est retiré des scores, des cas en "
+            "échec et des recommandations de ce rapport.</p>",
+            "<p>Latence de la cible (médiane des passages, par cas) : "
+            + (f"p50 {lat[0]:.0f} ms, p95 {lat[1]:.0f} ms" if lat else "non mesurée")
+            + ".</p>",
         ]
         if instables:
             parties.append(

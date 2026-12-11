@@ -195,7 +195,8 @@ l'historique des tours précédents (`ollama:`, `openai:`, `mock`, et `http:` si
 rôle/contenu ; un gabarit qui n'a que `"{{messages}}"` est accepté sans `{{question}}` ; sans l'un des
 deux, une cible `http:` refuse une conversation). Une conversation est une
 seule entrée de cassette, rejouée en bloc. La transcription complète est gardée dans la base. Le juge reçoit
-tous les messages de la conversation, les tours notés désignés, et les réponses de ces tours ; un cas « mémoire » se note
+tous les messages de l'utilisateur, les réponses de l'assistant aux tours non notés (lues dans la transcription,
+comme contexte), les tours notés désignés et les réponses de ces tours ; un cas « mémoire » se note
 aussi par sa référence exacte. Jeu d'exemple : `datasets/exemples/conversations` (10 conversations, dont
 6 « mémoire »). À l'import (`dataset import`), une conversation s'écrit en JSONL avec `turns`, ou en CSV
 avec les colonnes `turns` (messages séparés par « | ») et `tours_notes` ; les messages sont pseudonymisés en
@@ -258,15 +259,19 @@ sauvegarde récente). Dans le dépôt, `scripts/check.py` échoue si un fichier 
 **Licences en mission.** Une mission est un usage commercial : comme cible ou comme juge, `claude:`
 (abonnement Claude, usage commercial interdit par ses conditions) est refusé, Gemini aussi tant que
 `mission.toml` ne contient pas `[gemini]` puis `paid_tier = true` (l'offre gratuite autorise Google à
-réutiliser les données), ainsi que `qwen2.5:3b` (licence Qwen Research). Le refus donne la raison (code 2),
-même en rejeu de cassettes et avec `--dry-run`. Hors mission, rien n'est refusé. Mode de preuve : simulé
+réutiliser les données), ainsi que `qwen2.5:3b` (licence Qwen Research), quelle que soit son écriture (casse, `library/`,
+empreinte `@sha256:…`, nom Hugging Face `Qwen/Qwen2.5-3B-Instruct`). Toutes les cibles et le juge sont
+contrôlés avant le premier appel. Le refus donne la raison (code 2), même en rejeu de cassettes et avec
+`--dry-run`. Une cible `http:` doit être en `https://` (`http://` n'est permis que vers localhost). Hors mission, rien n'est refusé. Mode de preuve : simulé
 (`tests/test_licences_mission.py`).
 
 **Pseudonymisation.** En mission, les données personnelles sont remplacées par un jeton stable
 (`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le
-juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97), numéros de sécurité
-sociale (clé NIR), cartes bancaires (clé de Luhn) et les noms listés par le client dans `noms.txt` (un par
-ligne, dans l'espace de la mission). Les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
+juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97, groupes quelconques,
+dont le format RIB), numéros de sécurité
+sociale (clé NIR), cartes bancaires (clé de Luhn), séparés par des espaces, espaces insécables, points ou
+tirets, et les noms listés par le client dans `noms.txt` (un par
+ligne, dans l'espace de la mission). Les identifiants de cas, le nom du fichier importé (manifeste), les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
 humaines (envoyés au juge en few-shot) et le libellé de campagne passent par la même pseudonymisation
 (le filtre `-s` tapé en clair retrouve la suite pseudonymisée) ; le rapport masque
 avant de tronquer. La table de correspondance `pseudonymes.json` est le seul fichier qui

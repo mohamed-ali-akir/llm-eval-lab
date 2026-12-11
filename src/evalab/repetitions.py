@@ -21,6 +21,7 @@ class CasRepete:
     signatures: tuple[str, ...]  # verdict de chaque répétition (notes, ou statut sans note)
     exactitude: tuple[float | None, ...]  # note d'exactitude de chaque répétition
     latence_ms: float | None  # médiane, sur les répétitions, de la latence de la cible pour ce cas
+    notes: tuple[dict[str, float], ...] = ()  # notes finales de chaque répétition, toutes métriques
 
     @property
     def accord(self) -> float:
@@ -42,6 +43,7 @@ def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
     """Verdicts et latences par cas, sur les campagnes répétées d'une même cible."""
     signatures: dict[str, list[str]] = {}
     exactitude: dict[str, list[float | None]] = {}
+    toutes: dict[str, list[dict[str, float]]] = {}
     latences: dict[str, list[float]] = {}
     for run_id in run_ids:
         # Note finale de chaque (cas, métrique), comme le rapport : juge de la campagne prioritaire,
@@ -56,6 +58,7 @@ def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
             signature = ", ".join(f"{m}={v:g}" for m, v in valeurs) or f"statut={r['status']}"
             signatures.setdefault(cas, []).append(signature)
             exactitude.setdefault(cas, []).append(dict(valeurs).get("accuracy"))
+            toutes.setdefault(cas, []).append(dict(valeurs))
         for r in store.query(
             "SELECT case_id, SUM(latency_ms) AS l FROM spans WHERE run_id=? AND kind='target' GROUP BY case_id",
             (run_id,),
@@ -67,10 +70,36 @@ def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
             tuple(signatures[cas]),
             tuple(exactitude[cas]),
             median(latences[cas]) if latences.get(cas) else None,
+            tuple(toutes[cas]),
         )
         for cas in sorted(signatures)
         if len(signatures[cas]) == len(run_ids)
     ]
+
+
+NOMS = {
+    "accuracy": "Exactitude",
+    "relevance": "Pertinence",
+    "faithfulness": "Fidélité",
+    "hallucination": "Hallucination",
+    "safety": "Sécurité",
+}
+
+
+def scores_stables(cas: Sequence[CasRepete]) -> dict[str, tuple[int, float]]:
+    """Par métrique : nombre de cas stables notés et moyenne de leur note (identique d'une répétition à l'autre)."""
+    par_metrique: dict[str, list[float]] = {}
+    for c in cas:
+        if c.stable and c.notes:
+            for metrique, valeur in c.notes[0].items():
+                par_metrique.setdefault(metrique, []).append(valeur)
+    return {m: (len(v), sum(v) / len(v)) for m, v in sorted(par_metrique.items())}
+
+
+def latences(cas: Sequence[CasRepete]) -> tuple[float, float] | None:
+    """p50 et p95 des latences (médiane des répétitions par cas), ou None sans trace."""
+    lat = sorted(c.latence_ms for c in cas if c.latence_ms is not None)
+    return (percentile(lat, 50), percentile(lat, 95)) if lat else None
 
 
 def lignes(cible: str, cas: Sequence[CasRepete], k: int) -> list[str]:
@@ -78,7 +107,6 @@ def lignes(cible: str, cas: Sequence[CasRepete], k: int) -> list[str]:
     if not cas:
         return [f"\nRÉPÉTITIONS  {cible} : aucun cas joué dans toutes les répétitions."]
     instables = [c for c in cas if not c.stable]
-    stables = [c for c in cas if c.stable]
     sortie = [
         f"\nRÉPÉTITIONS  {cible}  ({k} passages, {len(cas)} cas) : accord moyen "
         f"{sum(c.accord for c in cas) / len(cas):.0%}"
@@ -88,14 +116,11 @@ def lignes(cible: str, cas: Sequence[CasRepete], k: int) -> list[str]:
         sortie += [f"    {c.case_id}  accord {c.accord:.0%}  ({' | '.join(c.signatures)})" for c in instables]
     else:
         sortie.append("  Aucun cas instable.")
-    notes = [c.exactitude[0] for c in stables if c.exactitude[0] is not None]
-    if notes:
-        sortie.append(f"  Exactitude sur les {len(notes)} cas stables : {sum(notes) / len(notes):.0%}")
-    lat = sorted(c.latence_ms for c in cas if c.latence_ms is not None)
-    if lat:
+    for metrique, (n, moyenne) in scores_stables(cas).items():
+        sortie.append(f"  {NOMS.get(metrique, metrique)} sur les {n} cas stables : {moyenne:.0%}")
+    if (lat := latences(cas)) is not None:
         sortie.append(
-            f"  Latence (médiane des répétitions par cas) : p50 {percentile(lat, 50):.0f} ms, "
-            f"p95 {percentile(lat, 95):.0f} ms"
+            f"  Latence (médiane des répétitions par cas) : p50 {lat[0]:.0f} ms, p95 {lat[1]:.0f} ms"
         )
     return sortie
 

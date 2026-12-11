@@ -1,9 +1,11 @@
 """Note une campagne : contrôles exacts, puis LLM juge (optionnel). Rejouable avec un autre juge."""
 
+import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from evalab.core.aggregate import ScoreRow
 from evalab.core.judge import SYSTEM, JudgeExample, JudgeParseError, judge_id, judge_prompt, parse_verdict
@@ -48,9 +50,17 @@ def ask_judge(
     kind: str = "judge",
     temperature: float = 0.0,
     seed: int = 0,
+    transcription: list[dict[str, Any]] | None = None,
 ) -> list[Score]:
     """Un appel au juge, une nouvelle tentative si le JSON est illisible ; les deux sont tracés."""
-    prompt = judge_prompt(case, response, judge.examples, image_sent=image is not None, blind=judge.blind)
+    prompt = judge_prompt(
+        case,
+        response,
+        judge.examples,
+        image_sent=image is not None,
+        blind=judge.blind,
+        transcription=transcription,
+    )
     for tentative in range(2):
         req = ChatRequest(
             model=judge.model,
@@ -79,9 +89,21 @@ def judge_case(
     response: str,
     image: bytes | None,
     kind: str = "judge",
+    transcription: list[dict[str, Any]] | None = None,
 ) -> None:
-    for s in ask_judge(store, run_id, judge, case, response, image, kind):
+    for s in ask_judge(store, run_id, judge, case, response, image, kind, transcription=transcription):
         store.save_score(run_id, case.id, s.metric, s.value, s.source, s.rationale)
+
+
+def _transcription(meta: object) -> list[dict[str, Any]] | None:
+    """Conversation enregistrée par le runner (meta.conversation), ou None."""
+    try:
+        brut = json.loads(meta) if isinstance(meta, str) else meta
+        conversation = brut.get("conversation") if isinstance(brut, dict) else None
+        tours = json.loads(conversation) if isinstance(conversation, str) else conversation
+    except ValueError:
+        return None
+    return tours if isinstance(tours, list) else None
 
 
 def score_run(
@@ -104,7 +126,7 @@ def score_run(
     par_id = {c.id: c for c in cases}
     concurrentes = rivals if rivals is not None else rivals_by_case(cases)
     resultats = store.query(
-        "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
+        "SELECT case_id, response, meta FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
     )
     resultats = [r for r in resultats if r["case_id"] in par_id]
     report = ScoringReport()
@@ -129,7 +151,9 @@ def score_run(
                 if case.image and judge.provider.supports_images
                 else None
             )
-            judge_case(store, run_id, judge, case, r["response"] or "", image, kind)
+            judge_case(
+                store, run_id, judge, case, r["response"] or "", image, kind, _transcription(r["meta"])
+            )
         # Erreur réseau, JSON illisible, image absente : un cas perdu, pas toute la notation.
         except Exception:
             return False

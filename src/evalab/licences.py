@@ -2,17 +2,41 @@
 
 Hors mission, rien n'est refusé : l'outil reste utilisable pour des essais personnels."""
 
+import re
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit
 
-# Modèles dont la licence connue interdit l'usage commercial (préfixe du nom Ollama -> raison).
+# Modèles dont la licence connue interdit l'usage commercial : motif sur le nom canonique -> raison.
+# Le motif couvre les écritures Ollama (`qwen2.5:3b`, `qwen2.5:3b-instruct-q4`) et Hugging Face
+# (`Qwen/Qwen2.5-3B-Instruct`, `qwen2.5-3b-instruct-gguf`).
 NON_COMMERCIAUX = {
-    "qwen2.5:3b": "licence Qwen Research de qwen2.5:3b (usage commercial non autorisé)",
+    r"qwen2\.5[:_-]3b(?:[:_.-].*)?": "licence Qwen Research de qwen2.5:3b (usage commercial non autorisé)",
 }
 
 
-class LicenceRefusee(ValueError):
+class RefusMission(ValueError):
+    """Action refusée dans une mission client, avec la raison (la CLI l'affiche et sort en code 2)."""
+
+
+class LicenceRefusee(RefusMission):
     """Fournisseur ou modèle interdit dans une mission client, avec la raison."""
+
+
+# Hôtes de boucle locale : un chatbot de test sur le poste de l'auditeur peut rester en http.
+HOTES_LOCAUX = {"localhost", "127.0.0.1", "::1"}
+
+
+def verifier_transport(dossier_mission: Path | None, cible: str, url: str) -> None:
+    """En mission, les données du client ne voyagent qu'en HTTPS (sauf vers la boucle locale)."""
+    if dossier_mission is None:
+        return
+    parties = urlsplit(url)
+    if parties.scheme != "https" and (parties.hostname or "") not in HOTES_LOCAUX:
+        raise RefusMission(
+            f"{cible} refusé en mission : {parties.scheme}:// transporterait les données du client en clair ; "
+            "utilise une URL https:// (http:// n'est permis que vers localhost)"
+        )
 
 
 def _gemini_payant(dossier_mission: Path) -> bool:
@@ -23,10 +47,10 @@ def _gemini_payant(dossier_mission: Path) -> bool:
 
 
 def _nom_canonique(modele: str) -> str:
-    """`Qwen2.5:3b`, `library/qwen2.5:3b`, `registry.ollama.ai/library/qwen2.5:3b` -> `qwen2.5:3b`."""
-    nom = modele.strip().lower()
-    for prefixe in ("registry.ollama.ai/", "library/"):
-        nom = nom.removeprefix(prefixe)
+    """`Qwen2.5:3b`, `library/qwen2.5:3b@sha256:…`, `Qwen/Qwen2.5-3B-Instruct` -> nom sans registre,
+    sans espace de noms, sans empreinte, en minuscules."""
+    nom = modele.strip().lower().split("@", 1)[0]
+    nom = nom.rsplit("/", 1)[-1]
     return nom.removesuffix(":latest")
 
 
@@ -47,6 +71,6 @@ def verifier_licence(dossier_mission: Path | None, fournisseur: str, modele: str
             "dans mission.toml"
         )
     nom = _nom_canonique(modele)
-    for prefixe, raison in NON_COMMERCIAUX.items():
-        if nom == prefixe or nom.startswith(f"{prefixe}-"):
+    for motif, raison in NON_COMMERCIAUX.items():
+        if re.fullmatch(motif, nom):
             raise LicenceRefusee(f"{cible} refusé en mission : {raison}")

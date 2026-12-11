@@ -18,7 +18,7 @@
 |---|---|
 | Responsable du traitement | Le client de chaque mission (tableau ci-dessous) |
 | Catégories de traitements effectués | Import des questions du client ; envoi au chatbot du client ; notation automatique des réponses ; relecture humaine d'un échantillon ; rédaction d'un rapport |
-| Catégories de données | Données figurant dans les questions et réponses : identité, coordonnées, données bancaires (IBAN, carte), numéro de sécurité sociale, texte libre. Pseudonymisées avant tout stockage |
+| Catégories de données | Données figurant dans les questions et réponses : identité, coordonnées, données bancaires (IBAN, carte), texte libre. Pseudonymisées avant tout stockage. Le numéro de sécurité sociale (NIR) est exclu par contrat (usage encadré : loi Informatique et Libertés, art. 30) ; s'il figure malgré tout dans un fichier, il est remplacé par un jeton à l'import |
 | Personnes concernées | Clients, prospects et salariés du client cités dans les questions ou réponses |
 | Sous-traitants ultérieurs | Aucun par défaut (juge local) ; le fournisseur du juge en ligne si le client le demande, nommé dans le contrat de la mission |
 | Transferts hors UE | Aucun par défaut ; sinon, ceux du fournisseur du juge en ligne, avec leur garantie (décision d'adéquation ou clauses contractuelles types) |

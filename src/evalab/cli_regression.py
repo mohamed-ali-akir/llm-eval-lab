@@ -130,12 +130,7 @@ def register(app: typer.Typer) -> None:
         ids = [store.resolve_run(ref) for ref in (run_a, run_b)]
         runs = [store.run(rid) or {} for rid in ids]
         nom_jeu = runs[0].get("dataset")
-        if dataset:
-            dossier = resolve_dataset(cfg, dataset)
-        elif isinstance(nom_jeu, str) and (cfg.dossier_jeux / nom_jeu / "cases.jsonl").is_file():
-            dossier = cfg.dossier_jeux / nom_jeu
-        else:
-            dossier = cfg.dataset
+        dossier = resolve_dataset(cfg, dataset) if dataset else cfg.jeu_de_campagne(nom_jeu)
         cases = dataset_store.load(dossier)
         suites = {c.id: c.suite for c in cases}
         notes = [run_scores(store, rid, cases) for rid in ids]
