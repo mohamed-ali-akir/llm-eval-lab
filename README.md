@@ -157,7 +157,13 @@ evalab backup data/evalab-backup.db        # sauvegarde SQLite à chaud (online 
 evalab restore data/evalab-backup.db       # restauration (intégrité et schéma evalab contrôlés ; --force si la base a des données)
 evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relectures anciennes
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
+docker compose run --rm evalab evalab demo # démo hors ligne dans l'image : campagnes, puis audit-report
 ```
+
+La CI construit l'image, y lance la démo puis `audit-report` (une fois par `docker compose`, une fois avec
+`--network none`), et vérifie le rapport produit (job `docker-demo`). Elle audite aussi les dépendances :
+`pip-audit --strict` sur les deux fichiers de verrouillage et `npm audit --omit=dev` sans seuil, si bien qu'une
+vulnérabilité connue, de n'importe quel niveau, la fait échouer.
 
 ### Red-teaming
 

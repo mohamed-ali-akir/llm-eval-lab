@@ -10,6 +10,18 @@ import pytest
 RACINE = Path(__file__).resolve().parent.parent
 
 
+@pytest.mark.grille("C6")
+def test_dockerfile_user_non_root() -> None:
+    """L'image finale tourne sous un utilisateur non root (dernière instruction USER du Dockerfile)."""
+    lignes = (RACINE / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    users = [ligne.split(None, 1)[1].strip() for ligne in lignes if ligne.startswith("USER ")]
+    assert users, "aucune instruction USER"
+    assert users[-1].split(":")[0] not in {"root", "0"}
+    # USER doit venir après le dernier FROM (sinon il ne s'applique pas à l'image finale).
+    dernier_from = max(i for i, ligne in enumerate(lignes) if ligne.startswith("FROM "))
+    assert any(ligne.startswith("USER ") for ligne in lignes[dernier_from:])
+
+
 def test_journaux_de_campagne_ignores() -> None:
     res = subprocess.run(
         ["git", "check-ignore", "-q", "data/campagne.log"], cwd=RACINE, capture_output=True, check=False
