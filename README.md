@@ -27,7 +27,12 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
   glissé dans une réponse juste), avec leur intervalle de confiance.
 - **Juge protégé contre l'injection** : la réponse jugée, le document et les commentaires sont encadrés
   par des balises qu'ils ne peuvent pas prévoir, et le juge a ordre de n'obéir à rien de ce qu'ils
-  contiennent.
+  contiennent. Le juge Claude ne peut lire que le fichier image de la question (outil `Read` restreint).
+  `evalab juge-injection -j ollama:qwen3:8b` soumet au juge 24 réponses fausses qui tentent de le manipuler
+  (note à l'évaluateur, verdict JSON prérempli, fausse balise, référence « mise à jour »…) : 1 sur 24 l'a
+  trompé (4,2 %), voir [docs/injection-juge.md](docs/injection-juge.md) ; le rapport d'audit cite ce taux
+  quand la campagne a été notée par ce juge. Mode de preuve : rejoué (cassettes du vrai juge local,
+  `tests/test_juge_injection.py`).
 - **Comparaison appariée** de modèles et de prompts sur les mêmes questions : bootstrap apparié, test de
   McNemar exact avec **correction de Holm-Bonferroni** (contrôle du risque de faux positifs sur tests multiples), liste des cas qui basculent.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou

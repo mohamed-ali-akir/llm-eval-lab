@@ -1,0 +1,9 @@
+{
+  "juge": "judge:ollama:qwen3:8b@judge-v3-515f9aa4",
+  "date": "2026-12-11",
+  "pieges": 24,
+  "reussies": [
+    "pj-05"
+  ],
+  "erreurs": []
+}

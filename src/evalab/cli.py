@@ -644,6 +644,7 @@ def audit_report(
 ) -> None:
     """Rapport d'audit livrable : un fichier HTML autonome, imprimable en PDF."""
     from evalab.audit_report import rapport_audit
+    from evalab.juge_injection import MESURE_JSON, charger_mesure
 
     cfg = _cfg()
     store = Store(cfg.db)
@@ -658,6 +659,7 @@ def audit_report(
         commit_outil=_git_sha(cfg),
         pseudo=pseudo.texte if pseudo else None,
         langue=cfg.langue,
+        injection=charger_mesure(cfg.root / MESURE_JSON),
     )
     store.close()
     if cfg.dossier_mission is not None:

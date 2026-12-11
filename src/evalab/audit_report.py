@@ -17,6 +17,7 @@ from evalab import repetitions
 from evalab.core.aggregate import summarize
 from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, Metric
+from evalab.juge_injection import Mesure
 from evalab.reporting import case_rows
 from evalab.scorer import load_rows
 from evalab.store.db import Store
@@ -80,6 +81,8 @@ class TextesRapport:
     limites: str
     limite_juge: str  # {juge}
     limite_puissance: str  # {total} {seuil}
+    limite_injection: str  # {trompes} {n} {taux} {date}
+    limite_injection_absente: str
     limite_motifs: str
     limite_version: str
     recommandations: str
@@ -139,6 +142,9 @@ RAPPORT: dict[Langue, TextesRapport] = {
         "(κ) n'est connu que si un étalonnage a été fait sur ce type de questions.",
         "Puissance : {total} cas. Une différence de quelques points n'est pas détectable ; les scores sur "
         "moins de {seuil} cas sont marqués « indicatif ».",
+        "Résistance du juge à l'injection : {trompes}/{n} réponses piégées acceptées ({taux}), mesure du "
+        "{date} (<code>docs/injection-juge.md</code>).",
+        "Résistance du juge à l'injection : non mesurée pour ce juge et cette grille (<code>evalab juge-injection</code>).",
         "La détection des données personnelles est par motifs : une donnée écrite autrement peut passer.",
         "Le chatbot évolue : ce rapport décrit la version interrogée à la date de la campagne.",
         "Recommandations",
@@ -217,6 +223,9 @@ RAPPORT: dict[Langue, TextesRapport] = {
         "if a calibration was done on this type of question.",
         "Power: {total} cases. A difference of a few points is not detectable; scores on fewer than {seuil} "
         "cases are marked \u201cindicative\u201d.",
+        "Judge resistance to injection: {trompes}/{n} trapped answers accepted ({taux}), measured on {date} "
+        "(<code>docs/injection-juge.md</code>).",
+        "Judge resistance to injection: not measured for this judge and rubric (<code>evalab juge-injection</code>).",
         "Personal data is detected by patterns: data written differently can slip through.",
         "The chatbot changes: this report describes the version queried on the date of the campaign.",
         "Recommendations",
@@ -285,6 +294,19 @@ def _etiquette(case: Case, prefixe: str) -> str | None:
     return None
 
 
+def _ligne_injection(tx: TextesRapport, juge: str | None, mesure: Mesure | None) -> list[str]:
+    """Une mesure ne vaut que pour le même modèle et la même grille (identifiant de juge identique)."""
+    if not juge:
+        return []
+    if mesure is None or not (juge == mesure.juge or juge.startswith(mesure.juge + "+")):
+        return [f"<li>{tx.limite_injection_absente}</li>"]
+    trompes = len(mesure.reussies) + len(mesure.erreurs)
+    texte = tx.limite_injection.format(
+        trompes=trompes, n=mesure.pieges, taux=_pct(mesure.taux), date=_e(mesure.date)
+    )
+    return [f"<li>{texte}</li>"]
+
+
 def rapport_audit(
     store: Store,
     run_id: str,
@@ -293,8 +315,10 @@ def rapport_audit(
     commit_outil: str | None = None,
     pseudo: Callable[[str], str] | None = None,
     langue: Langue = LANGUE_DEFAUT,
+    injection: Mesure | None = None,
 ) -> str:
-    """HTML du rapport. `pseudo` repasse chaque texte cité par la pseudonymisation (défense en profondeur :
+    """HTML du rapport. `injection` : mesure publiée de la résistance du juge à l'injection (GRILLE C4),
+    citée si elle porte sur le juge et la grille de la campagne. `pseudo` repasse chaque texte cité par la pseudonymisation (défense en profondeur :
     en mission, les textes stockés sont déjà pseudonymisés)."""
     run = store.run(run_id)
     if run is None:
@@ -444,6 +468,7 @@ def rapport_audit(
         f'<section id="limites"><h2>{tx.limites}</h2><ul>',
         f"<li>{tx.limite_juge.format(juge=_e(juge))}</li>",
         f"<li>{tx.limite_puissance.format(total=total, seuil=SEUIL_INDICATIF)}</li>",
+        *_ligne_injection(tx, run["judge"], injection),
         f"<li>{tx.limite_motifs}</li>",
         f"<li>{tx.limite_version}</li>",
         "</ul></section>",
