@@ -87,7 +87,7 @@ def labels_import() -> None:
     for r in lignes:
         store.save_review(
             r["case_id"],
-            r["response"],
+            _masque(cfg, r["response"]),
             r["metric"],
             r["value"],
             _masque(cfg, r["reviewer"]),

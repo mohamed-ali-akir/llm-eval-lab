@@ -135,7 +135,7 @@ Guide complet (topologies proxy amont / façade, comparaison appariée nu vs pro
 ```bash
 evalab resume last                         # reprend une campagne interrompue ou partiellement en erreur
 evalab backup data/evalab-backup.db        # sauvegarde SQLite à chaud (online backup, sûr en WAL)
-evalab restore data/evalab-backup.db       # restauration (contrôle d'intégrité ; --force si la base a des campagnes)
+evalab restore data/evalab-backup.db       # restauration (intégrité et schéma evalab contrôlés ; --force si la base a des données)
 evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relectures anciennes
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 ```
@@ -167,10 +167,11 @@ Un cas peut porter `turns` (messages utilisateur successifs) et `tours_notes` (t
 notée, 1 = premier ; le dernier par défaut). La conversation est jouée tour par tour, chaque appel avec
 l'historique des tours précédents (`ollama:`, `openai:`, `mock`, et `http:` si le gabarit contient
 `{{historique}}`, transcription en texte, ou la chaîne `"{{messages}}"`, remplacée par la liste JSON
-rôle/contenu ; sans l'un des deux, une cible `http:` refuse une conversation). Une conversation est une
-seule entrée de cassette, rejouée en bloc. La transcription complète est gardée dans la base. Limite : le
-juge voit le dernier message et la réponse notée, pas toute la conversation ; un cas « mémoire » se note
-donc par sa référence exacte. Jeu d'exemple : `datasets/exemples/conversations` (10 conversations, dont
+rôle/contenu ; un gabarit qui n'a que `"{{messages}}"` est accepté sans `{{question}}` ; sans l'un des
+deux, une cible `http:` refuse une conversation). Une conversation est une
+seule entrée de cassette, rejouée en bloc. La transcription complète est gardée dans la base. Le juge reçoit
+tous les messages de la conversation, les tours notés désignés, et les réponses de ces tours ; un cas « mémoire » se note
+aussi par sa référence exacte. Jeu d'exemple : `datasets/exemples/conversations` (10 conversations, dont
 6 « mémoire »). À l'import (`dataset import`), une conversation s'écrit en JSONL avec `turns`, ou en CSV
 avec les colonnes `turns` (messages séparés par « | ») et `tours_notes` ; les messages sont pseudonymisés en
 mission. Mode de preuve : simulé (`tests/test_multitours.py`, `tests/test_import_mission.py`).
@@ -217,7 +218,8 @@ cassettes, jeux importés (`jeux/`), références de la barrière (`baselines/`)
 (`exports/`) ; `backup` écrit dans `sauvegardes/` de l'espace (seul le nom du fichier demandé est
 gardé) et le rapport d'audit dans `rapports/`. L'espace est refusé s'il se trouve dans un dépôt git ; le juge est obligatoire pour `run`,
 `resume` et `score` (code 2 sinon : pas de notation par motifs seuls) ; et les données plus anciennes que la durée de conservation sont effacées au lancement de chaque
-commande. Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
+commande, y compris dans `sauvegardes/` (fichier échu effacé, campagnes échues purgées dans une
+sauvegarde récente). Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
 `baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
 (`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).
 
@@ -225,8 +227,9 @@ commande. Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `
 (`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le
 juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97), numéros de sécurité
 sociale (clé NIR), cartes bancaires (clé de Luhn) et les noms listés par le client dans `noms.txt` (un par
-ligne, dans l'espace de la mission). Les commentaires et noms de relecteurs des relectures humaines (envoyés au juge en few-shot) et le
-libellé de campagne cité par le rapport d'audit passent par la même pseudonymisation ; le rapport masque
+ligne, dans l'espace de la mission). Les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
+humaines (envoyés au juge en few-shot) et le libellé de campagne passent par la même pseudonymisation
+(le filtre `-s` tapé en clair retrouve la suite pseudonymisée) ; le rapport masque
 avant de tronquer. La table de correspondance `pseudonymes.json` est le seul fichier qui
 garde les valeurs ; elle et `noms.txt` suivent la durée de conservation de la mission (effacés à échéance), et
 `mission purge` les efface. `dataset build` et `demo` sont refusés en mission. Limite : la détection est par motifs ; un nom absent de

@@ -158,6 +158,8 @@ def dataset_import(
             cases = [
                 c.model_copy(
                     update={
+                        "suite": pseudo.texte(c.suite),
+                        "tags": [pseudo.texte(t) for t in c.tags],
                         "question": pseudo(c.question),
                         "aliases": [pseudo.texte(a) for a in c.aliases],
                         "reference": pseudo(c.reference),
@@ -214,10 +216,13 @@ def run(
     dossier_jeu = _dataset_dir(cfg, dataset)
     provider_name, model = parse_target(target)
     system = load_prompt(cfg.prompts, prompt)
+    pseudo = cfg.pseudonymiseur()
+    if pseudo is not None:
+        # Le jeu importé en mission a ses suites pseudonymisées : le filtre et le libellé suivent.
+        suite = [pseudo.texte(s) for s in suite] if suite else suite
+        label = pseudo.texte(label) if label else label
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
-    provider = make_provider(
-        provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()
-    )
+    provider = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http, pseudo)
     store = Store(cfg.db)
     run_id = store.create_run(
         label=label or f"{target}+{prompt}",
@@ -641,7 +646,7 @@ def backup(
     la base du client ne sort jamais de son espace."""
     cfg = _cfg()
     if cfg.dossier_mission is not None:
-        dest = cfg.dossier_mission / "sauvegardes" / dest.name
+        dest = cfg.dossier_mission / "sauvegardes" / dest.name  # purgé avec la mission (purger_echues)
         dest.parent.mkdir(parents=True, exist_ok=True)
     store = Store(cfg.db)
     store.backup(dest)

@@ -159,6 +159,47 @@ class Span:
     attempt: int = 1
 
 
+def _colonnes(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+    return {t: {r[1] for r in conn.execute(f'PRAGMA table_info("{t}")')} for t in tables}
+
+
+def _ecarts_schema(conn: sqlite3.Connection) -> str:
+    """Tables et colonnes du schéma evalab, à la version de migration de `conn`, absentes de `conn` ("" si
+    tout y est)."""
+    version = min(conn.execute("PRAGMA user_version").fetchone()[0], len(MIGRATIONS))
+    reference = sqlite3.connect(":memory:")
+    try:
+        reference.executescript(SCHEMA)
+        for script in MIGRATIONS[:version]:
+            reference.executescript(script)
+        attendu = _colonnes(reference)
+    finally:
+        reference.close()
+    present = _colonnes(conn)
+    ecarts = []
+    for table, colonnes in attendu.items():
+        if table == "sqlite_sequence":
+            continue
+        if table not in present:
+            ecarts.append(f"table {table} absente")
+        elif colonnes - present[table]:
+            ecarts.append(f"colonnes {', '.join(sorted(colonnes - present[table]))} absentes de {table}")
+    return " ; ".join(ecarts)
+
+
+def _lignes_par_table(conn: sqlite3.Connection) -> dict[str, int]:
+    """Nombre de lignes de chaque table non vide (hors tables internes de SQLite)."""
+    tables = [
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+    ]
+    comptes = {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+    return {t: n for t, n in comptes.items() if n}
+
+
 class Store:
     """Une connexion par fil d'exécution ; les écritures passent par un verrou (SQLite n'a qu'un écrivain)."""
 
@@ -220,20 +261,25 @@ class Store:
                 raise ValueError(f"{source.name} n'est pas une base SQLite lisible ({e})") from e
             if integrite != "ok":
                 raise ValueError(f"{source.name} : contrôle d'intégrité SQLite en échec")
-            tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "runs" not in tables:
-                raise ValueError(f"{source.name} n'est pas une base evalab (table runs absente)")
+            manque = _ecarts_schema(src)
+            if manque:
+                raise ValueError(f"{source.name} n'est pas une base evalab ({manque})")
+            version = src.execute("PRAGMA user_version").fetchone()[0]
+            if version > len(MIGRATIONS):
+                raise ValueError(
+                    f"{source.name} vient d'une version plus récente d'evalab (schéma {version})"
+                )
             if dest.exists() and not force:
                 cible = sqlite3.connect(dest)
                 try:
-                    existe = "runs" in {
-                        r[0] for r in cible.execute("SELECT name FROM sqlite_master WHERE type='table'")
-                    }
-                    n = cible.execute("SELECT COUNT(*) FROM runs").fetchone()[0] if existe else 0
+                    lignes = _lignes_par_table(cible)
                 finally:
                     cible.close()
-                if n:
-                    raise FileExistsError(f"{dest.name} contient déjà {n} campagne(s) (ajoute --force)")
+                if lignes:
+                    detail = ", ".join(f"{t} : {n}" for t, n in lignes.items())
+                    raise FileExistsError(
+                        f"{dest.name} contient déjà des données ({detail}) (ajoute --force)"
+                    )
             dest.parent.mkdir(parents=True, exist_ok=True)
             cible = sqlite3.connect(dest)
             try:

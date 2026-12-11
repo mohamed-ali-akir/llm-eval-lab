@@ -38,7 +38,9 @@ NOM_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")
 METHODES = ("POST", "PUT", "GET")
 JOKERS = re.compile(r"\{\{(question|system|historique)\}\}")
 MESSAGES = "{{messages}}"  # chaîne seule dans le gabarit : remplacée par la liste JSON des messages
-SEPARATEURS = re.compile(r"[\s=;,:]+")  # « session=<jeton>; theme=x », « ApiKey=<jeton> »
+# Tout ce qui ne peut pas faire partie d'un jeton sépare deux morceaux : « session=<jeton>; theme=x »,
+# « ApiKey=<jeton> », « Token token="<jeton>" ».
+SEPARATEURS = re.compile(r"[^\w.~+/-]+")
 MIN_MORCEAU_SECRET = 8  # « Bearer » et « Basic » restent lisibles, le jeton qui suit est masqué
 
 
@@ -90,8 +92,10 @@ def lire_cible(nom: str, brut: dict[str, Any]) -> CibleHttp:
         corps = json.loads(gabarit)
     except ValueError as e:
         raise ConfigHttpInvalide(f"http:{nom} : « corps » n'est pas du JSON valide ({e})") from e
-    if "{{question}}" not in gabarit:
-        raise ConfigHttpInvalide(f"http:{nom} : le gabarit doit contenir {{{{question}}}}")
+    if "{{question}}" not in gabarit and json.dumps(MESSAGES) not in gabarit:
+        raise ConfigHttpInvalide(
+            f'http:{nom} : le gabarit doit contenir {{{{question}}}} ou "{{{{messages}}}}"'
+        )
     chemin = str(brut.get("chemin", "")).strip()
     if not chemin:
         raise ConfigHttpInvalide(f"http:{nom} : « chemin » (chemin JSON de la réponse) manquant")
