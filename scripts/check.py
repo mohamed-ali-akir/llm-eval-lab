@@ -9,13 +9,26 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 PY = sys.executable
 NPM = shutil.which("npm") or "npm"
+# Plancher de couverture des tests sur src/evalab (GRILLE E3) : pytest échoue en dessous.
+COVERAGE_FLOOR = 85
 
 ETAPES: list[tuple[str, list[str], Path]] = [
     ("ruff lint", [PY, "-m", "ruff", "check", "src", "tests", "scripts"], RACINE),
     ("ruff format", [PY, "-m", "ruff", "format", "--check", "src", "tests", "scripts"], RACINE),
     ("mypy", [PY, "-m", "mypy"], RACINE),
     ("frontières (import-linter)", [PY, "-m", "importlinter.cli", "lint-imports"], RACINE),
-    ("pytest", [PY, "-m", "pytest"], RACINE),
+    (
+        "pytest",
+        [
+            PY,
+            "-m",
+            "pytest",
+            "--cov=evalab",
+            "--cov-report=term:skip-covered",
+            f"--cov-fail-under={COVERAGE_FLOOR}",
+        ],
+        RACINE,
+    ),
     ("données client hors git", [PY, "scripts/donnees_suivies.py"], RACINE),
     ("web typecheck", [NPM, "run", "typecheck"], RACINE / "web"),
     ("web tests", [NPM, "run", "test"], RACINE / "web"),

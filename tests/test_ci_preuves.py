@@ -50,6 +50,17 @@ def test_job_npm_audit_conforme() -> None:
     assert "npm audit --audit-level" not in _commandes("check"), "l'ancien audit à seuil ne doit plus exister"
 
 
+@pytest.mark.grille("E3")
+def test_job_mutation_conforme() -> None:
+    cmd = _commandes("mutation")
+    assert _branche_sur_grille("mutation")
+    assert "pip install -r requirements.lock" in cmd
+    assert re.search(r"run: python scripts/mutate\.py(?: --travailleurs \d+)?\s*$", cmd, re.M), cmd
+    # Ni sous-ensemble de modules, ni simple listage : le seuil s'applique à tous les mutants.
+    assert "--module" not in cmd and "--lister" not in cmd
+    assert "continue-on-error" not in cmd and "|| true" not in cmd
+
+
 @pytest.mark.grille("D1")
 def test_job_docker_demo_conforme() -> None:
     cmd = _commandes("docker-demo")
