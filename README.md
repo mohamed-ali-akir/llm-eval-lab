@@ -37,7 +37,7 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
   McNemar exact avec **correction de Holm-Bonferroni** (contrôle du risque de faux positifs sur tests multiples), liste des cas qui basculent.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
   2 (impossible de conclure : appel en erreur, juge différent, cassette absente), ou 3 si le quota de la
-  cible s'épuise (rien n'est comparé ni écrit, la référence n'est jamais tronquée). Elle tourne dans la CI,
+  cible ou du juge s'épuise (rien n'est comparé ni écrit, la référence n'est jamais tronquée). Elle tourne dans la CI,
   sans clé, grâce aux réponses enregistrées.
 - **Contre-audit** : après correction, le client rejoue la même barrière sur son chatbot, dans sa mission :
   `evalab -m <client> gate --target http:<nom> --suite <jeu> --reference <nom> --rapport avant-apres.md`
@@ -141,6 +141,8 @@ HTTP 5xx ou 429, avec `Retry-After`) ; un cas encore en erreur est enregistré c
 ne rejoue que ceux-là. Si la cible refuse encore pour quota (HTTP 429) après les réessais, la campagne
 s'arrête : les cas restants ne sont pas joués ni enregistrés, la notation n'est pas lancée, la campagne
 reste interrompue et la commande rend le **code 3** ; `evalab resume` reprend une fois le quota rétabli.
+De même côté juge : au premier quota épuisé, la notation s'arrête (plus aucun appel), la campagne reste
+interrompue et la commande rend le code 3 ; `evalab resume <campagne>` relance la notation et termine la campagne.
 Mode de preuve : simulé, `tests/test_campagne_longue.py` (200 cas, chatbot `mock:instable` à 20 % d'erreurs
 passagères, graine fixe : 0 cas perdu après réessais et reprise ; `mock:quota` : code 3).
 
@@ -422,8 +424,5 @@ Publié sous [licence MIT](LICENSE). L'audit détaillé ([AUDIT.md](AUDIT.md)) t
   l'utilise.
 - Aucune relecture humaine n'a encore été faite : l'accord juge-humain est à mesurer (`evalab review`, ou
   la page Relecture, sur 100 à 200 verdicts).
-- La sélection stratifiée partage un seul tirage aléatoire entre suites : ajouter une suite à une campagne
-  change les cas tirés dans les suites suivantes. La corriger obligerait à réenregistrer les cassettes de la
-  barrière.
 - Le palier gratuit de Gemini limite le nombre d'appels par jour : les campagnes et la barrière utilisent un juge
   local (qwen3:8b).

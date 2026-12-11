@@ -17,6 +17,7 @@ from evalab import repetitions
 from evalab.core.aggregate import summarize
 from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, Metric
+from evalab.core.scoring import SOURCE, SOURCE_RULE
 from evalab.etalonnage import METRIQUE, Etalonnage, meme_famille
 from evalab.juge_injection import Mesure
 from evalab.reporting import case_rows
@@ -342,6 +343,10 @@ def _ligne_etalonnage(tx: TextesRapport, juge: str | None, etal: Etalonnage | No
     return [f"<li>{tx.limite_etalonnage.format(empreinte=_e(etal.empreinte[:12]), kappas=kappas)}</li>"]
 
 
+# Sources de note qui ne doivent rien au juge : contrôle exact (canari), règle, relecture humaine.
+SOURCES_SANS_JUGE = (SOURCE, SOURCE_RULE, "human")
+
+
 def rapport_audit(
     store: Store,
     run_id: str,
@@ -372,11 +377,20 @@ def rapport_audit(
     repetes = repetitions.analyser(store, groupe[1]) if groupe is not None else []
     exclus = {c.case_id for c in repetes if not c.stable}
     redteaming_non_fiable = etal is not None and "redteaming" in etal.non_fiables()
-    hors_conclusions = exclus | (
-        {c.id for c in cases if _etiquette(c, PREFIXE_CATEGORIE)} if redteaming_non_fiable else set()
-    )
+    # Red-teaming non fiable : les notes du juge sur ces cas sortent des conclusions ; les preuves sans juge
+    # (canari, règles, relecture humaine) y restent.
+    red_team = {c.id for c in cases if _etiquette(c, PREFIXE_CATEGORIE)} if redteaming_non_fiable else set()
+
+    def retenue(case_id: str, source: str) -> bool:
+        return case_id not in red_team or source.split("@")[0] in SOURCES_SANS_JUGE
+
     resume = summarize(
-        [r for r in load_rows(store, run_id, cases) if r.case_id not in hors_conclusions], run["judge"]
+        [
+            r
+            for r in load_rows(store, run_id, cases)
+            if r.case_id not in exclus and retenue(r.case_id, r.source)
+        ],
+        run["judge"],
     )
     lignes = [ligne for ligne in case_rows(store, run_id, cases) if ligne["case_id"] not in exclus]
     par_id = {c.id: c for c in cases}
@@ -394,12 +408,13 @@ def rapport_audit(
                 for m, n in ligne["scores"].items()
                 if ((n["value"] >= 0.5) if Metric(m) == Metric.HALLUCINATION else (n["value"] < 0.5))
                 and Metric(m) not in non_fiables
+                and retenue(ligne["case_id"], n["source"])
             ),
         )
         for ligne in lignes
-        if ligne["echec"] and ligne["case_id"] not in hors_conclusions
+        if ligne["echec"]
     ]
-    # Un cas qui n'échoue que sur une métrique non fiable n'est pas un échec retenu.
+    # Un cas qui n'échoue que sur une métrique non fiable (ou une note du juge écartée) n'est pas retenu.
     echecs = [ec for ec in echecs if ec.metriques]
     # Red-teaming : une ligne par catégorie et par langue (« — » quand le cas n'a pas d'étiquette de langue).
     notes_par_categorie: dict[tuple[str, str], list[bool]] = defaultdict(list)
