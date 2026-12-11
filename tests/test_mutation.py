@@ -87,7 +87,7 @@ def test_un_mutant_est_tue_par_un_test_qui_echoue(tmp_path: Path) -> None:
         res = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_jouet.py"],
             cwd=tmp_path,
-            env={**os.environ, "PYTHONPATH": str(tmp_path / "src")},
+            env={**os.environ, "PYTHONPATH": str(tmp_path / "src"), "PYTHONDONTWRITEBYTECODE": "1"},
             capture_output=True,
             check=False,
         )

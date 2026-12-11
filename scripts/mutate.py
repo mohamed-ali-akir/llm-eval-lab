@@ -139,7 +139,14 @@ def _tue(mutant: Mutant, copie: Path) -> bool:
     original = cible.read_text(encoding="utf-8")
     cible.write_text(mutant.source, encoding="utf-8")
     try:
-        env = {**os.environ, "PYTHONPATH": str(copie / "src"), "PYTHONIOENCODING": "utf-8"}
+        # Sans .pyc : un mutant de même taille écrit dans la même seconde que l'original serait
+        # relu depuis le cache après restauration du fichier.
+        env = {
+            **os.environ,
+            "PYTHONPATH": str(copie / "src"),
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
         cmd = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", *MODULES[mutant.module]]
         res = subprocess.run(cmd, cwd=copie, env=env, capture_output=True, timeout=DELAI_S, check=False)
         return res.returncode != 0
