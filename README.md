@@ -33,6 +33,11 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
   2 (impossible de conclure : appel en erreur, juge différent, cassette absente). Elle tourne dans la CI,
   sans clé, grâce aux réponses enregistrées.
+- **Contre-audit** : après correction, le client rejoue la même barrière sur son chatbot, dans sa mission :
+  `evalab -m <client> gate --target http:<nom> --suite <jeu> --reference <nom> --rapport avant-apres.md`
+  (`--update-baseline` à l'audit pour écrire la référence dans la mission). Mêmes codes 0, 1, 2 ; le rapport
+  Markdown liste les métriques avant/après et tous les cas corrigés ou dégradés. Mode de preuve : simulé,
+  `tests/test_contre_audit.py` (chatbot HTTP simulé, référence de mission).
 - **Observabilité** : chaque appel laisse une trace (latence, jetons, coût, cache, erreur) ; le tableau de
   bord en tire p50, p95 et taux d'erreur par modèle.
 
