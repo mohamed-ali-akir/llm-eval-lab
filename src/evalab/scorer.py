@@ -1,6 +1,7 @@
 """Note une campagne : contrôles exacts, puis LLM juge (optionnel). Rejouable avec un autre juge."""
 
 import json
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, ResultStatus, Score
 from evalab.core.scoring import SOURCE, SOURCE_RULE, exact_scores, rivals_by_case
 from evalab.providers.base import ChatProvider, ChatRequest
+from evalab.providers.retry import QuotaEpuise
 from evalab.runner import traced_call
 from evalab.store.db import Store
 
@@ -33,11 +35,15 @@ class Judge:
         return judge_id(self.spec, self.examples, self.blind, self.langue)
 
 
+QUOTA = "quota"
+
+
 @dataclass
 class ScoringReport:
     judged: int = 0
     judge_errors: int = 0
     sautes: int = 0  # cas non notés : plafond de coût atteint
+    quota: int = 0  # cas non notés : quota du juge épuisé (la notation s'arrête, code 3)
 
 
 def ask_judge(
@@ -143,9 +149,13 @@ def score_run(
         store.set_judge(run_id, judge.id)
     kind = "judge" if official else "calibration"
 
-    def one(r: dict[str, str]) -> bool | None:
+    quota = threading.Event()
+
+    def one(r: dict[str, str]) -> bool | str | None:
         if arret is not None and arret():
             return None
+        if quota.is_set():
+            return QUOTA
         case = par_id[r["case_id"]]
         try:
             image = (
@@ -156,6 +166,10 @@ def score_run(
             judge_case(
                 store, run_id, judge, case, r["response"] or "", image, kind, _transcription(r["meta"])
             )
+        # Quota épuisé : inutile d'insister sur les cas suivants, la notation s'arrête.
+        except QuotaEpuise:
+            quota.set()
+            return QUOTA
         # Erreur réseau, JSON illisible, image absente : un cas perdu, pas toute la notation.
         except Exception:
             return False
@@ -165,6 +179,8 @@ def score_run(
         for i, ok in enumerate(pool.map(one, resultats), start=1):
             if ok is None:
                 report.sautes += 1
+            elif isinstance(ok, str):
+                report.quota += 1
             else:
                 report.judged += ok
                 report.judge_errors += not ok

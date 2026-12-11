@@ -5,6 +5,7 @@ configuration, on lance la cible et le juge (à travers le cache), et on lit ou 
 """
 
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -168,6 +169,12 @@ def run_suite(
     with store.closing_on_error(run_id):
         rivals = rivals_by_case(dataset_store.load(cfg.dataset))
         rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency, rivals=rivals)
+    if rapport.quota:
+        store.finish_run(run_id, "interrupted")
+        raise GateQuota(
+            f"quota du juge épuisé : {rapport.quota} cas sur {len(cases)} non notés ; la barrière ne "
+            "compare ni n'écrit de référence sur une notation incomplète. Relance-la une fois le quota rétabli."
+        )
     store.finish_run(run_id)
     manquantes = store.query(
         "SELECT DISTINCT kind, provider, model FROM spans WHERE run_id=? AND status='error' AND error LIKE ?",
@@ -200,6 +207,13 @@ def run_suite(
 
 
 def baseline_path(cfg: Config, name: str) -> Path:
+    """La référence reste dans le dossier des références (celui de la mission en mode --mission) :
+    son nom est un nom de fichier, jamais un chemin."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) or ".." in name:
+        raise GateSetupError(
+            f"nom de référence refusé : « {name} » (lettres, chiffres, « _ », « - » et « . » seulement, "
+            "sans dossier) ; la référence est toujours écrite dans le dossier des références"
+        )
     return cfg.dossier_baselines / f"{name}.json"
 
 

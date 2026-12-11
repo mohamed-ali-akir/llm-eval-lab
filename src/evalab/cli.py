@@ -192,6 +192,8 @@ def dataset_import(
                         "reference": pseudo(c.reference),
                         "context": pseudo(c.context),
                         "turns": [pseudo.texte(t) for t in c.turns],
+                        "interdit": [pseudo.texte(i) for i in c.interdit],
+                        "canari": pseudo(c.canari),
                     }
                 )
                 for c in cases
@@ -588,6 +590,14 @@ def _score(
         print(f"  juge : {rep.judged} cas notés, {rep.judge_errors} erreurs")
     if rep.sautes:
         print(f"  {rep.sautes} cas non notés : plafond de coût atteint (--max-cost)")
+    if rep.quota:
+        store.finish_run(run_id, "interrupted")
+        print(
+            f"ARRÊT : quota du juge épuisé ; {rep.quota} cas non notés. Attendre le rétablissement du quota, "
+            f"puis evalab resume {run_id}."
+        )
+        store.close()
+        raise typer.Exit(CODE_QUOTA)
     return rep.judge_errors
 
 

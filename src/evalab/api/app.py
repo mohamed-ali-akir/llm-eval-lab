@@ -4,6 +4,7 @@ import contextlib
 import hmac
 import json
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -392,6 +393,14 @@ def create_app(cfg: Config) -> FastAPI:
 
     gate = GateConfig.from_raw(cfg.raw)
 
+    def _jeu_de_reference(nom: str) -> Path:
+        """Jeu de la référence : celui de la mission (ou datasets/<nom>), sinon le jeu configuré."""
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", nom) and ".." not in nom:
+            for racine in (cfg.dossier_jeux, cfg.root / "datasets"):
+                if (racine / nom / "cases.jsonl").is_file():
+                    return racine / nom
+        return cfg.dataset
+
     def reference() -> dict[str, Any]:
         try:
             return load_baseline(baseline_path(cfg, gate.baseline))
@@ -431,7 +440,10 @@ def create_app(cfg: Config) -> FastAPI:
             if ref == "reference":
                 doc = reference()
                 ref_doc = doc
-                empreinte = dataset_store.dataset_hash(cfg.dataset)
+                jeu_ref = _jeu_de_reference(doc["dataset"]["name"])
+                empreinte = dataset_store.dataset_hash(jeu_ref)
+                if ref == a:
+                    cases_compare = dataset_store.load(jeu_ref)
                 if doc["dataset"]["hash"] != empreinte:
                     raise HTTPException(
                         409,
