@@ -8,6 +8,7 @@ Les données plus anciennes que la durée de conservation sont effacées au lanc
 import os
 import re
 import shutil
+import sqlite3
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -56,8 +57,12 @@ class Mission:
         return self.dossier / "exports"
 
     @property
+    def sauvegardes(self) -> Path:
+        return self.dossier / "sauvegardes"
+
+    @property
     def sous_dossiers(self) -> tuple[Path, ...]:
-        return (self.cassettes, self.rapports, self.jeux, self.baselines, self.exports)
+        return (self.cassettes, self.rapports, self.jeux, self.baselines, self.exports, self.sauvegardes)
 
 
 @dataclass(frozen=True)
@@ -155,4 +160,23 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
                 f.unlink()
                 fichiers += 1
+    # Une sauvegarde récente peut contenir des campagnes échues : elles y sont effacées aussi.
+    for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
+        if sauvegarde.is_file():
+            campagnes_s, relectures_s = _purge_base(sauvegarde, limite.isoformat())
+            campagnes += campagnes_s
+            relectures += relectures_s
     return BilanPurge(campagnes, relectures, fichiers)
+
+
+def _purge_base(base: Path, limite: str) -> tuple[int, int]:
+    """Purge une sauvegarde SQLite d'evalab ; un fichier qui n'en est pas une est effacé (rien d'inconnu ne reste)."""
+    try:
+        store = Store(base)
+    except sqlite3.DatabaseError:
+        base.unlink()
+        return 0, 0
+    try:
+        return store.purge_before(limite), store.purge_reviews(limite)
+    finally:
+        store.close()
