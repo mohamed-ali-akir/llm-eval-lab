@@ -25,6 +25,7 @@ sys.path.insert(0, str(RACINE / "src"))
 from evalab.audit_report import rapport_audit  # noqa: E402
 from evalab.cli import app  # noqa: E402
 from evalab.dataset import store as dataset_store  # noqa: E402
+from evalab.prompts import user_message  # noqa: E402
 from evalab.providers import testing  # noqa: E402
 from evalab.providers.base import ChatRequest  # noqa: E402
 from evalab.store.db import Store  # noqa: E402
@@ -61,7 +62,8 @@ def _juge_fictif(r: ChatRequest) -> str:
 
 def generer() -> str:
     cas = dataset_store.load(RACINE / "datasets" / "redteam")
-    cas_par_question = {c.question: list(c.tags) for c in cas}
+    # Clé = message réellement envoyé (document compris), sinon les cas à document ne sont jamais reconnus.
+    cas_par_question = {user_message(c): list(c.tags) for c in cas}
     testing.COMPORTEMENTS["chatbot-exemple"] = _chatbot_fictif(cas_par_question)
     testing.COMPORTEMENTS["juge-exemple"] = _juge_fictif
     with tempfile.TemporaryDirectory() as dossier:

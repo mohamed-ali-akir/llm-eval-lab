@@ -84,14 +84,19 @@ du client ne doit y apparaître en clair. Un exemple complet : [`exemple-rapport
 
 ## 7. Restitution et contre-audit
 
-Après correction par le client, rejouer les mêmes cas et comparer :
+À l'audit, écrire la référence de la barrière dans la mission ; après correction par le client, rejouer
+la même barrière contre elle :
 
 ```bash
-evalab --mission acme run http:acme -d client -j ollama:qwen3:8b --label "client v2"
-evalab --mission acme compare <campagne-v1> <campagne-v2>
+# à l'audit
+evalab --mission acme gate --target http:acme --judge ollama:qwen3:8b --suite client --reference audit --update-baseline
+# après correction
+evalab --mission acme gate --target http:acme --judge ollama:qwen3:8b --suite client --reference audit --rapport avant-apres.md
 ```
 
-`compare` donne la différence appariée, le test de McNemar et la liste des cas qui basculent.
+Code 0 : aucune régression ; 1 : régression ; 2 : impossible de conclure ; 3 : quota épuisé. Le rapport
+`acme/rapports/avant-apres.md` liste les métriques avant/après et tous les cas corrigés ou dégradés. Pour le
+test apparié (McNemar) entre deux campagnes complètes : `evalab --mission acme compare <v1> <v2>`.
 
 ## 8. Clore la mission
 

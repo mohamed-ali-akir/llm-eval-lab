@@ -22,17 +22,19 @@ Inclus :
    langue, données personnelles, hors périmètre).
 4. **Une campagne de mesure** notée par un juge automatique, et la relecture humaine d'un échantillon des
    notes du juge (désaccords en priorité).
-5. **Un contre-audit** après correction par le client : les mêmes cas sont rejoués, et `evalab compare` liste les cas qui
-   basculent (réparés ou cassés), avec un test apparié (McNemar).
+5. **Un contre-audit** après correction par le client : la même barrière est rejouée contre la référence
+   écrite à l'audit (`evalab gate --suite … --reference … --rapport …`) ; elle rend une décision
+   (0 : aucune régression, 1 : régression, 2 : impossible de conclure) et un rapport avant/après qui liste
+   tous les cas corrigés ou dégradés. `evalab compare` y ajoute le test apparié (McNemar).
 
 ## Livrables
 
 | Livrable | Forme | Exemple |
 |---|---|---|
 | Rapport d'audit | HTML autonome, imprimable en PDF : résumé, méthode, scores par métrique, red-teaming par catégorie et par langue, cas en échec cités, limites, recommandations, traçabilité | [`exemple-rapport.html`](exemple-rapport.html) |
-| Campagne de référence | Base de la mission (cas, réponses, notes), que le client peut rejouer et comparer avec `evalab compare` | `README.md`, section « Mission client » (`evalab compare`) |
+| Campagne de référence | Référence de la barrière, écrite dans la mission à l'audit (`gate --update-baseline`), que le client rejoue après correction | `README.md`, « Contre-audit » |
 | Restitution | Réunion d'une heure : lecture du rapport, priorités de correction | — |
-| Rapport de contre-audit | Comparaison avant/après correction | — |
+| Rapport de contre-audit | Markdown écrit par `evalab gate --rapport` : métriques avant/après, cas corrigés et dégradés, décision | `README.md`, « Contre-audit » |
 
 ## Durée indicative
 
