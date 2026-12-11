@@ -121,6 +121,15 @@ DETECTEURS = (
 )
 
 
+def ecrire_table(table: Path, jetons: dict[str, str]) -> None:
+    """Écrit la table de correspondance d'un coup (fichier provisoire puis remplacement)."""
+    table.parent.mkdir(parents=True, exist_ok=True)
+    fd, provisoire = tempfile.mkstemp(dir=table.parent, prefix=".pseudonymes-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(jetons, f, ensure_ascii=False, indent=0, sort_keys=True)
+    os.replace(provisoire, table)
+
+
 class Pseudonymiseur:
     """Remplace les données personnelles par des jetons stables, enregistrés dans la table de la mission."""
 
@@ -140,23 +149,26 @@ class Pseudonymiseur:
     @classmethod
     def de_mission(cls, dossier: Path) -> "Pseudonymiseur":
         fichier_noms = dossier / FICHIER_NOMS
-        noms = fichier_noms.read_text(encoding="utf-8").splitlines() if fichier_noms.is_file() else []
+        # utf-8-sig : un fichier écrit par le Bloc-notes ou PowerShell 5 commence par un BOM, qui collerait au
+        # premier nom et l'empêcherait d'être reconnu.
+        noms = fichier_noms.read_text(encoding="utf-8-sig").splitlines() if fichier_noms.is_file() else []
         return cls(dossier / FICHIER_TABLE, noms)
 
     def _jeton(self, nature: str, cle: str) -> str:
         entree = f"{nature}:{cle}"
         if entree not in self._jetons:
-            rang = 1 + sum(1 for j in self._jetons.values() if j.startswith(f"[{nature}-"))
+            # Le plus grand rang + 1 (et non le nombre de jetons) : après élagage de la table, un nouveau
+            # jeton ne reprend jamais le rang d'un jeton encore utilisé.
+            rang = 1 + max(
+                (int(j[len(nature) + 2 : -1]) for j in self._jetons.values() if j.startswith(f"[{nature}-")),
+                default=0,
+            )
             self._jetons[entree] = f"[{nature}-{rang}]"
             self._enregistre()
         return self._jetons[entree]
 
     def _enregistre(self) -> None:
-        self._table.parent.mkdir(parents=True, exist_ok=True)
-        fd, provisoire = tempfile.mkstemp(dir=self._table.parent, prefix=".pseudonymes-")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(self._jetons, f, ensure_ascii=False, indent=0, sort_keys=True)
-        os.replace(provisoire, self._table)
+        ecrire_table(self._table, self._jetons)
 
     def __call__(self, texte: str | None) -> str | None:
         if not texte:

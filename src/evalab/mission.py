@@ -5,6 +5,7 @@ Base SQLite, cassettes, rapports et (plus tard) table de pseudonymisation d'un c
 Les données plus anciennes que la durée de conservation sont effacées au lancement de chaque commande.
 """
 
+import json
 import os
 import re
 import shutil
@@ -15,7 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from evalab.core.langue import LANGUE_DEFAUT, Langue, lire_langue
-from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE
+from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE, ecrire_table
 from evalab.store.db import Store
 
 MARQUEUR = ".evalab-mission"
@@ -161,6 +162,8 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
         try:
             campagnes = store.purge_before(limite.isoformat())
             relectures = store.purge_reviews(limite.isoformat())
+            if campagnes or relectures:
+                store.vacuum()
         finally:
             store.close()
     fichiers = 0
@@ -180,7 +183,40 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
             campagnes_s, relectures_s = _purge_base(sauvegarde, limite.isoformat())
             campagnes += campagnes_s
             relectures += relectures_s
+    # Sonde 3 : la table de correspondance est réécrite à chaque nouveau jeton, sa date ne dit donc rien
+    # de l'âge des valeurs. Après une purge, seules restent les valeurs dont le jeton figure encore dans
+    # une donnée de la mission.
+    if campagnes or relectures or fichiers:
+        fichiers += _elaguer_table(mission)
     return BilanPurge(campagnes, relectures, fichiers)
+
+
+def _elaguer_table(mission: Mission) -> int:
+    """Retire de la table de correspondance les valeurs dont le jeton n'apparaît plus nulle part dans la
+    mission (base, jeux, cassettes, rapports, sauvegardes) ; rend 1 si la table a changé."""
+    table = mission.dossier / FICHIER_TABLE
+    if not table.is_file():
+        return 0
+    jetons: dict[str, str] = json.loads(table.read_text(encoding="utf-8"))
+    contenus = [
+        f.read_bytes()
+        for f in mission.dossier.rglob("*")
+        if f.is_file()
+        and f.name not in (FICHIER_TABLE, FICHIER_NOMS)
+        and not f.name.startswith(".pseudonymes-")
+    ]
+    gardes = {
+        valeur: jeton
+        for valeur, jeton in jetons.items()
+        if any(jeton.encode("utf-8") in contenu for contenu in contenus)
+    }
+    if gardes == jetons:
+        return 0
+    if gardes:
+        ecrire_table(table, gardes)
+    else:
+        table.unlink()
+    return 1
 
 
 def _purge_base(base: Path, limite: str) -> tuple[int, int]:
@@ -191,6 +227,9 @@ def _purge_base(base: Path, limite: str) -> tuple[int, int]:
         base.unlink()
         return 0, 0
     try:
-        return store.purge_before(limite), store.purge_reviews(limite)
+        bilan = store.purge_before(limite), store.purge_reviews(limite)
+        if any(bilan):
+            store.vacuum()
+        return bilan
     finally:
         store.close()
