@@ -232,6 +232,7 @@ class Store:
             c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA foreign_keys = ON")
+            c.execute("PRAGMA secure_delete = ON")  # une ligne effacée est écrasée, pas seulement délistée
             c.execute("PRAGMA journal_mode = WAL")
             self._local.conn = c
             with self._toutes_lock:
@@ -328,9 +329,11 @@ class Store:
             return cur.rowcount
 
     def vacuum(self) -> None:
-        """Compacte le fichier SQLite après une purge (hors transaction)."""
+        """Compacte le fichier SQLite après une purge (hors transaction), puis vide le journal WAL : aucune
+        page qui contenait une donnée effacée ne reste dans la base ni dans son journal."""
         with self._write_lock:
             self.conn.execute("VACUUM")
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:

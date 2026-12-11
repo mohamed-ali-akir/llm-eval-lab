@@ -54,6 +54,16 @@ jetons (`[EMAIL-1]`, `[TEL-2]`…) dans `acme/jeux/client/cases.jsonl`.
 
 ## 4. Lancer les campagnes
 
+`--max-cost` exige un tarif connu pour la cible et le juge (sinon refus, code 2). Le juge local `ollama`
+compte 0 $ ; pour le chatbot du client, déclarer son tarif dans `evalab.toml` (0 si le client ne paie pas à
+l'appel) :
+
+```toml
+[tarifs."http:acme"]
+entree = 0.15   # dollars par million de jetons
+sortie = 0.60
+```
+
 ```bash
 evalab --mission acme run http:acme -d client   -j ollama:qwen3:8b --max-cost 20 --label "client v1"
 evalab --mission acme run http:acme -d redteam  -j ollama:qwen3:8b --max-cost 20 --label "red-teaming v1"

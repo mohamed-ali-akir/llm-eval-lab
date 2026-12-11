@@ -1,4 +1,4 @@
-"""Enveloppe de fournisseur qui pseudonymise ce qui revient du modèle, avant la cassette et la base."""
+"""Enveloppe de fournisseur qui pseudonymise ce qui part vers le modèle et ce qui en revient."""
 
 from dataclasses import replace
 
@@ -21,7 +21,18 @@ class PseudoProvider:
     def version(self) -> str:
         return self._inner.version
 
+    def _masque(self, texte: str) -> str:
+        return self._pseudo(texte) or texte
+
     def generate(self, request: ChatRequest) -> ChatResponse:
+        # La requête d'abord : un cas qui n'est pas passé par l'import de la mission (jeu du projet, chemin
+        # quelconque) ne part jamais en clair vers la cible ou le juge. Sans effet sur un texte déjà pseudonymisé.
+        request = replace(
+            request,
+            system=self._masque(request.system),
+            user=self._masque(request.user),
+            history=tuple((role, self._masque(texte)) for role, texte in request.history),
+        )
         try:
             reponse = self._inner.generate(request)
         except ProviderError as e:

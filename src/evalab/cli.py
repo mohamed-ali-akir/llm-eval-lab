@@ -283,6 +283,18 @@ def run(
                 f"ATTENTION : juge et cible de la même famille ({commune}) ; un juge tend à favoriser "
                 "les réponses de sa famille. Préférer un juge d'une autre famille."
             )
+    if max_cost is not None:
+        # Un tarif inconnu compterait 0 $ : le plafond ne se déclencherait jamais. Mieux vaut refuser.
+        tarifs = estimation.table_tarifs(cfg.raw)
+        sans_tarif = [s for s in [*cibles, judge] if s and estimation.tarif_de(s, tarifs) is None]
+        if sans_tarif:
+            print(
+                f"ERREUR : --max-cost ne peut pas chiffrer la dépense de {', '.join(sans_tarif)} (tarif "
+                "inconnu, compté 0 $). Déclare son tarif dans evalab.toml, par exemple "
+                f'[tarifs."{sans_tarif[0]}"] entree = … sortie = … (dollars par million de jetons ; 0 si '
+                "l'appel n'est pas facturé), ou lance sans --max-cost."
+            )
+            raise typer.Exit(2)
     if dry_run:
         for spec in cibles:
             postes = estimation.estimer(cases, system.text, spec, judge, max_tokens, concurrency, cfg.raw)

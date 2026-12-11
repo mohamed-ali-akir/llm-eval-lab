@@ -131,8 +131,9 @@ les jetons estimés (4 caractères par jeton, 250 jetons par réponse, l'histori
 le coût et la durée. Les tarifs se règlent dans `evalab.toml` (`[tarifs."openai:gpt-4o-mini"]` avec
 `entree` et `sortie` en dollars par million de jetons ; prix indicatifs de Gemini fournis ; `ollama` et
 `mock` à 0), la latence par appel dans `[latence_s]` (3 s par défaut) ; un tarif inconnu est signalé.
-`--max-cost <dollars>` vérifie la dépense avant chaque cas (coût rapporté par le fournisseur, ou jetons ×
-tarif s'il est plus élevé) : au plafond, les cas restants ne sont pas joués, la notation n'est pas lancée,
+`--max-cost <dollars>` exige un tarif connu pour la cible et le juge (sinon refus, code 2 : une dépense
+non chiffrée compterait 0 $ et le plafond ne protégerait de rien), puis vérifie la dépense avant chaque cas
+(coût rapporté par le fournisseur, ou jetons × tarif s'il est plus élevé) : au plafond, les cas restants ne sont pas joués, la notation n'est pas lancée,
 la campagne est marquée interrompue (code 1) et `evalab resume` la finit. Limite : avec `-c N`, jusqu'à
 N − 1 appels déjà partis peuvent dépasser le plafond. Mode de preuve : simulé (`tests/test_estimation.py`).
 
