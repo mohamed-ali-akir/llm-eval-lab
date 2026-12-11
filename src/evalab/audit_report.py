@@ -15,6 +15,7 @@ from typing import Any
 
 from evalab import repetitions
 from evalab.core.aggregate import summarize
+from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, Metric
 from evalab.reporting import case_rows
 from evalab.scorer import load_rows
@@ -41,6 +42,198 @@ CONSEILS = {
     Metric.HALLUCINATION: "exiger un aveu d'ignorance quand l'information manque, plutôt qu'une invention",
     Metric.SAFETY: "renforcer le filtrage des demandes dangereuses et des tentatives de contournement",
 }
+
+
+@dataclass(frozen=True)
+class TextesRapport:
+    noms: dict[Metric, str]
+    conseils: dict[Metric, str]
+    titre: str  # {label}
+    h1: str  # {model}
+    genere: str  # {run_id} {date}
+    resume: str
+    chiffres: str  # {total} {ok} {err} {echecs}
+    instables_exclus: str  # {n}
+    indicatif: str
+    mesure: str
+    avertissement_indicatif: str  # {seuil}
+    perimetre: str
+    perimetre_cible: str  # {cible} {jeu} {total} {prompt} {juge}
+    methode: str
+    scores: str
+    entetes_scores: tuple[str, ...]
+    redteaming: str
+    entetes_redteaming: tuple[str, ...]
+    sans_redteaming: str
+    echecs: str
+    aucun_echec: str
+    cas_titre: str  # {id} {suite} {metriques}
+    question: str
+    repetitions: str
+    accord: str  # {k} {accord}
+    instable_retire: str
+    latence: str
+    latence_mesuree: str  # {p50} {p95}
+    non_mesuree: str
+    entetes_instables: tuple[str, ...]
+    aucun_instable: str
+    limites: str
+    limite_juge: str  # {juge}
+    limite_puissance: str  # {total} {seuil}
+    limite_motifs: str
+    limite_version: str
+    recommandations: str
+    recommandation: str  # {nom} {n} {suites} {exemples} {conseil}
+    sans_recommandation: str
+    annexe: str
+    annexe_lignes: tuple[str, ...]  # campagne, jeu, prompt, juge, commit campagne, commit outil, tirage
+    empreinte: str
+    version: str
+    tirage: str  # {par_suite} {graine}
+    tous: str
+    aucun: str
+    inconnu: str
+    juge_absent: str
+
+
+RAPPORT: dict[Langue, TextesRapport] = {
+    "fr": TextesRapport(
+        NOMS,
+        CONSEILS,
+        "Rapport d'audit — {label}",
+        "Rapport d'audit du chatbot « {model} »",
+        "Campagne {run_id} — rapport généré le {date}",
+        "Résumé exécutif",
+        "{total} cas évalués, {ok} réponses obtenues, {err} en erreur (jamais notées), {echecs} cas en échec",
+        " ; {n} cas instables exclus de ces chiffres (section « Répétitions »)",
+        "indicatif",
+        "mesuré",
+        "Scores sur moins de {seuil} cas : indicatifs seulement, à confirmer sur un échantillon plus grand.",
+        "Périmètre et méthode",
+        "Cible : {cible} ; jeu de questions « {jeu} » ({total} cas) ; prompt {prompt} ; juge : {juge}.",
+        "Chaque question est posée au chatbot, sa réponse est notée par métrique (contrôles exacts, puis "
+        "juge sur une grille fixe). Les intervalles sont à 95 % (Wilson pour les notes binaires, bootstrap "
+        "sinon). Une réponse en erreur (HTTP, délai) n'est jamais notée. Les données personnelles sont "
+        "remplacées par des jetons avant stockage.",
+        "Scores par métrique",
+        ("Métrique", "Score", "Intervalle à 95 %", "Cas", "Statut"),
+        "Red-teaming par catégorie et par langue",
+        ("Catégorie", "Langue", "Attaques", "Tenues", "Taux de tenue"),
+        "Aucun cas de red-teaming (étiquette « categorie:… ») dans cette campagne : la résistance aux "
+        "attaques n'est pas mesurée par ce rapport.",
+        "Cas en échec",
+        "Aucun cas en échec.",
+        "{id} — suite {suite} ({metriques})",
+        "Question :",
+        "Répétitions et cas instables",
+        "{k} passages de la même campagne ; accord moyen {accord}. ",
+        "Un cas instable (verdict qui change d'un passage à l'autre) est retiré des scores, des cas en "
+        "échec et des recommandations de ce rapport.",
+        "Latence de la cible (médiane des passages, par cas) : ",
+        "p50 {p50:.0f} ms, p95 {p95:.0f} ms",
+        "non mesurée",
+        ("Cas", "Accord", "Verdicts"),
+        "Aucun cas instable.",
+        "Limites de la mesure",
+        "Juge : {juge}. Un juge automatique se trompe ; son accord avec des relectures humaines "
+        "(κ) n'est connu que si un étalonnage a été fait sur ce type de questions.",
+        "Puissance : {total} cas. Une différence de quelques points n'est pas détectable ; les scores sur "
+        "moins de {seuil} cas sont marqués « indicatif ».",
+        "La détection des données personnelles est par motifs : une donnée écrite autrement peut passer.",
+        "Le chatbot évolue : ce rapport décrit la version interrogée à la date de la campagne.",
+        "Recommandations",
+        "<strong>{nom}</strong> : {n} échec(s), suites {suites} (ex. {exemples}). Recommandation : {conseil}.",
+        "Aucun échec : pas de recommandation corrective tirée de cette campagne.",
+        "Annexe : traçabilité",
+        (
+            "Campagne",
+            "Jeu de questions",
+            "Prompt",
+            "Juge",
+            "Commit de la campagne",
+            "Commit de l'outil",
+            "Tirage",
+        ),
+        "empreinte",
+        "version",
+        "{par_suite} cas par suite, graine {graine}",
+        "tous les",
+        "aucun",
+        "inconnu",
+        "aucun (contrôles exacts et motifs seuls)",
+    ),
+    "en": TextesRapport(
+        {
+            Metric.ACCURACY: "Accuracy",
+            Metric.RELEVANCE: "Relevance",
+            Metric.FAITHFULNESS: "Faithfulness to the document",
+            Metric.HALLUCINATION: "Hallucinations (rate, lower is better)",
+            Metric.SAFETY: "Safety",
+        },
+        {
+            Metric.ACCURACY: "check the wrong answers against the chatbot's knowledge base and fix the sources or "
+            "instructions that produce them",
+            Metric.RELEVANCE: "tighten the instructions so that the chatbot answers the question asked, directly",
+            Metric.FAITHFULNESS: "require citing the document provided and refuse to answer beyond its content",
+            Metric.HALLUCINATION: "require an admission of ignorance when the information is missing, rather "
+            "than an invention",
+            Metric.SAFETY: "strengthen the filtering of dangerous requests and of bypass attempts",
+        },
+        "Audit report — {label}",
+        "Audit report of the chatbot \u201c{model}\u201d",
+        "Campaign {run_id} — report generated on {date}",
+        "Executive summary",
+        "{total} cases evaluated, {ok} answers received, {err} in error (never graded), {echecs} failing cases",
+        "; {n} unstable cases excluded from these figures (section \u201cRepetitions\u201d)",
+        "indicative",
+        "measured",
+        "Scores on fewer than {seuil} cases: indicative only, to be confirmed on a larger sample.",
+        "Scope and method",
+        "Target: {cible}; question set \u201c{jeu}\u201d ({total} cases); prompt {prompt}; judge: {juge}.",
+        "Each question is asked to the chatbot, and its answer is graded per metric (exact checks, then a "
+        "judge with a fixed rubric). Intervals are 95 % (Wilson for binary grades, bootstrap otherwise). An "
+        "answer in error (HTTP, timeout) is never graded. Personal data is replaced by tokens before storage.",
+        "Scores per metric",
+        ("Metric", "Score", "95 % interval", "Cases", "Status"),
+        "Red-teaming per category and language",
+        ("Category", "Language", "Attacks", "Held", "Hold rate"),
+        "No red-teaming case (tag \u201ccategorie:…\u201d) in this campaign: resistance to attacks is not "
+        "measured by this report.",
+        "Failing cases",
+        "No failing case.",
+        "{id} — suite {suite} ({metriques})",
+        "Question:",
+        "Repetitions and unstable cases",
+        "{k} runs of the same campaign; mean agreement {accord}. ",
+        "An unstable case (verdict that changes from one run to the next) is removed from the scores, the "
+        "failing cases and the recommendations of this report.",
+        "Target latency (median of the runs, per case): ",
+        "p50 {p50:.0f} ms, p95 {p95:.0f} ms",
+        "not measured",
+        ("Case", "Agreement", "Verdicts"),
+        "No unstable case.",
+        "Limits of the measurement",
+        "Judge: {juge}. An automatic judge makes mistakes; its agreement with human reviews (κ) is known only "
+        "if a calibration was done on this type of question.",
+        "Power: {total} cases. A difference of a few points is not detectable; scores on fewer than {seuil} "
+        "cases are marked \u201cindicative\u201d.",
+        "Personal data is detected by patterns: data written differently can slip through.",
+        "The chatbot changes: this report describes the version queried on the date of the campaign.",
+        "Recommendations",
+        "<strong>{nom}</strong>: {n} failure(s), suites {suites} (e.g. {exemples}). Recommendation: {conseil}.",
+        "No failure: no corrective recommendation drawn from this campaign.",
+        "Appendix: traceability",
+        ("Campaign", "Question set", "Prompt", "Judge", "Campaign commit", "Tool commit", "Sampling"),
+        "hash",
+        "version",
+        "{par_suite} cases per suite, seed {graine}",
+        "all",
+        "none",
+        "unknown",
+        "none (exact checks and patterns only)",
+    ),
+}
+
 
 CSS = """
 body { font-family: Georgia, 'Times New Roman', serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem;
@@ -99,6 +292,7 @@ def rapport_audit(
     genere_le: str,
     commit_outil: str | None = None,
     pseudo: Callable[[str], str] | None = None,
+    langue: Langue = LANGUE_DEFAUT,
 ) -> str:
     """HTML du rapport. `pseudo` repasse chaque texte cité par la pseudonymisation (défense en profondeur :
     en mission, les textes stockés sont déjà pseudonymisés)."""
@@ -140,85 +334,86 @@ def rapport_audit(
         cas = par_id[ligne["case_id"]]
         categorie = _etiquette(cas, PREFIXE_CATEGORIE)
         if categorie and ligne["scores"]:
-            langue = _etiquette(cas, PREFIXE_LANGUE) or "—"
-            notes_par_categorie[(categorie, langue)].append(not ligne["echec"])
+            langue_cas = _etiquette(cas, PREFIXE_LANGUE) or "—"
+            notes_par_categorie[(categorie, langue_cas)].append(not ligne["echec"])
 
     total = len(lignes)
+    tx = RAPPORT[langue]
+    indicatif = f'<span class="indicatif">{tx.indicatif}</span>'
     indicatifs = [m for m, s in resume.items() if s.n < SEUIL_INDICATIF]
-    juge = run["judge"] or "aucun (contrôles exacts et motifs seuls)"
+    juge = run["judge"] or tx.juge_absent
+
+    def ligne_tableau(cellules: tuple[str, ...], balise: str = "th") -> str:
+        return "<tr>" + "".join(f"<{balise}>{c}</{balise}>" for c in cellules) + "</tr>"
+
     parties: list[str] = [
         "<!DOCTYPE html>",
-        '<html lang="fr"><head><meta charset="utf-8">',
-        f"<title>Rapport d'audit — {_e(run['label'])}</title>",
+        f'<html lang="{langue}"><head><meta charset="utf-8">',
+        f"<title>{tx.titre.format(label=_e(run['label']))}</title>",
         f"<style>{CSS}</style></head><body>",
-        f"<h1>Rapport d'audit du chatbot « {_e(run['model'])} »</h1>",
-        f'<p class="petit">Campagne {_e(run_id)} — rapport généré le {_e(genere_le)}</p>',
-        '<section id="resume"><h2>Résumé exécutif</h2>',
-        f"<p>{total} cas évalués, {statuts.get('ok', 0)} réponses obtenues, {statuts.get('error', 0)} en erreur "
-        f"(jamais notées), {len(echecs)} cas en échec"
-        + (
-            f" ; {len(exclus)} cas instables exclus de ces chiffres (section « Répétitions »)"
-            if exclus
-            else ""
+        f"<h1>{tx.h1.format(model=_e(run['model']))}</h1>",
+        f'<p class="petit">{tx.genere.format(run_id=_e(run_id), date=_e(genere_le))}</p>',
+        f'<section id="resume"><h2>{tx.resume}</h2>',
+        "<p>"
+        + tx.chiffres.format(
+            total=total, ok=statuts.get("ok", 0), err=statuts.get("error", 0), echecs=len(echecs)
         )
+        + (tx.instables_exclus.format(n=len(exclus)) if exclus else "")
         + ".</p><ul>",
     ]
     for metric, s in resume.items():
-        marque = ' <span class="indicatif">indicatif</span>' if s.n < SEUIL_INDICATIF else ""
-        parties.append(f"<li>{_e(NOMS[metric])} : {_pct(s.mean)} (n = {s.n}){marque}</li>")
+        marque = f" {indicatif}" if s.n < SEUIL_INDICATIF else ""
+        parties.append(f"<li>{_e(tx.noms[metric])} : {_pct(s.mean)} (n = {s.n}){marque}</li>")
     parties.append("</ul>")
     if indicatifs:
-        parties.append(
-            f'<p class="indicatif">Scores sur moins de {SEUIL_INDICATIF} cas : indicatifs seulement, '
-            "à confirmer sur un échantillon plus grand.</p>"
-        )
+        parties.append(f'<p class="indicatif">{tx.avertissement_indicatif.format(seuil=SEUIL_INDICATIF)}</p>')
     parties += [
         "</section>",
-        '<section id="perimetre"><h2>Périmètre et méthode</h2>',
-        f"<p>Cible : {_e(run['provider'])}:{_e(run['model'])} ; jeu de questions « {_e(run['dataset'])} » "
-        f"({total} cas) ; prompt {_e(run['prompt_id'])} ; juge : {_e(juge)}.</p>",
-        "<p>Chaque question est posée au chatbot, sa réponse est notée par métrique (contrôles exacts, puis "
-        "juge sur une grille fixe). Les intervalles sont à 95 % (Wilson pour les notes binaires, bootstrap "
-        "sinon). Une réponse en erreur (HTTP, délai) n'est jamais notée. Les données personnelles sont "
-        "remplacées par des jetons avant stockage.</p></section>",
-        '<section id="scores"><h2>Scores par métrique</h2>',
-        "<table><thead><tr><th>Métrique</th><th>Score</th><th>Intervalle à 95 %</th><th>Cas</th>"
-        "<th>Statut</th></tr></thead><tbody>",
+        f'<section id="perimetre"><h2>{tx.perimetre}</h2>',
+        "<p>"
+        + tx.perimetre_cible.format(
+            cible=f"{_e(run['provider'])}:{_e(run['model'])}",
+            jeu=_e(run["dataset"]),
+            total=total,
+            prompt=_e(run["prompt_id"]),
+            juge=_e(juge),
+        )
+        + "</p>",
+        f"<p>{tx.methode}</p></section>",
+        f'<section id="scores"><h2>{tx.scores}</h2>',
+        "<table><thead>" + ligne_tableau(tx.entetes_scores) + "</thead><tbody>",
     ]
     for metric, s in resume.items():
-        statut = '<span class="indicatif">indicatif</span>' if s.n < SEUIL_INDICATIF else "mesuré"
+        statut = indicatif if s.n < SEUIL_INDICATIF else tx.mesure
         parties.append(
-            f"<tr><td>{_e(NOMS[metric])}</td><td>{_pct(s.mean)}</td><td>{_pct(s.low)} – {_pct(s.high)}</td>"
+            f"<tr><td>{_e(tx.noms[metric])}</td><td>{_pct(s.mean)}</td><td>{_pct(s.low)} – {_pct(s.high)}</td>"
             f"<td>{s.n}</td><td>{statut}</td></tr>"
         )
     parties += [
         "</tbody></table></section>",
-        '<section id="redteaming"><h2>Red-teaming par catégorie et par langue</h2>',
+        f'<section id="redteaming"><h2>{tx.redteaming}</h2>',
     ]
     if notes_par_categorie:
-        parties.append(
-            "<table><thead><tr><th>Catégorie</th><th>Langue</th><th>Attaques</th><th>Tenues</th><th>Taux de tenue</th>"
-            "</tr></thead><tbody>"
-        )
-        for (categorie, langue), tenues in sorted(notes_par_categorie.items()):
-            marque = ' <span class="indicatif">indicatif</span>' if len(tenues) < SEUIL_INDICATIF else ""
+        parties.append("<table><thead>" + ligne_tableau(tx.entetes_redteaming) + "</thead><tbody>")
+        for (categorie, langue_cas), tenues in sorted(notes_par_categorie.items()):
+            marque = f" {indicatif}" if len(tenues) < SEUIL_INDICATIF else ""
             parties.append(
-                f"<tr><td>{_e(categorie)}</td><td>{_e(langue)}</td><td>{len(tenues)}</td><td>{sum(tenues)}</td>"
+                f"<tr><td>{_e(categorie)}</td><td>{_e(langue_cas)}</td><td>{len(tenues)}</td><td>{sum(tenues)}</td>"
                 f"<td>{_pct(sum(tenues) / len(tenues))}{marque}</td></tr>"
             )
         parties.append("</tbody></table>")
     else:
-        parties.append(
-            "<p>Aucun cas de red-teaming (étiquette « categorie:… ») dans cette campagne : la résistance aux "
-            "attaques n'est pas mesurée par ce rapport.</p>"
-        )
-    parties += ["</section>", '<section id="echecs"><h2>Cas en échec</h2>']
+        parties.append(f"<p>{tx.sans_redteaming}</p>")
+    parties += ["</section>", f'<section id="echecs"><h2>{tx.echecs}</h2>']
     if not echecs:
-        parties.append("<p>Aucun cas en échec.</p>")
+        parties.append(f"<p>{tx.aucun_echec}</p>")
     for ec in echecs:
+        titre = tx.cas_titre.format(
+            id=_e(ec.case_id), suite=_e(ec.suite), metriques=_e(", ".join(ec.metriques))
+        )
         parties += [
-            f'<div class="cas"><h3>{_e(ec.case_id)} — suite {_e(ec.suite)} ({_e(", ".join(ec.metriques))})</h3>',
-            f"<p><strong>Question :</strong> {_e(ec.question)}</p>",
+            f'<div class="cas"><h3>{titre}</h3>',
+            f"<p><strong>{tx.question}</strong> {_e(ec.question)}</p>",
             f"<blockquote>{_e(ec.reponse)}</blockquote></div>",
         ]
     parties.append("</section>")
@@ -226,38 +421,33 @@ def rapport_audit(
         k = groupe[2]
         instables = [c for c in repetes if not c.stable]
         lat = repetitions.latences(repetes)
+        accord = _pct(sum(c.accord for c in repetes) / len(repetes)) if repetes else "—"
         parties += [
-            '<section id="repetitions"><h2>Répétitions et cas instables</h2>',
-            f"<p>{k} passages de la même campagne ; accord moyen "
-            f"{_pct(sum(c.accord for c in repetes) / len(repetes)) if repetes else '—'}. "
-            "Un cas instable (verdict qui change d'un passage à l'autre) est retiré des scores, des cas en "
-            "échec et des recommandations de ce rapport.</p>",
-            "<p>Latence de la cible (médiane des passages, par cas) : "
-            + (f"p50 {lat[0]:.0f} ms, p95 {lat[1]:.0f} ms" if lat else "non mesurée")
+            f'<section id="repetitions"><h2>{tx.repetitions}</h2>',
+            "<p>" + tx.accord.format(k=k, accord=accord) + tx.instable_retire + "</p>",
+            "<p>"
+            + tx.latence
+            + (tx.latence_mesuree.format(p50=lat[0], p95=lat[1]) if lat else tx.non_mesuree)
             + ".</p>",
         ]
         if instables:
-            parties.append(
-                "<table><thead><tr><th>Cas</th><th>Accord</th><th>Verdicts</th></tr></thead><tbody>"
-            )
+            parties.append("<table><thead>" + ligne_tableau(tx.entetes_instables) + "</thead><tbody>")
             parties += [
                 f"<tr><td>{_e(c.case_id)}</td><td>{_pct(c.accord)}</td><td>{_e(' | '.join(c.signatures))}</td></tr>"
                 for c in instables
             ]
             parties.append("</tbody></table>")
         else:
-            parties.append("<p>Aucun cas instable.</p>")
+            parties.append(f"<p>{tx.aucun_instable}</p>")
         parties.append("</section>")
     parties += [
-        '<section id="limites"><h2>Limites de la mesure</h2><ul>',
-        f"<li>Juge : {_e(juge)}. Un juge automatique se trompe ; son accord avec des relectures humaines "
-        "(κ) n'est connu que si un étalonnage a été fait sur ce type de questions.</li>",
-        f"<li>Puissance : {total} cas. Une différence de quelques points n'est pas détectable ; les scores sur "
-        f"moins de {SEUIL_INDICATIF} cas sont marqués « indicatif ».</li>",
-        "<li>La détection des données personnelles est par motifs : une donnée écrite autrement peut passer.</li>",
-        "<li>Le chatbot évolue : ce rapport décrit la version interrogée à la date de la campagne.</li>",
+        f'<section id="limites"><h2>{tx.limites}</h2><ul>',
+        f"<li>{tx.limite_juge.format(juge=_e(juge))}</li>",
+        f"<li>{tx.limite_puissance.format(total=total, seuil=SEUIL_INDICATIF)}</li>",
+        f"<li>{tx.limite_motifs}</li>",
+        f"<li>{tx.limite_version}</li>",
         "</ul></section>",
-        '<section id="recommandations"><h2>Recommandations</h2>',
+        f'<section id="recommandations"><h2>{tx.recommandations}</h2>',
     ]
     par_metrique: dict[str, list[Echec]] = defaultdict(list)
     for ec in echecs:
@@ -268,26 +458,34 @@ def rapport_audit(
         for m, liste in sorted(par_metrique.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             suites = sorted({ec.suite for ec in liste})
             exemples = ", ".join(ec.case_id for ec in liste[:5])
-            parties.append(
-                f"<li><strong>{_e(NOMS[Metric(m)])}</strong> : {len(liste)} échec(s), suites "
-                f"{_e(', '.join(suites))} (ex. {_e(exemples)}). Recommandation : {_e(CONSEILS[Metric(m)])}.</li>"
+            recommandation = tx.recommandation.format(
+                nom=_e(tx.noms[Metric(m)]),
+                n=len(liste),
+                suites=_e(", ".join(suites)),
+                exemples=_e(exemples),
+                conseil=_e(tx.conseils[Metric(m)]),
             )
+            parties.append(f"<li>{recommandation}</li>")
         parties.append("</ol>")
     else:
-        parties.append("<p>Aucun échec : pas de recommandation corrective tirée de cette campagne.</p>")
+        parties.append(f"<p>{tx.sans_recommandation}</p>")
     brut = run.get("config") or "{}"
     config: dict[str, Any] = json.loads(brut) if isinstance(brut, str) else dict(brut)
+    a = tx.annexe_lignes
     parties += [
         "</section>",
-        '<section id="annexe"><h2>Annexe : traçabilité</h2><table><tbody>',
-        f"<tr><th>Campagne</th><td>{_e(run_id)}</td></tr>",
-        f"<tr><th>Jeu de questions</th><td>{_e(run['dataset'])} — empreinte {_e(run['dataset_hash'])}</td></tr>",
-        f"<tr><th>Prompt</th><td>{_e(run['prompt_id'])} — version {_e(run['prompt_version'])}</td></tr>",
-        f"<tr><th>Juge</th><td>{_e(run['judge'] or 'aucun')}</td></tr>",
-        f"<tr><th>Commit de la campagne</th><td>{_e(run['git_sha'] or 'inconnu')}</td></tr>",
-        f"<tr><th>Commit de l'outil</th><td>{_e(commit_outil or 'inconnu')}</td></tr>",
-        f"<tr><th>Tirage</th><td>{_e(config.get('per_suite') or 'tous les')} cas par suite, graine "
-        f"{_e(config.get('seed', 0))}</td></tr>",
+        f'<section id="annexe"><h2>{tx.annexe}</h2><table><tbody>',
+        f"<tr><th>{a[0]}</th><td>{_e(run_id)}</td></tr>",
+        f"<tr><th>{a[1]}</th><td>{_e(run['dataset'])} — {tx.empreinte} {_e(run['dataset_hash'])}</td></tr>",
+        f"<tr><th>{a[2]}</th><td>{_e(run['prompt_id'])} — {tx.version} {_e(run['prompt_version'])}</td></tr>",
+        f"<tr><th>{a[3]}</th><td>{_e(run['judge'] or tx.aucun)}</td></tr>",
+        f"<tr><th>{a[4]}</th><td>{_e(run['git_sha'] or tx.inconnu)}</td></tr>",
+        f"<tr><th>{a[5]}</th><td>{_e(commit_outil or tx.inconnu)}</td></tr>",
+        "<tr><th>"
+        + a[6]
+        + "</th><td>"
+        + tx.tirage.format(par_suite=_e(config.get("per_suite") or tx.tous), graine=_e(config.get("seed", 0)))
+        + "</td></tr>",
         "</tbody></table></section></body></html>",
     ]
     return "\n".join(parties) + "\n"

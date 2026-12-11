@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from evalab.core.langue import LANGUE_DEFAUT, Langue, lire_langue
 from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE
 from evalab.store.db import Store
 
@@ -31,6 +32,7 @@ class Mission:
     nom: str
     dossier: Path
     conservation_jours: int
+    langue: Langue = LANGUE_DEFAUT  # du juge et du rapport, écrite dans mission.toml
 
     @property
     def db(self) -> Path:
@@ -94,11 +96,18 @@ def _verifier_nom(nom: str) -> None:
 
 
 def init_mission(
-    nom: str, parent: Path | None = None, conservation_jours: int = CONSERVATION_DEFAUT
+    nom: str,
+    parent: Path | None = None,
+    conservation_jours: int = CONSERVATION_DEFAUT,
+    langue: str = LANGUE_DEFAUT,
 ) -> Mission:
     _verifier_nom(nom)
     if conservation_jours < 1:
         raise MissionError("la durée de conservation doit être d'au moins 1 jour")
+    try:
+        langue_ok = lire_langue(langue)
+    except ValueError as e:
+        raise MissionError(str(e)) from e
     parent = (parent or dossier_missions()).resolve()
     depot = depot_git_englobant(parent)
     if depot is not None:
@@ -109,12 +118,13 @@ def init_mission(
     dossier = parent / nom
     if dossier.exists():
         raise MissionError(f"la mission {nom} existe déjà : {dossier}")
-    mission = Mission(nom, dossier, conservation_jours)
+    mission = Mission(nom, dossier, conservation_jours, langue_ok)
     for sous in mission.sous_dossiers:
         sous.mkdir(parents=True)
     (dossier / MARQUEUR).write_text("evalab-mission\n", encoding="utf-8")
     (dossier / "mission.toml").write_text(
-        f'nom = "{nom}"\nconservation_jours = {conservation_jours}\njuge_obligatoire = true\n',
+        f'nom = "{nom}"\nconservation_jours = {conservation_jours}\njuge_obligatoire = true\n'
+        f'langue = "{langue_ok}"\n',
         encoding="utf-8",
     )
     return mission
@@ -128,7 +138,11 @@ def charger_mission(nom: str, parent: Path | None = None) -> Mission:
     if depot_git_englobant(dossier) is not None:
         raise MissionError(f"refus : la mission {dossier} se trouve dans un dépôt git")
     conf = tomllib.loads((dossier / "mission.toml").read_text(encoding="utf-8"))
-    return Mission(nom, dossier, int(conf.get("conservation_jours", CONSERVATION_DEFAUT)))
+    try:
+        langue = lire_langue(conf.get("langue", LANGUE_DEFAUT))
+    except ValueError as e:
+        raise MissionError(f"mission.toml : {e}") from e
+    return Mission(nom, dossier, int(conf.get("conservation_jours", CONSERVATION_DEFAUT)), langue)
 
 
 def purger_mission(nom: str, parent: Path | None = None) -> Path:

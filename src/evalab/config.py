@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.pseudo import Pseudonymiseur, pour_mission
 
 
@@ -20,6 +21,7 @@ class Config:
     jeux: Path | None = None  # où `dataset import` écrit (défaut : <root>/datasets)
     baselines: Path | None = None  # références de la barrière (défaut : <root>/baselines)
     exports: Path | None = None  # fichiers exportés, ex. relectures (défaut : <root>/data)
+    langue: Langue = LANGUE_DEFAUT  # du juge et du rapport : celle de la mission active
 
     @property
     def dossier_mission(self) -> Path | None:
@@ -64,6 +66,7 @@ class EspaceMission:
     jeux: Path
     baselines: Path
     exports: Path
+    langue: Langue = LANGUE_DEFAUT
 
 
 _espace: EspaceMission | None = None
@@ -95,6 +98,7 @@ def load_config(root: Path | None = None) -> Config:
             _espace.jeux,
             _espace.baselines,
             _espace.exports,
+            _espace.langue,
         )
     return Config(
         root,

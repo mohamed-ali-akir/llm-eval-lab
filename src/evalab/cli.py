@@ -554,6 +554,7 @@ def _make_judge(
         model,
         spec,
         examples,
+        langue=cfg.langue,
     )
 
 
@@ -656,6 +657,7 @@ def audit_report(
         genere_le=date or datetime.now(UTC).date().isoformat(),
         commit_outil=_git_sha(cfg),
         pseudo=pseudo.texte if pseudo else None,
+        langue=cfg.langue,
     )
     store.close()
     if cfg.dossier_mission is not None:

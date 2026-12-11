@@ -23,7 +23,7 @@ from evalab.core.calibration import (
     binarize,
     verbose_variant,
 )
-from evalab.core.judge import PAIRWISE_SYSTEM, JudgeExample, pairwise_prompt, parse_pairwise
+from evalab.core.judge import TEXTES, JudgeExample, pairwise_prompt, parse_pairwise
 from evalab.core.models import Case, Metric, ResultStatus, Score
 from evalab.core.scoring import SOURCE, exact_answer
 from evalab.core.stats import wilson_ci
@@ -202,8 +202,8 @@ def _position(store: Store, run_id: str, judge: Judge, case: Case, juste: str, f
     for premiere, seconde, bonne in ((juste, fausse, 1), (fausse, juste, 2)):
         req = ChatRequest(
             model=judge.model,
-            system=PAIRWISE_SYSTEM,
-            user=pairwise_prompt(case, premiere, seconde),
+            system=TEXTES[judge.langue].pairwise_system,
+            user=pairwise_prompt(case, premiere, seconde, judge.langue),
             max_tokens=300,
             json_mode=True,
         )

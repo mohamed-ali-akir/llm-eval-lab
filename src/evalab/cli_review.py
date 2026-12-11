@@ -139,6 +139,7 @@ def calibrate_cmd(
                 model,
                 spec,
                 exemples,
+                langue=cfg.langue,
             )
         )
     rapport = calibrate(store, run_id, cases, dossier, juges, perturb, concurrency)

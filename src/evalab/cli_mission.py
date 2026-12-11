@@ -37,7 +37,13 @@ def activer(nom: str | None) -> None:
         )
     activer_mission(
         EspaceMission(
-            mission.nom, mission.db, mission.cassettes, mission.jeux, mission.baselines, mission.exports
+            mission.nom,
+            mission.db,
+            mission.cassettes,
+            mission.jeux,
+            mission.baselines,
+            mission.exports,
+            mission.langue,
         )
     )
 
@@ -48,14 +54,20 @@ def init(
     conservation: Annotated[
         int, typer.Option("--conservation-jours", help="Durée de conservation des données du client.")
     ] = CONSERVATION_DEFAUT,
+    langue: Annotated[
+        str,
+        typer.Option("--langue", help="Langue du juge et du rapport livré : fr ou en."),
+    ] = "fr",
 ) -> None:
     """Crée l'espace d'une mission hors du dépôt ($EVALAB_MISSIONS, sinon ~/evalab-missions)."""
     try:
-        mission = init_mission(nom, conservation_jours=conservation)
+        mission = init_mission(nom, conservation_jours=conservation, langue=langue)
     except MissionError as e:
         print(f"ERREUR : {e}")
         raise typer.Exit(2) from e
-    print(f"Mission {mission.nom} créée : {mission.dossier} (conservation {mission.conservation_jours} j)")
+    print(
+        f"Mission {mission.nom} créée : {mission.dossier} (conservation {mission.conservation_jours} j, langue {mission.langue})"
+    )
 
 
 @mission_app.command("purge")
