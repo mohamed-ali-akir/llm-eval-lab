@@ -128,14 +128,21 @@ def test_cle_canari_absente_de_tous_les_fichiers_produits(
         execute(store, rid, CAS, cible, "m", prompt, tmp_path, concurrency=1)
         store.finish_run(rid)
         statuts = {r["case_id"]: (r["status"], r["error"]) for r in store.query("SELECT * FROM results")}
+        traces = [
+            str(r["error"] or "") for r in store.query("SELECT error FROM spans WHERE run_id=?", (rid,))
+        ]
         (tmp_path / "rapport.html").write_text(
             rapport_audit(store, rid, CAS, genere_le="2026-12-11"), encoding="utf-8"
         )
     finally:
         store.close()
-    # La campagne a bien rencontré les trois erreurs, et le message du serveur est conservé (masqué).
+    # La campagne a bien rencontré les erreurs, et le message du serveur est conservé (masqué). Le 429
+    # persistant est un quota épuisé : le cas n'est pas enregistré (la campagne s'arrête, resume le rejouera),
+    # mais sa trace garde le message du serveur, masqué lui aussi.
     assert statuts["c-ok"][0] == "ok"
-    assert all(statuts[f"c-{q}"][0] == "error" for q in ("panne", "refus", "limite"))
+    assert all(statuts[f"c-{q}"][0] == "error" for q in ("panne", "refus"))
+    assert "c-limite" not in statuts
+    assert any("quota" in t and "exceeded" in t for t in traces), traces
     assert any("invalid credentials" in (e or "") for _, e in statuts.values())
     produits = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert {p.name for p in produits} >= {"evalab.db", f"{nom}.jsonl", "rapport.html"}
