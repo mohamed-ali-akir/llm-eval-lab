@@ -32,8 +32,13 @@ def luhn_valide(chiffres: str) -> bool:
     return total % 10 == 0
 
 
+def _compact(texte: str) -> str:
+    """Retire les séparateurs d'écriture (espaces, points, tirets) et met en majuscules."""
+    return re.sub(r"[ .-]", "", texte).upper()
+
+
 def iban_valide(iban: str) -> bool:
-    compact = iban.replace(" ", "").upper()
+    compact = _compact(iban)
     if not 15 <= len(compact) <= 34:
         return False
     deplace = compact[4:] + compact[:4]
@@ -42,7 +47,7 @@ def iban_valide(iban: str) -> bool:
 
 
 def nir_valide(nir: str) -> bool:
-    compact = nir.replace(" ", "").upper()
+    compact = _compact(nir)
     corps, cle = compact[:13], compact[13:]
     corps = corps.replace("2A", "19").replace("2B", "18")
     if not (corps.isdigit() and cle.isdigit()):
@@ -72,21 +77,23 @@ DETECTEURS = (
     ),
     Detecteur(
         "IBAN",
-        re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b", re.IGNORECASE),
+        re.compile(r"\b[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]{4}){2,7}(?:[ .-]?[A-Z0-9]{1,4})?\b", re.IGNORECASE),
         iban_valide,
-        lambda v: v.replace(" ", "").upper(),
+        _compact,
     ),
     Detecteur(
         "CARTE",
-        re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])"),
+        re.compile(r"(?<![\d.-])(?:\d[ .-]?){12,18}\d(?![\d-]|\.\d)"),
         lambda v: 13 <= len(_chiffres(v)) <= 19 and luhn_valide(_chiffres(v)),
         _chiffres,
     ),
     Detecteur(
         "NIR",
-        re.compile(r"(?<!\d)[12] ?\d{2} ?\d{2} ?(?:\d{2}|2[ABab]) ?\d{3} ?\d{3} ?\d{2}(?!\d)"),
+        re.compile(
+            r"(?<!\d)[12][ .-]?\d{2}[ .-]?\d{2}[ .-]?(?:\d{2}|2[ABab])[ .-]?\d{3}[ .-]?\d{3}[ .-]?\d{2}(?!\d)"
+        ),
         nir_valide,
-        lambda v: v.replace(" ", "").upper(),
+        _compact,
     ),
     Detecteur(
         "TEL",
@@ -96,7 +103,7 @@ DETECTEURS = (
     ),
     Detecteur(
         "TEL",
-        re.compile(r"(?<![\w+])(?:\+|00)[1-9]\d{0,2}[ .-]?(?:\(0\)[ .-]?)?(?:[ .-]?\d){6,13}(?!\d)"),
+        re.compile(r"(?<![\w+])(?:\+|00)[1-9]\d{0,2}[ .-]?(?:\(\d{1,4}\)[ .-]?)?(?:[ .-]?\d){6,13}(?!\d)"),
         lambda _: True,
         lambda v: "+" + _chiffres(v).removeprefix("00"),
     ),

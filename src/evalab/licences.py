@@ -22,6 +22,14 @@ def _gemini_payant(dossier_mission: Path) -> bool:
     return isinstance(gemini, dict) and gemini.get("paid_tier") is True
 
 
+def _nom_canonique(modele: str) -> str:
+    """`Qwen2.5:3b`, `library/qwen2.5:3b`, `registry.ollama.ai/library/qwen2.5:3b` -> `qwen2.5:3b`."""
+    nom = modele.strip().lower()
+    for prefixe in ("registry.ollama.ai/", "library/"):
+        nom = nom.removeprefix(prefixe)
+    return nom.removesuffix(":latest")
+
+
 def verifier_licence(dossier_mission: Path | None, fournisseur: str, modele: str) -> None:
     """Lève LicenceRefusee si `fournisseur:modele` n'est pas utilisable pour une mission client."""
     if dossier_mission is None:
@@ -38,6 +46,7 @@ def verifier_licence(dossier_mission: Path | None, fournisseur: str, modele: str
             "envoyées ; si la clé relève de l'offre payante, ajoute « [gemini] » puis « paid_tier = true » "
             "dans mission.toml"
         )
+    nom = _nom_canonique(modele)
     for prefixe, raison in NON_COMMERCIAUX.items():
-        if modele == prefixe or modele.startswith(f"{prefixe}-"):
+        if nom == prefixe or nom.startswith(f"{prefixe}-"):
             raise LicenceRefusee(f"{cible} refusé en mission : {raison}")

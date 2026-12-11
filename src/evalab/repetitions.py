@@ -3,12 +3,15 @@
 Un modèle non déterministe peut réussir un cas puis l'échouer : un écart entre deux cibles n'est une
 conclusion ferme que sur les cas où chaque cible répond de la même façon d'une répétition à l'autre."""
 
+import json
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from statistics import median
 
+from evalab.core.aggregate import final_scores
 from evalab.core.stats import percentile
+from evalab.scorer import load_rows
 from evalab.store.db import Store
 
 
@@ -41,9 +44,12 @@ def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
     exactitude: dict[str, list[float | None]] = {}
     latences: dict[str, list[float]] = {}
     for run_id in run_ids:
+        # Note finale de chaque (cas, métrique), comme le rapport : juge de la campagne prioritaire,
+        # règles à motifs écartées quand un juge est désigné, relectures humaines au-dessus de tout.
+        juge = (store.run(run_id) or {}).get("judge")
         notes: dict[str, list[tuple[str, float]]] = {}
-        for r in store.query("SELECT case_id, metric, value FROM scores WHERE run_id=?", (run_id,)):
-            notes.setdefault(r["case_id"], []).append((r["metric"], float(r["value"])))
+        for (cas_id, metrique), ligne in final_scores(load_rows(store, run_id, []), juge).items():
+            notes.setdefault(cas_id, []).append((metrique, float(ligne.value)))
         for r in store.query("SELECT case_id, status FROM results WHERE run_id=?", (run_id,)):
             cas = r["case_id"]
             valeurs = sorted(notes.get(cas, []))
@@ -92,3 +98,24 @@ def lignes(cible: str, cas: Sequence[CasRepete], k: int) -> list[str]:
             f"p95 {percentile(lat, 95):.0f} ms"
         )
     return sortie
+
+
+def groupe_de(store: Store, run_id: str) -> tuple[str, list[str], int] | None:
+    """Cible et campagnes répétées du groupe d'une campagne (None si elle n'a pas été répétée)."""
+    run = store.run(run_id) or {}
+    try:
+        config = json.loads(str(run.get("config") or "{}"))
+    except ValueError:
+        return None
+    groupe = config.get("groupe") if isinstance(config, dict) else None
+    if not groupe:
+        return None
+    ids = [
+        str(r["id"])
+        for r in store.query(
+            "SELECT id, config FROM runs WHERE provider=? AND model=? ORDER BY created_at, rowid",
+            (run.get("provider"), run.get("model")),
+        )
+        if json.loads(str(r["config"] or "{}")).get("groupe") == groupe
+    ]
+    return f"{run.get('provider')}:{run.get('model')}", ids, int(config.get("repetitions") or len(ids))
