@@ -8,16 +8,15 @@ from pathlib import Path
 from typing import Any
 
 from evalab.core.aggregate import ScoreRow
-from evalab.core.judge import SYSTEM, JudgeExample, JudgeParseError, judge_id, judge_prompt, parse_verdict
+from evalab.core.judge import TEXTES, JudgeExample, JudgeParseError, judge_id, judge_prompt, parse_verdict
+from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, ResultStatus, Score
 from evalab.core.scoring import SOURCE, SOURCE_RULE, exact_scores, rivals_by_case
 from evalab.providers.base import ChatProvider, ChatRequest
 from evalab.runner import traced_call
 from evalab.store.db import Store
 
-RAPPEL_JSON = (
-    "\n\nTa réponse précédente n'était pas un JSON valide. Réponds uniquement par l'objet JSON demandé."
-)
+RAPPEL_JSON = TEXTES["fr"].rappel_json
 
 
 @dataclass
@@ -27,10 +26,11 @@ class Judge:
     spec: str  # « gemini:gemini-3.5-flash »
     examples: list[JudgeExample]
     blind: bool = False  # sans la référence : sert à étalonner le juge sans lui souffler la réponse
+    langue: Langue = LANGUE_DEFAUT  # grille et consignes du juge (GRILLE B5)
 
     @property
     def id(self) -> str:
-        return judge_id(self.spec, self.examples, self.blind)
+        return judge_id(self.spec, self.examples, self.blind, self.langue)
 
 
 @dataclass
@@ -60,12 +60,14 @@ def ask_judge(
         image_sent=image is not None,
         blind=judge.blind,
         transcription=transcription,
+        langue=judge.langue,
     )
+    textes = TEXTES[judge.langue]
     for tentative in range(2):
         req = ChatRequest(
             model=judge.model,
-            system=SYSTEM,
-            user=prompt + (RAPPEL_JSON if tentative else ""),
+            system=textes.system,
+            user=prompt + (textes.rappel_json if tentative else ""),
             image=image,
             temperature=temperature,
             seed=seed,

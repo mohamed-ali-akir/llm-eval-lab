@@ -141,6 +141,7 @@ def run_suite(
         judge_model,
         gate.judge,
         [],
+        langue=cfg.langue,
     )
     empreinte = dataset_store.dataset_hash(cfg.dataset)
     run_id = store.create_run(
