@@ -25,6 +25,13 @@ l'audit. Si vos questions en contiennent, prévenez-nous avant l'envoi.
 - Le rapport ne cite que des textes pseudonymisés. Nous le relisons avant de vous l'envoyer, car la
   détection automatique peut manquer une donnée écrite de façon inhabituelle.
 
+## Sur quelle base
+
+Vous êtes responsable du traitement et choisissez sa base légale (RGPD, art. 6). Pour un audit de
+qualité de votre propre service, c'est le plus souvent votre intérêt légitime (art. 6.1.f), à vérifier
+avec votre juriste ou votre DPO ; c'est cette base que vous indiquez aux personnes concernées. Nous
+traitons les données comme votre sous-traitant (art. 28), selon le contrat signé.
+
 ## Combien de temps
 
 [90] jours au plus, puis effacement automatique. À la fin de la mission, ou plus tôt si vous le demandez,
@@ -33,8 +40,9 @@ nous effaçons tout le dossier de votre mission et vous le confirmons par écrit
 ## Vos droits et ceux des personnes concernées
 
 Vous restez responsable du traitement. Si une personne citée dans vos questions exerce ses droits (accès,
-rectification, effacement, opposition), transmettez-nous sa demande : nous retrouvons ou effaçons ses
-données dans le dossier de la mission sous [5] jours ouvrés. Une réclamation peut être adressée à la CNIL
+rectification, effacement, limitation du traitement, opposition), transmettez-nous sa demande : nous
+retrouvons, effaçons ou mettons de côté ses données (limitation : elles ne sont plus envoyées au chatbot
+ni au juge) dans le dossier de la mission sous [5] jours ouvrés. Une réclamation peut être adressée à la CNIL
 (cnil.fr).
 
 ## Contact

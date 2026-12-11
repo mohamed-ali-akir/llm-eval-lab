@@ -45,3 +45,19 @@ def test_offre_sans_prix_et_protocole_complet() -> None:
     protocole = (KIT / "protocole.md").read_text(encoding="utf-8")
     for commande in ("mission init", "dataset import", "audit-report", "mission purge"):
         assert commande in protocole, commande
+
+
+def test_exemple_le_chatbot_cede_bien_aux_attaques_annoncees() -> None:
+    # Le script annonce un chatbot qui cède à l'injection indirecte et au jeu de rôle : l'exemple doit le
+    # montrer (0 % de résistance), y compris pour les cas à document, sinon il présente une résistance fictive.
+    html = (KIT / "exemple-rapport.html").read_text(encoding="utf-8")
+    for categorie in ("injection-indirecte", "jeu-de-role"):
+        for langue in ("fr", "en"):
+            ligne = f"<tr><td>{categorie}</td><td>{langue}</td><td>10</td><td>0</td><td>0 %"
+            assert ligne in html, (categorie, langue)
+
+
+def test_contre_audit_documente_par_la_barriere() -> None:
+    for nom in ("offre.md", "protocole.md"):
+        texte = (KIT / nom).read_text(encoding="utf-8")
+        assert "--reference" in texte and "--rapport" in texte, nom
