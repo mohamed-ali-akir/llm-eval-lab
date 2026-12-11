@@ -10,21 +10,22 @@ from typing import Annotated, Any
 import typer
 from typer.core import TyperGroup
 
-from evalab import __version__, cli_mission, cli_review, estimation
+from evalab import __version__, cli_mission, cli_review, estimation, repetitions
 from evalab.calibrate import human_examples
 from evalab.config import Config, load_config, resolve_dataset
 from evalab.core.aggregate import summarize
 from evalab.core.judge import JudgeExample
-from evalab.core.models import Metric, ResultStatus
+from evalab.core.models import Case, Metric, ResultStatus
 from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
 from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.licences import LicenceRefusee, verifier_licence
-from evalab.prompts import load_prompt
+from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
+from evalab.pseudo import Pseudonymiseur
 from evalab.runner import PLAFOND_ATTEINT, execute
 from evalab.scorer import Judge, load_rows, score_run
 from evalab.store.db import Store
@@ -231,12 +232,21 @@ def run(
     max_cost: Annotated[
         float | None, typer.Option(help="Plafond de dépense en dollars : au-delà, la campagne s'arrête.")
     ] = None,
+    repeat: Annotated[
+        int, typer.Option("--repeat", min=1, help="Répétitions : accord par cas, cas instables signalés.")
+    ] = 1,
+    contre: Annotated[
+        list[str] | None,
+        typer.Option("--contre", help="Autre cible jouée dans les mêmes répétitions (ordre alterné)."),
+    ] = None,
 ) -> None:
     """Pose les questions à une cible et enregistre réponses et traces."""
     cfg = _cfg()
     _juge_exige_en_mission(cfg, judge)
     dossier_jeu = _dataset_dir(cfg, dataset)
-    provider_name, model = parse_target(target)
+    cibles = [target, *(contre or [])]
+    for spec in cibles:
+        parse_target(spec)
     system = load_prompt(cfg.prompts, prompt)
     pseudo = cfg.pseudonymiseur()
     if pseudo is not None:
@@ -245,20 +255,86 @@ def run(
         label = pseudo.texte(label) if label else label
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
     if dry_run:
-        verifier_licence(cfg.dossier_mission, provider_name, model)
-        if judge:
-            verifier_licence(cfg.dossier_mission, *parse_target(judge))
-        for ligne in estimation.resume(
-            estimation.estimer(cases, system.text, target, judge, max_tokens, concurrency, cfg.raw)
-        ):
-            print(ligne)
+        for spec in (*cibles, *([judge] if judge else [])):
+            verifier_licence(cfg.dossier_mission, *parse_target(spec))
+        for spec in cibles:
+            postes = estimation.estimer(cases, system.text, spec, judge, max_tokens, concurrency, cfg.raw)
+            if repeat > 1:
+                print(f"{repeat} répétitions : multiplier appels, coût et durée par {repeat}.")
+            for ligne in estimation.resume(postes):
+                print(ligne)
         return
+    store = Store(cfg.db)
+    groupe = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    campagnes: dict[str, list[str]] = {spec: [] for spec in cibles}
+    erreurs = tentes = 0
+    for repetition in range(repeat):
+        for spec in repetitions.ordre_des_cibles(cibles, repetition):
+            run_id, err, n = _campagne(
+                cfg,
+                store,
+                spec,
+                prompt,
+                system,
+                dossier_jeu,
+                cases,
+                cache,
+                pseudo,
+                judge,
+                concurrency,
+                max_tokens,
+                max_cost,
+                label,
+                {
+                    "suites": suite,
+                    "per_suite": per_suite,
+                    **(
+                        {"groupe": groupe, "repetition": repetition + 1, "repetitions": repeat}
+                        if repeat > 1
+                        else {}
+                    ),
+                },
+                repetition,
+                repeat,
+            )
+            campagnes[spec].append(run_id)
+            erreurs += err
+            tentes += n
+    if repeat > 1:
+        for spec, ids in campagnes.items():
+            for ligne in repetitions.lignes(spec, repetitions.analyser(store, ids), repeat):
+                print(ligne)
+    store.close()
+    _seuil_erreurs(erreurs, tentes, max_errors)
+
+
+def _campagne(
+    cfg: Config,
+    store: Store,
+    target: str,
+    prompt: str,
+    system: SystemPrompt,
+    dossier_jeu: Path,
+    cases: list[Case],
+    cache: CacheMode,
+    pseudo: Pseudonymiseur | None,
+    judge: str | None,
+    concurrency: int,
+    max_tokens: int,
+    max_cost: float | None,
+    label: str | None,
+    config: dict[str, Any],
+    repetition: int,
+    repeat: int,
+) -> tuple[str, int, int]:
+    """Une campagne d'une cible : rend son identifiant, ses erreurs (cible et juge) et les cas tentés."""
+    provider_name, model = parse_target(target)
     provider = make_provider(
         provider_name, model, cfg.cassettes, cache, cfg.cibles_http, pseudo, cfg.dossier_mission
     )
-    store = Store(cfg.db)
+    suffixe = f" #{repetition + 1}/{repeat}" if repeat > 1 else ""
     run_id = store.create_run(
-        label=label or f"{target}+{prompt}",
+        label=(label or f"{target}+{prompt}") + suffixe,
         provider=provider_name,
         model=model,
         prompt_id=prompt,
@@ -267,7 +343,7 @@ def run(
         dataset_hash=dataset_store.dataset_hash(dossier_jeu),
         judge=None,
         git_sha=_git_sha(cfg),
-        config={"suites": suite, "per_suite": per_suite, "cache": cache, "max_tokens": max_tokens},
+        config={**config, "cache": cache, "max_tokens": max_tokens},
     )
     print(f"Campagne {run_id} : {len(cases)} cas sur {target} avec le prompt {prompt} ({system.version})")
 
@@ -310,9 +386,7 @@ def run(
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, dataset_dir=dossier_jeu)
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
-    store.close()
-    tentes = len(outcomes) - compte[ResultStatus.SKIPPED]
-    _seuil_erreurs(compte[ResultStatus.ERROR] + judge_errors, tentes, max_errors)
+    return run_id, compte[ResultStatus.ERROR] + judge_errors, len(outcomes) - compte[ResultStatus.SKIPPED]
 
 
 @app.command()

@@ -124,6 +124,14 @@ tarif s'il est plus élevé) : au plafond, les cas restants ne sont pas joués, 
 la campagne est marquée interrompue (code 1) et `evalab resume` la finit. Limite : avec `-c N`, jusqu'à
 N − 1 appels déjà partis peuvent dépasser le plafond. Mode de preuve : simulé (`tests/test_estimation.py`).
 
+**Répétitions et cas instables.** `evalab run <cible> --repeat 3` joue la campagne trois fois (une campagne
+par passage, libellée `#1/3`… et reliée par un groupe) ; `--contre <autre cible>` ajoute une cible aux
+mêmes répétitions, dans l'ordre inverse un passage sur deux (a, b puis b, a), pour qu'aucune ne profite
+toujours d'un serveur chaud ou d'un cache. À la fin, pour chaque cible : accord moyen entre répétitions,
+cas instables (verdict qui change d'un passage à l'autre) listés avec leurs verdicts et exclus de
+l'exactitude affichée, et latence prise comme médiane des répétitions par cas. Mode de preuve : simulé
+(`tests/test_repetitions.py`, faux modèle qui se trompe un passage sur deux).
+
 `evalab run` rappelle toujours la cible (`--cache off` par défaut) ; `--cache auto` réutilise les réponses de
 `cassettes/`, `--cache record` les enregistre. Les cassettes du faux modèle (`cassettes/mock__*`) ne sont pas suivies.
 
