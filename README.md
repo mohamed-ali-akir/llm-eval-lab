@@ -31,13 +31,15 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **Comparaison appariée** de modèles et de prompts sur les mêmes questions : bootstrap apparié, test de
   McNemar exact avec **correction de Holm-Bonferroni** (contrôle du risque de faux positifs sur tests multiples), liste des cas qui basculent.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
-  2 (impossible de conclure : appel en erreur, juge différent, cassette absente). Elle tourne dans la CI,
+  2 (impossible de conclure : appel en erreur, juge différent, cassette absente), ou 3 si le quota de la
+  cible s'épuise (rien n'est comparé ni écrit, la référence n'est jamais tronquée). Elle tourne dans la CI,
   sans clé, grâce aux réponses enregistrées.
 - **Contre-audit** : après correction, le client rejoue la même barrière sur son chatbot, dans sa mission :
   `evalab -m <client> gate --target http:<nom> --suite <jeu> --reference <nom> --rapport avant-apres.md`
-  (`--update-baseline` à l'audit pour écrire la référence dans la mission). Mêmes codes 0, 1, 2 ; le rapport
-  Markdown liste les métriques avant/après et tous les cas corrigés ou dégradés. Mode de preuve : simulé,
-  `tests/test_contre_audit.py` (chatbot HTTP simulé, référence de mission).
+  (`--update-baseline` à l'audit pour écrire la référence dans la mission). Mêmes codes 0, 1, 2 (et 3) ; le
+  rapport Markdown, écrit dans `<mission>/rapports/` (jamais dans le dossier courant), liste les métriques
+  avant/après et tous les cas corrigés ou dégradés. Mode de preuve : simulé, `tests/test_contre_audit.py`
+  (chatbot HTTP simulé, référence de mission).
 - **Observabilité** : chaque appel laisse une trace (latence, jetons, coût, cache, erreur) ; le tableau de
   bord en tire p50, p95 et taux d'erreur par modèle.
 
@@ -273,8 +275,8 @@ sauvegarde récente). Dans le dépôt, `scripts/check.py` échoue si un fichier 
 (abonnement Claude, usage commercial interdit par ses conditions) est refusé, Gemini aussi tant que
 `mission.toml` ne contient pas `[gemini]` puis `paid_tier = true` (l'offre gratuite autorise Google à
 réutiliser les données), ainsi que `qwen2.5:3b` (licence Qwen Research), quelle que soit son écriture (casse, `library/`,
-empreinte `@sha256:…`, nom Hugging Face `Qwen/Qwen2.5-3B-Instruct`). Toutes les cibles et le juge sont
-contrôlés avant le premier appel. Le refus donne la raison (code 2), même en rejeu de cassettes et avec
+empreinte `@sha256:…`, nom Hugging Face `Qwen/Qwen2.5-3B-Instruct`). Toutes les cibles (`--contre` compris, https:// inclus) et le juge sont
+contrôlés avant le premier appel, par `run` comme par `resume`. Le refus donne la raison (code 2), même en rejeu de cassettes et avec
 `--dry-run`. Une cible `http:` doit être en `https://` (`http://` n'est permis que vers localhost). Hors mission, rien n'est refusé. Mode de preuve : simulé
 (`tests/test_licences_mission.py`).
 

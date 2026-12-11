@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
-from evalab.providers.retry import RetryPolicy, TransientError, retry_after_seconds, with_retries
+from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import host_label, mask_secret, shield_block_message, validate_http_url
 
 BASE_URL_DEFAUT = "https://api.openai.com/v1"
@@ -77,7 +77,7 @@ class OpenAICompatibleProvider:
             # pas la faire persister.
             masked = mask_secret(str(e), self._cle)
             if masked != str(e):
-                masque = ProviderError(masked)
+                masque = meme_classe(e, masked)
                 masque.attempts = e.attempts
                 raise masque from None
             raise

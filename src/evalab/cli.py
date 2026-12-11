@@ -21,11 +21,12 @@ from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
 from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
-from evalab.licences import RefusMission, verifier_licence
+from evalab.licences import RefusMission, verifier_licence, verifier_transport
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
+from evalab.providers.http_client import charger_cibles
 from evalab.pseudo import Pseudonymiseur
 from evalab.runner import PLAFOND_ATTEINT, QUOTA_EPUISE, Outcome, execute
 from evalab.scorer import Judge, load_rows, score_run
@@ -71,6 +72,17 @@ def _hors_mission(cfg: Config, commande: str, raison: str) -> None:
     if cfg.mission:
         print(f"ERREUR : « {commande} » est refusée en mission ({cfg.mission}) : {raison}.")
         raise typer.Exit(2)
+
+
+def _verifier_avant_appel(cfg: Config, specs: list[str]) -> None:
+    """Avant tout appel : licence de chaque cible et du juge, et HTTPS de chaque cible `http:` en mission.
+    Une cible jouée pour rien parce qu'une autre est refusée coûte et expose les données du client."""
+    cibles_http = charger_cibles(cfg.cibles_http) if cfg.cibles_http.is_file() else {}
+    for spec in specs:
+        fournisseur, modele = parse_target(spec)
+        verifier_licence(cfg.dossier_mission, fournisseur, modele)
+        if fournisseur == "http" and modele in cibles_http:
+            verifier_transport(cfg.dossier_mission, spec, cibles_http[modele].url)
 
 
 def _juge_exige_en_mission(cfg: Config, judge: str | None) -> None:
@@ -183,6 +195,14 @@ def dataset_import(
                 )
                 for c in cases
             ]
+            premiers: dict[str, int] = {}
+            for i, c in enumerate(cases, start=1):
+                if c.id in premiers:
+                    raise importer.ImportInvalide(
+                        f"cas n° {premiers[c.id]} et n° {i} : identifiants distincts devenus « {c.id} » après "
+                        "pseudonymisation (même e-mail, téléphone ou nom écrit autrement) ; renomme-les"
+                    )
+                premiers[c.id] = i
         source = pseudo.texte(fichier.name) if pseudo is not None else fichier.name
         empreinte = importer.write_dataset(cases, dossier, source, force)
     except (importer.ImportInvalide, FileExistsError) as e:
@@ -252,9 +272,7 @@ def run(
         suite = [pseudo.texte(s) for s in suite] if suite else suite
         label = pseudo.texte(label) if label else label
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
-    # Avant tout appel : une cible jouée pour rien parce que le juge est refusé coûte et expose les données.
-    for spec in (*cibles, *([judge] if judge else [])):
-        verifier_licence(cfg.dossier_mission, *parse_target(spec))
+    _verifier_avant_appel(cfg, [*cibles, *([judge] if judge else [])])
     if dry_run:
         for spec in cibles:
             postes = estimation.estimer(cases, system.text, spec, judge, max_tokens, concurrency, cfg.raw)
@@ -433,6 +451,7 @@ def resume(
     dossier_jeu = _run_dataset_dir(cfg, store, run_id)
     _check_dataset(cfg, store, run_id, force, dossier_jeu)
     run_cfg = json.loads(run_row.get("config") or "{}")
+    _verifier_avant_appel(cfg, [f"{run_row['provider']}:{run_row['model']}", *([judge] if judge else [])])
     suites = run_cfg.get("suites")
     per_suite = run_cfg.get("per_suite")
     max_tokens = int(run_cfg.get("max_tokens") or DEFAULT_MAX_TOKENS)

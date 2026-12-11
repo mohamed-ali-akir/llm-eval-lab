@@ -20,7 +20,7 @@ from evalab.dataset import store as dataset_store
 from evalab.prompts import load_prompt
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
-from evalab.runner import execute
+from evalab.runner import QUOTA_EPUISE, execute
 from evalab.scorer import Judge, load_rows, score_run
 from evalab.store.db import Store
 
@@ -29,6 +29,10 @@ CASSETTE_MANQUANTE = "cassette manquante"
 
 class GateSetupError(Exception):
     """La barrière ne peut pas conclure (cassette ou référence absente, jeu de données changé) : code 2."""
+
+
+class GateQuota(Exception):
+    """Quota de la cible épuisé pendant la barrière : rien n'est comparé ni écrit, la commande rend le code 3."""
 
 
 @dataclass(frozen=True)
@@ -153,6 +157,14 @@ def run_suite(
     )
     with store.closing_on_error(run_id):
         outcomes = execute(store, run_id, cases, target, model, system, cfg.dataset, concurrency)
+    restants = sum(1 for o in outcomes if o.error == QUOTA_EPUISE)
+    if restants:
+        store.finish_run(run_id, "interrupted")
+        raise GateQuota(
+            f"quota de la cible épuisé : {restants} cas sur {len(cases)} non joués ; la barrière ne "
+            "compare ni n'écrit de référence sur une suite incomplète. Relance-la une fois le quota rétabli."
+        )
+    with store.closing_on_error(run_id):
         rivals = rivals_by_case(dataset_store.load(cfg.dataset))
         rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency, rivals=rivals)
     store.finish_run(run_id)

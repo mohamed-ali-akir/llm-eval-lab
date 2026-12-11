@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
-from evalab.providers.retry import RetryPolicy, TransientError, retry_after_seconds, with_retries
+from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import host_label, mask_secret, validate_http_url
 
 FICHIER_CIBLES = "cibles-http.toml"
@@ -205,7 +205,7 @@ class HttpProvider:
         try:
             return with_retries(lambda: self._attempt(corps), self._retry)
         except ProviderError as e:
-            masque = ProviderError(self._masque(str(e)))
+            masque = meme_classe(e, self._masque(str(e)))
             masque.attempts = e.attempts
             raise masque from None
 

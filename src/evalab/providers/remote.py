@@ -14,7 +14,14 @@ from typing import Any
 import httpx
 
 from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
-from evalab.providers.retry import RetryPolicy, TransientError, post_json, retry_after_seconds, with_retries
+from evalab.providers.retry import (
+    RetryPolicy,
+    TransientError,
+    meme_classe,
+    post_json,
+    retry_after_seconds,
+    with_retries,
+)
 from evalab.providers.shield import host_label, mask_secret, shield_block_message, validate_http_url
 
 # Prix indicatifs en dollars par million de tokens (entrée, sortie). Servent à estimer, pas à facturer.
@@ -106,7 +113,7 @@ class OllamaProvider:
         except ProviderError as e:
             masked = mask_secret(str(e), self._api_key)
             if masked != str(e):
-                clean = ProviderError(masked)
+                clean = meme_classe(e, masked)
                 clean.attempts = e.attempts
                 raise clean from None
             raise
@@ -208,7 +215,7 @@ class GeminiProvider:
         except ProviderError as e:
             masked = mask_secret(str(e), self._key)
             if masked != str(e):
-                clean = ProviderError(masked)
+                clean = meme_classe(e, masked)
                 clean.attempts = e.attempts
                 raise clean from None
             raise
