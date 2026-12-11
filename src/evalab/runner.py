@@ -1,6 +1,7 @@
 """Exécute un jeu de cas sur une cible : appels concurrents, une trace par appel, erreurs isolées."""
 
 import json
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +18,7 @@ from evalab.providers.base import (
     ProviderError,
 )
 from evalab.providers.cache import converse
+from evalab.providers.retry import QuotaEpuise
 from evalab.store.db import Span, Store, now
 
 
@@ -129,6 +131,7 @@ def _conversation(
 
 
 PLAFOND_ATTEINT = "plafond de coût atteint (--max-cost)"
+QUOTA_EPUISE = "quota de la cible épuisé"
 
 
 def execute(
@@ -145,11 +148,15 @@ def execute(
     arret: Callable[[], bool] | None = None,
 ) -> list[Outcome]:
     """Joue les cas. `arret`, vérifié avant chaque cas (plafond de coût), saute les cas restants sans les
-    enregistrer : `evalab resume` les jouera."""
+    enregistrer : `evalab resume` les jouera. Un quota épuisé (QuotaEpuise) arrête de même la campagne :
+    ni ce cas ni les suivants ne sont enregistrés, au lieu d'une campagne « terminée » pleine d'erreurs."""
+    quota = threading.Event()
 
     def one(case: Case) -> Outcome:
         if arret is not None and arret():
             return Outcome(case, ResultStatus.SKIPPED, error=PLAFOND_ATTEINT)
+        if quota.is_set():
+            return Outcome(case, ResultStatus.SKIPPED, error=QUOTA_EPUISE)
         if case.image and not provider.supports_images:
             out = Outcome(case, ResultStatus.SKIPPED, error="la cible ne lit pas les images")
         else:
@@ -169,6 +176,9 @@ def execute(
                 out = Outcome(
                     case, ResultStatus.OK, response=r.text, truncated=r.truncated, meta=dict(r.meta)
                 )
+            except QuotaEpuise:
+                quota.set()
+                return Outcome(case, ResultStatus.SKIPPED, error=QUOTA_EPUISE)
             except ProviderError as e:
                 out = Outcome(case, ResultStatus.ERROR, error=str(e)[:500])
             except Exception as e:  # un bug ou une réponse inattendue ne doit jamais arrêter la campagne

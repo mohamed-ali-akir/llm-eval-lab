@@ -20,11 +20,18 @@ RETRY_AFTER_MAX = 60.0
 
 
 class TransientError(ProviderError):
-    """Échec passager : la tentative peut être rejouée. `retry_after` : attente demandée par le serveur."""
+    """Échec passager : la tentative peut être rejouée. `retry_after` : attente demandée par le serveur ;
+    `quota` : le serveur refuse pour dépassement de quota ou de débit (HTTP 429)."""
 
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
+    def __init__(self, message: str, retry_after: float | None = None, quota: bool = False) -> None:
         super().__init__(message)
         self.retry_after = retry_after
+        self.quota = quota
+
+
+class QuotaEpuise(ProviderError):
+    """Le serveur refuse encore pour quota (429) après tous les réessais : continuer la campagne ne ferait
+    qu'accumuler des cas en erreur. L'exécuteur arrête la campagne et la commande rend le code 3."""
 
 
 @dataclass(frozen=True)
@@ -51,6 +58,10 @@ def with_retries(call: Callable[[], ChatResponse], policy: RetryPolicy) -> ChatR
             response = call()
         except TransientError as e:
             if index == policy.retries:
+                if e.quota:
+                    epuise = QuotaEpuise(f"quota épuisé après {index + 1} tentatives : {e}")
+                    epuise.attempts = index + 1
+                    raise epuise from e
                 e.attempts = index + 1
                 raise
             policy.sleep(policy.delay(index, e.retry_after))
@@ -92,6 +103,7 @@ def post_json(client: httpx.Client, path: str, body: dict[str, Any], label: str)
         raise TransientError(
             f"{label} : HTTP {r.status_code} {r.text[:200]}",
             retry_after_seconds(r.headers.get("Retry-After")),
+            quota=r.status_code == 429,
         )
     if r.status_code >= 400:
         raise ProviderError(f"{label} : HTTP {r.status_code} {r.text[:200]}")

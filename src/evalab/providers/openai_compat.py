@@ -95,6 +95,7 @@ class OpenAICompatibleProvider:
             raise TransientError(
                 f"openai : HTTP {r.status_code} {r.text[:200]}",
                 retry_after_seconds(r.headers.get("Retry-After")),
+                quota=r.status_code == 429,
             )
         if r.status_code >= 400:
             raise ProviderError(f"openai : HTTP {r.status_code} {r.text[:200]}")
