@@ -128,6 +128,9 @@ def _conversation(
     return ChatResponse(texte, meta=meta, truncated=any(reponses[i - 1].truncated for i in notes))
 
 
+PLAFOND_ATTEINT = "plafond de coût atteint (--max-cost)"
+
+
 def execute(
     store: Store,
     run_id: str,
@@ -139,8 +142,14 @@ def execute(
     concurrency: int = 2,
     on_progress: Callable[[int, int], None] | None = None,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    arret: Callable[[], bool] | None = None,
 ) -> list[Outcome]:
+    """Joue les cas. `arret`, vérifié avant chaque cas (plafond de coût), saute les cas restants sans les
+    enregistrer : `evalab resume` les jouera."""
+
     def one(case: Case) -> Outcome:
+        if arret is not None and arret():
+            return Outcome(case, ResultStatus.SKIPPED, error=PLAFOND_ATTEINT)
         if case.image and not provider.supports_images:
             out = Outcome(case, ResultStatus.SKIPPED, error="la cible ne lit pas les images")
         else:

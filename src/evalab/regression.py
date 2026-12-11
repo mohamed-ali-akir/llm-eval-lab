@@ -102,11 +102,19 @@ def run_suite(
     provider_name, model = parse_target(gate.target)
     system = load_prompt(cfg.prompts, gate.prompt)
     cases = suite_cases(cfg, gate)
-    target = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur())
+    target = make_provider(
+        provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur(), cfg.dossier_mission
+    )
     judge_provider, judge_model = parse_target(gate.judge)
     judge = Judge(
         make_provider(
-            judge_provider, judge_model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()
+            judge_provider,
+            judge_model,
+            cfg.cassettes,
+            cache,
+            cfg.cibles_http,
+            cfg.pseudonymiseur(),
+            cfg.dossier_mission,
         ),
         judge_model,
         gate.judge,
