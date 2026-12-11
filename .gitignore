@@ -22,3 +22,4 @@ evalab-missions/
 
 # Description des chatbots clients (URL du client) : hors git, voir cibles-http.example.toml
 cibles-http.toml
+.coverage

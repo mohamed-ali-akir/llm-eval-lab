@@ -310,6 +310,13 @@ Une seule commande enchaîne ruff, mypy, les frontières entre modules (import-l
 typecheck, les tests et le build du tableau de bord. La CI lance la même commande, puis la barrière de
 régression en mode rejeu.
 
+pytest échoue si la couverture de `src/evalab` passe sous 85 % (`COVERAGE_FLOOR` dans `scripts/check.py`,
+94 % le 11/12/2026). `scripts/mutate.py` glisse une erreur à la fois dans `core/scoring.py`,
+`core/regression.py`, `core/stats.py` et `pseudo.py` (comparaison inversée, `and`/`or` échangés, constante
+±1, retour forcé à `None`, condition niée), relance les tests du module et exige qu'au moins 80 % des
+mutants soient détectés (job CI `mutation` ; 290 sur 338, soit 85,8 %, le 11/12/2026). Les survivants sont
+surtout des valeurs par défaut (graine, nombre d'itérations du bootstrap).
+
 `scripts/pilote.py` joue le parcours complet sur le produit réel (jeu de données, campagne, rejeu, API).
 
 ## Architecture

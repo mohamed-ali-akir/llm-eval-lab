@@ -68,10 +68,25 @@ jobs:
           "evalab demo && evalab audit-report last --out data/r.html && grep -q 'Annexe : traçabilité' data/r.html"
       - name: Image non root
         run: test "$(docker run --rm llm-eval-lab id -u)" != "0"
+  # Tests de mutation sur le code critique : au moins 80 % des mutants doivent être tués.
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.lock
+      - run: pip install --no-deps -e .
+      - name: Mutation de core/scoring.py, core/regression.py, core/stats.py et pseudo.py
+        run: python scripts/mutate.py --travailleurs 4
+        env:
+          PYTHONIOENCODING: utf-8
   # Note code de GRILLE.md : liste fermée des preuves dans scripts/grille.py, rapport en artefact.
   # Chaque job cité comme preuve « ci » dans grille.py doit figurer dans `needs`.
   grille:
-    needs: [check, pip-audit, npm-audit, docker-demo]
+    needs: [check, pip-audit, npm-audit, docker-demo, mutation]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
