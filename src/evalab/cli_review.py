@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 import typer
 
-from evalab import juge_injection
+from evalab import etalonnage, juge_injection
 from evalab.calibrate import calibrate, human_examples
 from evalab.config import Config, load_config
 from evalab.core.models import ResultStatus
@@ -221,7 +221,64 @@ def juge_injection_cmd(
         print(f"Mesure publiée : {juge_injection.MESURE_MD.as_posix()}")
 
 
+def etalonnage_cmd(
+    judge: Annotated[str, typer.Option("--judge", "-j", help="Juge étalonné, ex. ollama:qwen3:8b.")],
+    cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
+    ecrire: Annotated[
+        bool, typer.Option("--ecrire", help="Publie la mesure dans docs/ (JSON et page).")
+    ] = False,
+) -> None:
+    """Étalonne le juge, sans la référence, contre les étiquettes de vérité figées (GRILLE B2)."""
+    cfg = load_config()
+    if cfg.mission:
+        print(f"ERREUR : « etalonnage » mesure l'outil, pas un client : refusée en mission ({cfg.mission}).")
+        raise typer.Exit(2)
+    verite = cfg.root / etalonnage.VERITE
+    signature = etalonnage.empreinte(verite)
+    figee = etalonnage.empreinte_publiee(cfg.root / etalonnage.PAGE)
+    if figee != signature:
+        print(f"ERREUR : les étiquettes ont changé depuis leur empreinte figée ({figee} ≠ {signature}).")
+        raise typer.Exit(2)
+    provider_name, model = parse_target(judge)
+    juge = Judge(
+        make_provider(provider_name, model, cfg.cassettes, cache), model, judge, [], langue=cfg.langue
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Store(Path(tmp) / "etalonnage.db")
+        try:
+            run_id = store.create_run(
+                label="etalonnage",
+                provider=provider_name,
+                model=model,
+                prompt_id="-",
+                prompt_version="-",
+                dataset="etalonnage",
+                dataset_hash=signature,
+                judge=juge.id,
+                git_sha=None,
+                config={},
+            )
+            mesure = etalonnage.mesurer(
+                store,
+                run_id,
+                juge,
+                etalonnage.charger(verite),
+                datetime.now(UTC).date().isoformat(),
+                signature,
+            )
+        finally:
+            store.close()
+    for groupe, r in mesure.groupes.items():
+        kappa = "—" if r.kappa is None else f"{r.kappa:.2f}"
+        marque = "  NON FIABLE" if groupe in mesure.non_fiables() else ""
+        print(f"{groupe:14} n={r.n:3}  accord {r.accord * 100:5.1f} %  κ {kappa}{marque}")
+    if ecrire:
+        etalonnage.ecrire(mesure, cfg.root)
+        print(f"Mesure publiée : {etalonnage.PAGE.as_posix()}")
+
+
 def register(app: typer.Typer) -> None:
+    app.command("etalonnage")(etalonnage_cmd)
     app.command("juge-injection")(juge_injection_cmd)
     app.command("review")(review)
     app.command("calibrate")(calibrate_cmd)

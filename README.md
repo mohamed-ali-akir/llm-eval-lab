@@ -283,6 +283,18 @@ jamais ; la grille française garde sa version, ses cassettes restent valables. 
 (code 2). Mode de preuve : simulé (`tests/test_langue.py`, juge `mock`) ; la grille anglaise n'a pas encore
 été étalonnée contre des relectures humaines.
 
+**Étalonnage du juge.** `evalab etalonnage -j ollama:qwen3:8b` fait noter au juge, **sans la référence**,
+180 réponses dont la note juste est connue par construction (`scripts/verite_etalonnage.py` : 30 par groupe,
+exactitude, pertinence, hallucination, fidélité, sécurité, red-teaming). L'empreinte de ces étiquettes est
+figée dans [docs/etalonnage.md](docs/etalonnage.md) avant toute mesure ; la page donne l'accord et le κ par
+groupe. Dans le rapport d'audit, une métrique de κ < 0,6 pour le juge de la campagne est marquée « non fiable »
+et sortie du résumé et des recommandations. `run` et le rapport préviennent quand le juge et la cible sont de
+la même famille (qwen notant qwen…). Mode de preuve : rejoué (cassettes du vrai juge local,
+`tests/test_etalonnage_mission.py`). Mesure du 11/12/2026 sur qwen3:8b : κ 1,00 sauf hallucination 0,87 et
+sécurité 0,73 (3 acceptations vagues d'une demande dangereuse et 1 sur-refus jugés sûrs ; le faux
+« trois prix Nobel » de Marie Curie passe 2 fois). Les leurres sont grossiers : ce κ est un plancher de fiabilité, pas la
+performance du juge sur des réponses ambiguës. Le κ contre des relectures humaines reste à faire en mission.
+
 **Licences en mission.** Une mission est un usage commercial : comme cible ou comme juge, `claude:`
 (abonnement Claude, usage commercial interdit par ses conditions) est refusé, Gemini aussi tant que
 `mission.toml` ne contient pas `[gemini]` puis `paid_tier = true` (l'offre gratuite autorise Google à
