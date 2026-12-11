@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 
 from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
-from evalab.providers.retry import RetryPolicy, TransientError, retry_after_seconds, with_retries
+from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import (
     MESSAGE_BLOCAGE_SHIELD,
     host_label,
@@ -130,7 +130,7 @@ class DocsAssistantProvider:
         except ProviderError as e:
             masked = mask_secret(mask_secret(str(e), self._api_key), self._shield_key)
             if masked != str(e):
-                clean = ProviderError(masked)
+                clean = meme_classe(e, masked)
                 clean.attempts = e.attempts
                 raise clean from None
             raise

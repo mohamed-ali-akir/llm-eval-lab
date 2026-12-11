@@ -75,6 +75,12 @@ def with_retries(call: Callable[[], ChatResponse], policy: RetryPolicy) -> ChatR
     raise ProviderError("tentatives épuisées")  # pragma: no cover, la boucle rend ou lève toujours
 
 
+def meme_classe(erreur: ProviderError, message: str) -> ProviderError:
+    """Erreur de remplacement au message nettoyé (secret masqué, données pseudonymisées) : un quota épuisé
+    reste un QuotaEpuise, sinon l'arrêt en code 3 disparaîtrait derrière un simple cas en erreur."""
+    return QuotaEpuise(message) if isinstance(erreur, QuotaEpuise) else ProviderError(message)
+
+
 def retry_after_seconds(valeur: str | None) -> float | None:
     """Attente demandée par l'en-tête Retry-After, en secondes, plafonnée à RETRY_AFTER_MAX.
 

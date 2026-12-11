@@ -137,10 +137,11 @@ def test_rapport_avant_apres_cas_qui_basculent(mission: Path, monkeypatch: pytes
     _chatbot(monkeypatch, {"France", "Italie", "Espagne"})  # audit : 3 erreurs
     assert _gate("--update-baseline")[0] == 0
     _chatbot(monkeypatch, {"Hongrie"})  # après correction : 3 cas corrigés, 1 dégradé
-    rapport = mission / "exports" / "contre-audit.md"
-    rapport.parent.mkdir(exist_ok=True)
-    code, sortie = _gate("--rapport", str(rapport))
+    code, sortie = _gate("--rapport", "contre-audit.md")
     assert code == 0, sortie  # une bascule hors suite critique n'est pas une régression significative
+    # En mission, le rapport reste dans l'espace du client, jamais dans le dossier courant (le dépôt).
+    rapport = mission / "rapports" / "contre-audit.md"
+    assert not (Path.cwd() / "contre-audit.md").exists()
     texte = rapport.read_text(encoding="utf-8")
     assert "## Cas corrigés (raté → réussi) : 3" in texte
     for cas in ("capitale-000", "capitale-001", "capitale-002"):

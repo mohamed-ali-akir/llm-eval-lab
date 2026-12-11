@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from evalab.providers.base import ChatProvider, ChatRequest, ChatResponse, ProviderError
+from evalab.providers.retry import meme_classe
 from evalab.pseudo import Pseudonymiseur
 
 
@@ -24,7 +25,7 @@ class PseudoProvider:
         try:
             reponse = self._inner.generate(request)
         except ProviderError as e:
-            propre = ProviderError(self._pseudo.texte(str(e)))
+            propre = meme_classe(e, self._pseudo.texte(str(e)))
             propre.attempts = e.attempts
             raise propre from None
         return replace(

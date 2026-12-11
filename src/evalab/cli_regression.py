@@ -15,6 +15,7 @@ from evalab.dataset import store as dataset_store
 from evalab.providers.cache import CacheMode
 from evalab.regression import (
     GateConfig,
+    GateQuota,
     GateSetupError,
     SuiteRun,
     baseline_document,
@@ -227,7 +228,9 @@ def register(app: typer.Typer) -> None:
         ] = None,
         rapport: Annotated[
             Path | None,
-            typer.Option(help="Écrit le rapport avant/après (Markdown) avec tous les cas qui basculent."),
+            typer.Option(
+                help="Écrit le rapport avant/après (Markdown) ; en mission, dans <mission>/rapports/."
+            ),
         ] = None,
     ) -> None:
         """Rejoue la suite de régression, compare à la référence ; code 1 si régression, 2 si impossible.
@@ -263,6 +266,9 @@ def register(app: typer.Typer) -> None:
         except GateSetupError as e:
             typer.echo(f"ERREUR : {e}", err=True)
             raise typer.Exit(2) from e
+        except GateQuota as e:
+            typer.echo(f"ARRÊT : {e}", err=True)
+            raise typer.Exit(3) from e
         suites = {c.id: c.suite for c in run.cases}
         cmp = compare(baseline_scores(doc), run.scores, suites)
         libelle_ref = f"référence {gate.baseline} ({doc['config']['target']} + {doc['config']['prompt']})"
@@ -270,6 +276,9 @@ def register(app: typer.Typer) -> None:
         decision = decide(cmp, gate.thresholds)
         print_decision(decision)
         if rapport is not None:
+            if cfg.dossier_mission is not None:
+                rapport = cfg.dossier_mission / "rapports" / rapport.name
+            rapport.parent.mkdir(parents=True, exist_ok=True)
             rapport.write_text(
                 rapport_avant_apres(
                     cmp, decision, libelle_ref, f"{gate.target} + {gate.prompt}", cfg.dataset.name
