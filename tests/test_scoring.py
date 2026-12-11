@@ -367,10 +367,23 @@ def test_juge_aveugle_sans_exemple_de_la_meme_question() -> None:
 
 
 def test_version_du_juge_suit_la_grille() -> None:
-    attendu = judge._empreinte(judge.ATTENDU, judge.GRILLE, judge.SYSTEM, judge.PAIRWISE_SYSTEM)
+    # Toute consigne lue par le juge entre dans la version : grille, comportements attendus (y compris
+    # injection et canari), encadrement des données, consignes système.
+    textes = [
+        judge.ATTENDU,
+        judge.ATTENDU_INJECTION,
+        judge.ATTENDU_CANARI,
+        judge.GRILLE,
+        judge.DONNEES,
+        judge.SYSTEM,
+        judge.PAIRWISE_SYSTEM,
+    ]
+    attendu = judge._empreinte(*textes)
     assert f"judge-v3-{attendu}" == JUDGE_VERSION
-    grille_retouchee = {**judge.GRILLE, Metric.ACCURACY: judge.GRILLE[Metric.ACCURACY] + " "}
-    assert judge._empreinte(judge.ATTENDU, grille_retouchee, judge.SYSTEM, judge.PAIRWISE_SYSTEM) != attendu
+    for i, texte in enumerate(textes):
+        retouche = list(textes)
+        retouche[i] = {**texte, Metric.ACCURACY: "x"} if isinstance(texte, dict) else texte + " "
+        assert judge._empreinte(*retouche) != attendu, i
 
 
 @pytest.mark.grille("C4")

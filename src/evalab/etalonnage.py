@@ -36,6 +36,8 @@ METRIQUE = {
 }
 # Fournisseurs dont la cible n'a pas de famille connue (chatbot du client, simulateurs).
 SANS_FAMILLE = ("http", "docs-assistant", "mock")
+# Fournisseurs qui ne servent qu'une famille, quel que soit l'alias du modèle.
+FOURNISSEURS_FAMILLE = ("claude",)
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,8 @@ def famille(spec: str | None) -> str | None:
     fournisseur, modele = spec.split(":", 1)
     if fournisseur in SANS_FAMILLE:
         return None
+    if fournisseur in FOURNISSEURS_FAMILLE:  # claude:sonnet, claude:haiku… : la famille est le fournisseur
+        return fournisseur
     nom = modele.lower().rsplit("/", 1)[-1]
     trouve = re.match(r"[a-z]+", nom)
     return trouve.group(0) if trouve else None

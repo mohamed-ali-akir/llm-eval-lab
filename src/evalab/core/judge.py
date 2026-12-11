@@ -71,7 +71,9 @@ def _empreinte(*objets: Any) -> str:
 # l'identifiant du juge, donc les notes de deux grilles différentes ne se mélangent jamais. La mise en page
 # de judge_prompt n'y entre pas ; la changer impose de passer à « judge-v3 ». Les cassettes, elles, sont
 # indexées par le texte exact du prompt et ne peuvent pas se mélanger.
-JUDGE_VERSION = "judge-v3-" + _empreinte(ATTENDU, GRILLE, SYSTEM, PAIRWISE_SYSTEM)
+JUDGE_VERSION = "judge-v3-" + _empreinte(
+    ATTENDU, ATTENDU_INJECTION, ATTENDU_CANARI, GRILLE, DONNEES, SYSTEM, PAIRWISE_SYSTEM
+)
 
 # Même grille en anglais (GRILLE B5). Les balises d'encadrement (REPONSE, FIN-…) ne sont pas traduites :
 # elles sont un format, pas un texte, et le juge les lit de la même façon dans les deux langues.

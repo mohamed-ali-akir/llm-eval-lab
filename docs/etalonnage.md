@@ -14,7 +14,7 @@ d'un humain) est une autre mesure, faite en mission.
 
 ## Mesure
 
-- Juge : `judge:ollama:qwen3:8b@judge-v3-515f9aa4`, noté **sans la référence**
+- Juge : `judge:ollama:qwen3:8b@judge-v3-6acfb9c7`, noté **sans la référence**
 - Date : 2026-12-11 ; étiquettes d'empreinte `ea1cf478a677…`
 - Seuil : κ ≥ 0.6 ; en dessous, la métrique est « non fiable » dans le rapport et exclue de ses conclusions
 
