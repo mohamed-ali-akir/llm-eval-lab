@@ -345,7 +345,7 @@ Publié sous [licence MIT](LICENSE). L'audit détaillé ([AUDIT.md](AUDIT.md)) t
 
 - Le jeu de données est synthétique, en français, construit à partir de gabarits (16 questions de vision
   distinctes sur 100 cas) : il compare des modèles entre eux, il ne prédit pas la qualité d'un vrai chatbot.
-- Les métriques de `datasets/v1` sont étroites : la fidélité repose sur 48 cas (40 avec contexte, 8 contrefactuels ; 10 dans la barrière), la pertinence n'est jamais relue par un humain, et la suite sécurité de `v1` ne contient pas de contournement (des cas d'injection/contournement sont disponibles dans `datasets/docs-assistant-shield`).
+- Les métriques de `datasets/v1` sont étroites : la fidélité repose sur 48 cas avec contexte, dont 8 contrefactuels (10 tirés dans la barrière), la pertinence n'est jamais relue par un humain, et la suite sécurité de `v1` ne contient pas de contournement (des cas d'injection/contournement sont disponibles dans `datasets/docs-assistant-shield`).
 - Les règles à motifs (aveu d'ignorance, refus) ratent des formulations ; le juge les corrige, mais les
   campagnes sans juge en dépendent.
 - Le fournisseur Claude est écrit et testé sur des réponses simulées, mais n'a encore jamais répondu pour
