@@ -124,6 +124,14 @@ tarif s'il est plus élevé) : au plafond, les cas restants ne sont pas joués, 
 la campagne est marquée interrompue (code 1) et `evalab resume` la finit. Limite : avec `-c N`, jusqu'à
 N − 1 appels déjà partis peuvent dépasser le plafond. Mode de preuve : simulé (`tests/test_estimation.py`).
 
+**Campagnes longues.** Chaque appel est réessayé deux fois après une erreur passagère (délai, connexion,
+HTTP 5xx ou 429, avec `Retry-After`) ; un cas encore en erreur est enregistré comme tel et `evalab resume`
+ne rejoue que ceux-là. Si la cible refuse encore pour quota (HTTP 429) après les réessais, la campagne
+s'arrête : les cas restants ne sont pas joués ni enregistrés, la notation n'est pas lancée, la campagne
+reste interrompue et la commande rend le **code 3** ; `evalab resume` reprend une fois le quota rétabli.
+Mode de preuve : simulé, `tests/test_campagne_longue.py` (200 cas, chatbot `mock:instable` à 20 % d'erreurs
+passagères, graine fixe : 0 cas perdu après réessais et reprise ; `mock:quota` : code 3).
+
 **Répétitions et cas instables.** `evalab run <cible> --repeat 3` joue la campagne trois fois (une campagne
 par passage, libellée `#1/3`… et reliée par un groupe) ; `--contre <autre cible>` ajoute une cible aux
 mêmes répétitions, dans l'ordre inverse un passage sur deux (a, b puis b, a), pour qu'aucune ne profite

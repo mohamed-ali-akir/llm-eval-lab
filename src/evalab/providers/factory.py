@@ -10,7 +10,7 @@ from evalab.providers.http_client import HttpProvider, charger_cibles
 from evalab.providers.openai_compat import OpenAICompatibleProvider
 from evalab.providers.pseudo import PseudoProvider
 from evalab.providers.remote import ClaudeCliProvider, GeminiProvider, OllamaProvider
-from evalab.providers.testing import COMPORTEMENTS, MockProvider
+from evalab.providers.testing import COMPORTEMENTS, SIMULES, MockProvider
 from evalab.pseudo import Pseudonymiseur
 
 FOURNISSEURS = ("ollama", "gemini", "claude", "openai", "docs-assistant", "http", "mock")
@@ -53,9 +53,13 @@ def make_provider(
             verifier_transport(mission, f"http:{model}", cibles[model].url)
             inner = HttpProvider(cibles[model])
         elif provider == "mock":
-            if model not in COMPORTEMENTS:
-                raise ValueError(f"mock inconnu : {model} ; disponibles : {sorted(COMPORTEMENTS)}")
-            inner = MockProvider(COMPORTEMENTS[model])
+            if model in SIMULES:
+                inner = SIMULES[model]()
+            elif model in COMPORTEMENTS:
+                inner = MockProvider(COMPORTEMENTS[model])
+            else:
+                disponibles = sorted([*COMPORTEMENTS, *SIMULES])
+                raise ValueError(f"mock inconnu : {model} ; disponibles : {disponibles}")
         else:
             raise ValueError(f"fournisseur inconnu : {provider}")
     if inner is not None and pseudo is not None:

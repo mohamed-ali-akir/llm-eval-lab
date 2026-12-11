@@ -124,6 +124,7 @@ class OllamaProvider:
             raise TransientError(
                 f"ollama : HTTP {r.status_code} {r.text[:200]}",
                 retry_after_seconds(r.headers.get("Retry-After")),
+                quota=r.status_code == 429,
             )
         if r.status_code >= 400:
             raise ProviderError(f"ollama : HTTP {r.status_code} {r.text[:200]}")
@@ -301,7 +302,7 @@ class ClaudeCliProvider:
         if data.get("is_error"):
             message = f"claude : {data.get('result', '')[:200]}"
             if ERREUR_PASSAGERE_CLAUDE.search(str(data.get("result", ""))):
-                raise TransientError(message)
+                raise TransientError(message, quota="API Error: 429" in str(data.get("result", "")))
             raise ProviderError(message)
         usage = data.get("usage", {})
         return ChatResponse(

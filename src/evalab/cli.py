@@ -27,7 +27,7 @@ from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.pseudo import Pseudonymiseur
-from evalab.runner import PLAFOND_ATTEINT, execute
+from evalab.runner import PLAFOND_ATTEINT, QUOTA_EPUISE, Outcome, execute
 from evalab.scorer import Judge, load_rows, score_run
 from evalab.store.db import Store
 
@@ -376,6 +376,7 @@ def _campagne(
         f"Terminé : {compte[ResultStatus.OK]} ok, {compte[ResultStatus.ERROR]} erreurs, "
         f"{compte[ResultStatus.SKIPPED]} ignorés."
     )
+    _arret_quota(store, run_id, outcomes)
     if plafond_atteint():
         sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
         store.finish_run(run_id, "interrupted")
@@ -461,9 +462,10 @@ def resume(
             f"({provider_name}:{model} + {prompt_id})"
         )
         with store.closing_on_error(run_id):
-            execute(
+            outcomes = execute(
                 store, run_id, remaining, provider, model, system, dossier_jeu, concurrency, None, max_tokens
             )
+        _arret_quota(store, run_id, outcomes)
         store.finish_run(run_id)
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, dataset_dir=dossier_jeu)
     _print_traces(store, run_id)
@@ -476,6 +478,24 @@ def resume(
     }
     tentes = statuts.get(ResultStatus.OK, 0) + statuts.get(ResultStatus.ERROR, 0)
     _seuil_erreurs(statuts.get(ResultStatus.ERROR, 0) + judge_errors, tentes, max_errors)
+
+
+CODE_QUOTA = 3
+
+
+def _arret_quota(store: Store, run_id: str, outcomes: list[Outcome]) -> None:
+    """Quota de la cible épuisé : la campagne reste « interrupted » (jamais « terminée » pleine d'erreurs),
+    la notation n'est pas lancée et la commande rend le code 3, distinct d'un échec de mesure (1)."""
+    restants = sum(1 for o in outcomes if o.error == QUOTA_EPUISE)
+    if not restants:
+        return
+    store.finish_run(run_id, "interrupted")
+    print(
+        f"ARRÊT : quota de la cible épuisé ; {restants} cas non joués. Attendre le rétablissement du quota, "
+        f"puis evalab resume {run_id}."
+    )
+    store.close()
+    raise typer.Exit(CODE_QUOTA)
 
 
 def _seuil_erreurs(erreurs: int, tentes: int, max_errors: float) -> None:
