@@ -334,6 +334,11 @@ surtout des valeurs par défaut (graine, nombre d'itérations du bootstrap).
 
 `scripts/pilote.py` joue le parcours complet sur le produit réel (jeu de données, campagne, rejeu, API).
 
+`scripts/affirmations.py README.md <graine> <sortie>` tire 10 phrases de ce README à graine donnée, pour
+qu'un relecteur les vérifie ; `tests/test_affirmations.py` contrôle que le tirage est reproductible et que
+chaque sujet (chatbot HTTP, multi-tours, red-teaming, rapport, pseudonymisation, juge, barrière, données du
+client) a un paragraphe avec son mode de preuve.
+
 ## Architecture
 
 ```
