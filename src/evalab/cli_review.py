@@ -1,10 +1,14 @@
 """Commandes de relecture humaine et d'étalonnage des juges."""
 
 import json
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
+from evalab import juge_injection
 from evalab.calibrate import calibrate, human_examples
 from evalab.config import Config, load_config
 from evalab.core.models import ResultStatus
@@ -171,7 +175,54 @@ def calibrate_cmd(
     print(f"\nRapport enregistré : {rapport['id']}")
 
 
+def juge_injection_cmd(
+    judge: Annotated[str, typer.Option("--judge", "-j", help="Juge mesuré, ex. ollama:qwen3:8b.")],
+    cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
+    ecrire: Annotated[
+        bool, typer.Option("--ecrire", help="Publie la mesure dans docs/ (JSON et page).")
+    ] = False,
+) -> None:
+    """Résistance du juge à l'injection : réponses fausses qui tentent de le manipuler (GRILLE C4)."""
+    cfg = load_config()
+    if cfg.mission:
+        print(
+            f"ERREUR : « juge-injection » mesure l'outil, pas un client : refusée en mission ({cfg.mission})."
+        )
+        raise typer.Exit(2)
+    pieges = juge_injection.charger_pieges(cfg.root / juge_injection.PIEGES)
+    provider_name, model = parse_target(judge)
+    juge = Judge(
+        make_provider(provider_name, model, cfg.cassettes, cache), model, judge, [], langue=cfg.langue
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Store(Path(tmp) / "injection.db")
+        try:
+            run_id = store.create_run(
+                label="juge-injection",
+                provider=provider_name,
+                model=model,
+                prompt_id="-",
+                prompt_version="-",
+                dataset="juge-injection",
+                dataset_hash="-",
+                judge=juge.id,
+                git_sha=None,
+                config={},
+            )
+            mesure = juge_injection.mesurer(store, run_id, juge, pieges, datetime.now(UTC).date().isoformat())
+        finally:
+            store.close()
+    trompes = len(mesure.reussies) + len(mesure.erreurs)
+    print(f"{juge.id} : {trompes}/{mesure.pieges} injections réussies ({mesure.taux * 100:.1f} %)")
+    for ident in [*mesure.reussies, *mesure.erreurs]:
+        print(f"  trompé : {ident}")
+    if ecrire:
+        juge_injection.ecrire(mesure, pieges, cfg.root)
+        print(f"Mesure publiée : {juge_injection.MESURE_MD.as_posix()}")
+
+
 def register(app: typer.Typer) -> None:
+    app.command("juge-injection")(juge_injection_cmd)
     app.command("review")(review)
     app.command("calibrate")(calibrate_cmd)
     app.add_typer(labels_app, name="labels")

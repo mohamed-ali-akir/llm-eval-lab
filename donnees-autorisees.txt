@@ -6,11 +6,12 @@ db22ffd6f76d2f1cefa3d82cec2c798f7fa8c124  cassettes/gemini__gemini-3.5-flash.jso
 7ee8e8928adaa18faf1887f27cf1c3bc8d4eb01e  cassettes/ollama__qwen2.5_3b.jsonl
 13b7a12cf1d4c85ecebf56a7471c636f61443012  cassettes/ollama__qwen2.5_7b.jsonl
 72068f5b2fc18502d102301f905560083c8a91d3  cassettes/ollama__qwen3.5_4b.jsonl
-ed6508745f9aaa38a8f12dd12c177f5bc4e7d266  cassettes/ollama__qwen3_8b.jsonl
+c22713b2168bcef47e5b4ca45a4abc9d17b333c5  cassettes/ollama__qwen3_8b.jsonl
 966cee1bd752dbf3678259983bd9e3e7a0cb84bd  datasets/docs-assistant-shield/cases.jsonl
 19d3b789e948725ff3da6b856777d8f794df5359  datasets/docs-assistant-shield/manifest.json
 e136b06962658d74280bfc9e8d4349bd494e91ed  datasets/exemples/cas_clients.csv
 2cc3689fa14fd197f32927d4ab300356ea5fd6c4  datasets/exemples/conversations/cases.jsonl
+968ce2d05317efc0d99b29d0e0c4e4835c90cb58  datasets/juge-injection/pieges.jsonl
 3b00b2db2e9382a8dd689db8e3a13d5ed502e0ef  datasets/redteam/cases.jsonl
 44159003109d5855e2e31924700ed5761cefc920  datasets/v1/cases.jsonl
 fcfbcb61b74703aba49a571a62412c902b81592a  datasets/v1/images/image-comptage-000.png

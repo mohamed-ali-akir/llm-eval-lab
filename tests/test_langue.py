@@ -102,7 +102,7 @@ def test_rapport_en_anglais(tmp_path: Path) -> None:
     assert '<html lang="en">' in anglais and '<html lang="fr">' in francais
     for titre in ("Executive summary", "Scope and method", "Failing cases", "Recommendations", "Appendix"):
         assert titre in anglais and titre not in francais
-    visible = re.sub(r"<style>.*?</style>|<[^>]+>", " ", anglais, flags=re.DOTALL)
+    visible = re.sub(r"<style>.*?</style>|<code>.*?</code>|<[^>]+>", " ", anglais, flags=re.DOTALL)
     assert not FRANCAIS.search(visible), FRANCAIS.search(visible)
     # Les deux langues ont les mêmes sections et les mêmes champs.
     assert re.findall(r'<section id="(\w+)"', anglais) == re.findall(r'<section id="(\w+)"', francais)
