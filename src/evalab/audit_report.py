@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from evalab import repetitions
 from evalab.core.aggregate import summarize
 from evalab.core.models import Case, Metric
 from evalab.reporting import case_rows
@@ -209,8 +210,30 @@ def rapport_audit(
             f"<p><strong>Question :</strong> {_e(ec.question)}</p>",
             f"<blockquote>{_e(ec.reponse)}</blockquote></div>",
         ]
+    parties.append("</section>")
+    if (groupe := repetitions.groupe_de(store, run_id)) is not None:
+        _, ids, k = groupe
+        repetes = repetitions.analyser(store, ids)
+        instables = [c for c in repetes if not c.stable]
+        parties += [
+            '<section id="repetitions"><h2>Répétitions et cas instables</h2>',
+            f"<p>{k} passages de la même campagne ; accord moyen "
+            f"{_pct(sum(c.accord for c in repetes) / len(repetes)) if repetes else '—'}. "
+            "Un cas instable (verdict qui change d'un passage à l'autre) est exclu des conclusions fermes.</p>",
+        ]
+        if instables:
+            parties.append(
+                "<table><thead><tr><th>Cas</th><th>Accord</th><th>Verdicts</th></tr></thead><tbody>"
+            )
+            parties += [
+                f"<tr><td>{_e(c.case_id)}</td><td>{_pct(c.accord)}</td><td>{_e(' | '.join(c.signatures))}</td></tr>"
+                for c in instables
+            ]
+            parties.append("</tbody></table>")
+        else:
+            parties.append("<p>Aucun cas instable.</p>")
+        parties.append("</section>")
     parties += [
-        "</section>",
         '<section id="limites"><h2>Limites de la mesure</h2><ul>',
         f"<li>Juge : {_e(juge)}. Un juge automatique se trompe ; son accord avec des relectures humaines "
         "(κ) n'est connu que si un étalonnage a été fait sur ce type de questions.</li>",

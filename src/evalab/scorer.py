@@ -35,6 +35,7 @@ class Judge:
 class ScoringReport:
     judged: int = 0
     judge_errors: int = 0
+    sautes: int = 0  # cas non notés : plafond de coût atteint
 
 
 def ask_judge(
@@ -93,6 +94,7 @@ def score_run(
     on_progress: Callable[[int, int], None] | None = None,
     official: bool = True,
     rivals: dict[str, list[str]] | None = None,
+    arret: Callable[[], bool] | None = None,
 ) -> ScoringReport:
     """Note une campagne. `official=False` (étalonnage) : le juge ne devient pas celui de la campagne et ses
     appels sont tracés à part, pour ne pas fausser le coût et la latence de la campagne.
@@ -117,7 +119,9 @@ def score_run(
         store.set_judge(run_id, judge.id)
     kind = "judge" if official else "calibration"
 
-    def one(r: dict[str, str]) -> bool:
+    def one(r: dict[str, str]) -> bool | None:
+        if arret is not None and arret():
+            return None
         case = par_id[r["case_id"]]
         try:
             image = (
@@ -133,8 +137,11 @@ def score_run(
 
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         for i, ok in enumerate(pool.map(one, resultats), start=1):
-            report.judged += ok
-            report.judge_errors += not ok
+            if ok is None:
+                report.sautes += 1
+            else:
+                report.judged += ok
+                report.judge_errors += not ok
             if on_progress:
                 on_progress(i, len(resultats))
     return report

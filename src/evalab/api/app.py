@@ -200,9 +200,10 @@ def create_app(cfg: Config) -> FastAPI:
             for c in liste:
                 if c.id == case_id:
                     return c
-        # Charger les autres jeux éventuellement présents dans datasets/ (ex. docs-assistant-shield).
-        racine_jeux = cfg.root / "datasets"
-        if racine_jeux.is_dir():
+        # Charger les autres jeux : ceux de la mission (jeux importés) puis ceux du projet (datasets/).
+        for racine_jeux in dict.fromkeys((cfg.dossier_jeux, cfg.root / "datasets")):
+            if not racine_jeux.is_dir():
+                continue
             for d in sorted(racine_jeux.iterdir()):
                 if d.is_dir() and d.name not in dataset_cache and (d / "cases.jsonl").is_file():
                     cases_for_dataset(d.name)

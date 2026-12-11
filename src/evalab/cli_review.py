@@ -34,7 +34,7 @@ def review(
     cfg = load_config()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    cases = dataset_store.load(cfg.dataset)
+    cases = dataset_store.load(cfg.jeu_de_campagne((store.run(run_id) or {}).get("dataset")))
     reponses = {
         r["case_id"]: r["response"]
         for r in store.query(
@@ -118,7 +118,8 @@ def calibrate_cmd(
     cfg = load_config()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    cases = dataset_store.load(cfg.dataset)
+    dossier = cfg.jeu_de_campagne((store.run(run_id) or {}).get("dataset"))
+    cases = dataset_store.load(dossier)
     exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
     exemples = human_examples(store, cases, fewshot, exclude) if fewshot else []
     juges = []
@@ -140,7 +141,7 @@ def calibrate_cmd(
                 exemples,
             )
         )
-    rapport = calibrate(store, run_id, cases, cfg.dataset, juges, perturb, concurrency)
+    rapport = calibrate(store, run_id, cases, dossier, juges, perturb, concurrency)
     print(f"\nÉTALONNAGE de {run_id} (relectures humaines correspondantes : {rapport['humain']})")
     for jid, r in rapport["juges"].items():
         print(f"\n{jid}  ({r['notes']} cas notés, {r['erreurs']} erreurs)")

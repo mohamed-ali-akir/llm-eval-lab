@@ -35,6 +35,14 @@ class Config:
         """Description des chatbots `http:<nom>` : celle de la mission si elle est active."""
         return (self.jeux.parent if self.mission and self.jeux else self.root) / "cibles-http.toml"
 
+    def jeu_de_campagne(self, nom: object) -> Path:
+        """Dossier du jeu enregistré par une campagne : jeux de la mission ou du projet, sinon le jeu configuré."""
+        if isinstance(nom, str) and nom:
+            for racine in (self.dossier_jeux, self.root / "datasets"):
+                if (racine / nom / "cases.jsonl").is_file():
+                    return racine / nom
+        return self.dataset
+
     @property
     def dossier_jeux(self) -> Path:
         return self.jeux or self.root / "datasets"

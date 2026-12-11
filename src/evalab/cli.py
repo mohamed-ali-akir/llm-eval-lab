@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -122,12 +123,7 @@ def _run_dataset_dir(cfg: Config, store: Store, run_id: str, dataset: str | None
     """Résout le dossier du jeu de données d'une campagne (option explicite, sinon nom enregistré, sinon config)."""
     if dataset:
         return _dataset_dir(cfg, dataset)
-    nom = (store.run(run_id) or {}).get("dataset")
-    if isinstance(nom, str) and nom:
-        for racine in (cfg.dossier_jeux, cfg.root / "datasets"):
-            if (racine / nom / "cases.jsonl").is_file():
-                return racine / nom
-    return cfg.dataset
+    return cfg.jeu_de_campagne((store.run(run_id) or {}).get("dataset"))
 
 
 @dataset_app.command("stats")
@@ -268,6 +264,7 @@ def run(
     groupe = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     campagnes: dict[str, list[str]] = {spec: [] for spec in cibles}
     erreurs = tentes = 0
+    deja = 0.0  # dépense des campagnes précédentes de cette commande (--max-cost les couvre toutes)
     for repetition in range(repeat):
         for spec in repetitions.ordre_des_cibles(cibles, repetition):
             run_id, err, n = _campagne(
@@ -296,7 +293,9 @@ def run(
                 },
                 repetition,
                 repeat,
+                deja,
             )
+            deja += estimation.depense(store, run_id, cfg.raw)
             campagnes[spec].append(run_id)
             erreurs += err
             tentes += n
@@ -326,6 +325,7 @@ def _campagne(
     config: dict[str, Any],
     repetition: int,
     repeat: int,
+    deja: float = 0.0,
 ) -> tuple[str, int, int]:
     """Une campagne d'une cible : rend son identifiant, ses erreurs (cible et juge) et les cas tentés."""
     provider_name, model = parse_target(target)
@@ -352,7 +352,7 @@ def _campagne(
             print(f"  {i}/{n}")
 
     def plafond_atteint() -> bool:
-        return max_cost is not None and estimation.depense(store, run_id, cfg.raw) >= max_cost
+        return max_cost is not None and deja + estimation.depense(store, run_id, cfg.raw) >= max_cost
 
     with store.closing_on_error(run_id):
         outcomes = execute(
@@ -377,15 +377,32 @@ def _campagne(
         sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
         store.finish_run(run_id, "interrupted")
         print(
-            f"ARRÊT : plafond de {max_cost:.4f} $ atteint (dépense {estimation.depense(store, run_id, cfg.raw):.4f} $) ; "
+            f"ARRÊT : plafond de {max_cost:.4f} $ atteint (dépense {deja + estimation.depense(store, run_id, cfg.raw):.4f} $) ; "
             f"{sautes} cas non joués (evalab resume {run_id} pour finir), notation non lancée."
         )
         store.close()
         raise typer.Exit(1)
     store.finish_run(run_id)
-    judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, dataset_dir=dossier_jeu)
+    judge_errors = _score(
+        cfg,
+        store,
+        run_id,
+        judge,
+        cache,
+        concurrency,
+        dataset_dir=dossier_jeu,
+        arret=plafond_atteint if max_cost is not None else None,
+    )
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
+    if plafond_atteint() and judge:
+        print(
+            f"ARRÊT : plafond de {max_cost:.4f} $ atteint pendant la notation "
+            f"(dépense {deja + estimation.depense(store, run_id, cfg.raw):.4f} $) ; "
+            f"evalab score {run_id} --judge {judge} pour finir."
+        )
+        store.close()
+        raise typer.Exit(1)
     return run_id, compte[ResultStatus.ERROR] + judge_errors, len(outcomes) - compte[ResultStatus.SKIPPED]
 
 
@@ -506,16 +523,19 @@ def _score(
     concurrency: int,
     fewshot: int = 0,
     dataset_dir: Path | None = None,
+    arret: Callable[[], bool] | None = None,
 ) -> int:
-    """Note la campagne ; rend le nombre d'erreurs du juge."""
+    """Note la campagne ; rend le nombre d'erreurs du juge. `arret` (plafond de coût) saute les cas restants."""
     _juge_exige_en_mission(cfg, judge_spec)
     dossier = dataset_dir or cfg.dataset
     cases = dataset_store.load(dossier)
     judge = _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier) if judge_spec else None
     print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
-    rep = score_run(store, run_id, cases, dossier, judge, concurrency)
+    rep = score_run(store, run_id, cases, dossier, judge, concurrency, arret=arret)
     if judge:
         print(f"  juge : {rep.judged} cas notés, {rep.judge_errors} erreurs")
+    if rep.sautes:
+        print(f"  {rep.sautes} cas non notés : plafond de coût atteint (--max-cost)")
     return rep.judge_errors
 
 
@@ -645,6 +665,10 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         print(
             f"  {NOMS[m]:<15} {barre:<30} {s.mean:>4.0%}  [{s.low:.0%}-{s.high:.0%}]  n={s.n:<4} ({sources}){sens}"
         )
+    if (groupe := repetitions.groupe_de(store, run_id)) is not None:
+        cible, ids, k = groupe
+        for ligne in repetitions.lignes(cible, repetitions.analyser(store, ids), k):
+            print(ligne)
     regles = sum(s.sources.get("regle", 0) for s in resume.values())
     if regles:
         print(
