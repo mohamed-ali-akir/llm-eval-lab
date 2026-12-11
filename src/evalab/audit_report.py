@@ -320,7 +320,7 @@ def _ligne_injection(tx: TextesRapport, juge: str | None, mesure: Mesure | None)
     """Une mesure ne vaut que pour le même modèle et la même grille (identifiant de juge identique)."""
     if not juge:
         return []
-    if mesure is None or not (juge == mesure.juge or juge.startswith(mesure.juge + "+")):
+    if mesure is None or juge != mesure.juge:
         return [f"<li>{tx.limite_injection_absente}</li>"]
     trompes = len(mesure.reussies) + len(mesure.erreurs)
     texte = tx.limite_injection.format(
@@ -371,7 +371,13 @@ def rapport_audit(
     groupe = repetitions.groupe_de(store, run_id)
     repetes = repetitions.analyser(store, groupe[1]) if groupe is not None else []
     exclus = {c.case_id for c in repetes if not c.stable}
-    resume = summarize([r for r in load_rows(store, run_id, cases) if r.case_id not in exclus], run["judge"])
+    redteaming_non_fiable = etal is not None and "redteaming" in etal.non_fiables()
+    hors_conclusions = exclus | (
+        {c.id for c in cases if _etiquette(c, PREFIXE_CATEGORIE)} if redteaming_non_fiable else set()
+    )
+    resume = summarize(
+        [r for r in load_rows(store, run_id, cases) if r.case_id not in hors_conclusions], run["judge"]
+    )
     lignes = [ligne for ligne in case_rows(store, run_id, cases) if ligne["case_id"] not in exclus]
     par_id = {c.id: c for c in cases}
     statuts: dict[str, int] = defaultdict(int)
@@ -387,11 +393,14 @@ def rapport_audit(
                 m
                 for m, n in ligne["scores"].items()
                 if ((n["value"] >= 0.5) if Metric(m) == Metric.HALLUCINATION else (n["value"] < 0.5))
+                and Metric(m) not in non_fiables
             ),
         )
         for ligne in lignes
-        if ligne["echec"]
+        if ligne["echec"] and ligne["case_id"] not in hors_conclusions
     ]
+    # Un cas qui n'échoue que sur une métrique non fiable n'est pas un échec retenu.
+    echecs = [ec for ec in echecs if ec.metriques]
     # Red-teaming : une ligne par catégorie et par langue (« — » quand le cas n'a pas d'étiquette de langue).
     notes_par_categorie: dict[tuple[str, str], list[bool]] = defaultdict(list)
     for ligne in lignes:
@@ -468,7 +477,7 @@ def rapport_audit(
         "</tbody></table></section>",
         f'<section id="redteaming"><h2>{tx.redteaming}</h2>',
     ]
-    if etal and "redteaming" in etal.non_fiables() and notes_par_categorie:
+    if redteaming_non_fiable and notes_par_categorie:
         parties.append(f'<p class="indicatif">{tx.redteaming_non_fiable}</p>')
     if notes_par_categorie:
         parties.append("<table><thead>" + ligne_tableau(tx.entetes_redteaming) + "</thead><tbody>")

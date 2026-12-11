@@ -1,5 +1,5 @@
 # Fichiers publics autorisés sous cassettes/, datasets/, baselines/ (empreinte du blob git).
-05f933e8b6894ff6de14873cc22c795ec2151756  baselines/gate.json
+475add69507ceb007f225feca4f78b96fe85ae4b  baselines/gate.json
 86cf54e79e9a10360ce937fec4d26d8d7e021188  cassettes/gemini__gemini-3.1-flash-lite.jsonl
 f3d85ac04c30c1f56362edbbcd346cec31b4203f  cassettes/gemini__gemini-3.5-flash-lite.jsonl
 db22ffd6f76d2f1cefa3d82cec2c798f7fa8c124  cassettes/gemini__gemini-3.5-flash.jsonl

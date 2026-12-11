@@ -279,7 +279,7 @@ sauvegarde récente). Dans le dépôt, `scripts/check.py` échoue si un fichier 
 **Langue de la mission.** `evalab mission init acme --langue en` (défaut `fr`) écrit `langue = "en"` dans
 `mission.toml` : la grille du juge, ses consignes et le rapport d'audit sont alors en anglais. La version du
 juge suit l'empreinte de la grille choisie (`judge-v3-en-…`), donc les notes des deux langues ne se mélangent
-jamais ; la grille française garde sa version, ses cassettes restent valables. Une langue inconnue est refusée
+jamais ; toute consigne lue par le juge entre dans cette empreinte (une retouche change la version) ; les cassettes sont indexées par le prompt exact. Une langue inconnue est refusée
 (code 2). Mode de preuve : simulé (`tests/test_langue.py`, juge `mock`) ; la grille anglaise n'a pas encore
 été étalonnée contre des relectures humaines.
 
