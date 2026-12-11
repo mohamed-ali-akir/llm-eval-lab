@@ -209,6 +209,13 @@ de la mesure, recommandations tirées des échecs, annexe de traçabilité (empr
 commits). Un score calculé sur moins de 30 cas est marqué « indicatif ». Même campagne, même HTML, à la
 date près. Mode de preuve : simulé (`tests/test_rapport_audit.py`).
 
+**Kit de mission** (`docs/mission/`) : offre type sans prix, protocole pas à pas, modèles de contrat de
+sous-traitance (RGPD art. 28), de registre des traitements et de fiche d'information (tous trois à faire
+valider par un juriste), et un rapport d'exemple, `docs/mission/exemple-rapport.html` : la suite de
+red-teaming posée à un chatbot fictif qui cède au jeu de rôle, notée par un juge simulé. Le script
+`scripts/exemple_rapport.py` le régénère, et `tests/test_kit_mission.py` vérifie qu'il est identique
+au fichier versionné. Mode de preuve : simulé.
+
 ### Chatbot du client par HTTP
 
 ```bash
