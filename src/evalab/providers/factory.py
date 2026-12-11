@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from evalab.licences import verifier_licence
 from evalab.providers.base import ChatProvider
 from evalab.providers.cache import CachedProvider, CacheMode
 from evalab.providers.docs_assistant import DocsAssistantProvider
@@ -30,7 +31,9 @@ def make_provider(
     mode: CacheMode,
     cibles_http: Path | None = None,
     pseudo: Pseudonymiseur | None = None,
+    mission: Path | None = None,
 ) -> CachedProvider:
+    verifier_licence(mission, provider, model)
     inner: ChatProvider | None = None
     if mode != CacheMode.REPLAY:
         if provider == "ollama":

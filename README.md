@@ -113,6 +113,17 @@ evalab run mock:ignorant --per-suite 2      # une campagne de 20 cas
 evalab report last                          # la carte des scores dans le terminal
 ```
 
+**Coût et durée annoncés.** `evalab run <cible> --judge <juge> --dry-run` n'appelle rien et ne crée pas de
+campagne : il affiche, pour la cible puis le juge, le nombre d'appels (un par tour d'une conversation),
+les jetons estimés (4 caractères par jeton, 250 jetons par réponse, l'historique renvoyé à chaque tour),
+le coût et la durée. Les tarifs se règlent dans `evalab.toml` (`[tarifs."openai:gpt-4o-mini"]` avec
+`entree` et `sortie` en dollars par million de jetons ; prix indicatifs de Gemini fournis ; `ollama` et
+`mock` à 0), la latence par appel dans `[latence_s]` (3 s par défaut) ; un tarif inconnu est signalé.
+`--max-cost <dollars>` vérifie la dépense avant chaque cas (coût rapporté par le fournisseur, ou jetons ×
+tarif s'il est plus élevé) : au plafond, les cas restants ne sont pas joués, la notation n'est pas lancée,
+la campagne est marquée interrompue (code 1) et `evalab resume` la finit. Limite : avec `-c N`, jusqu'à
+N − 1 appels déjà partis peuvent dépasser le plafond. Mode de preuve : simulé (`tests/test_estimation.py`).
+
 `evalab run` rappelle toujours la cible (`--cache off` par défaut) ; `--cache auto` réutilise les réponses de
 `cassettes/`, `--cache record` les enregistre. Les cassettes du faux modèle (`cassettes/mock__*`) ne sont pas suivies.
 
@@ -222,6 +233,13 @@ commande, y compris dans `sauvegardes/` (fichier échu effacé, campagnes échue
 sauvegarde récente). Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
 `baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
 (`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).
+
+**Licences en mission.** Une mission est un usage commercial : comme cible ou comme juge, `claude:`
+(abonnement Claude, usage commercial interdit par ses conditions) est refusé, Gemini aussi tant que
+`mission.toml` ne contient pas `[gemini]` puis `paid_tier = true` (l'offre gratuite autorise Google à
+réutiliser les données), ainsi que `qwen2.5:3b` (licence Qwen Research). Le refus donne la raison (code 2),
+même en rejeu de cassettes et avec `--dry-run`. Hors mission, rien n'est refusé. Mode de preuve : simulé
+(`tests/test_licences_mission.py`).
 
 **Pseudonymisation.** En mission, les données personnelles sont remplacées par un jeton stable
 (`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le

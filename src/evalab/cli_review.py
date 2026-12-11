@@ -127,7 +127,13 @@ def calibrate_cmd(
         juges.append(
             Judge(
                 make_provider(
-                    provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()
+                    provider_name,
+                    model,
+                    cfg.cassettes,
+                    cache,
+                    cfg.cibles_http,
+                    cfg.pseudonymiseur(),
+                    cfg.dossier_mission,
                 ),
                 model,
                 spec,

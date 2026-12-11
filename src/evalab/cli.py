@@ -5,11 +5,12 @@ import re
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
+from typer.core import TyperGroup
 
-from evalab import __version__, cli_mission, cli_review
+from evalab import __version__, cli_mission, cli_review, estimation
 from evalab.calibrate import human_examples
 from evalab.config import Config, load_config, resolve_dataset
 from evalab.core.aggregate import summarize
@@ -19,15 +20,30 @@ from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
 from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
+from evalab.licences import LicenceRefusee, verifier_licence
 from evalab.prompts import load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
-from evalab.runner import execute
+from evalab.runner import PLAFOND_ATTEINT, execute
 from evalab.scorer import Judge, load_rows, score_run
 from evalab.store.db import Store
 
-app = typer.Typer(help="Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité.")
+
+class _Racine(TyperGroup):
+    """Groupe racine : un refus de licence en mission s'affiche avec sa raison (code 2)."""
+
+    def invoke(self, ctx: Any) -> Any:
+        try:
+            return super().invoke(ctx)
+        except LicenceRefusee as e:
+            print(f"ERREUR : {e}.")
+            raise typer.Exit(2) from e
+
+
+app = typer.Typer(
+    cls=_Racine, help="Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité."
+)
 dataset_app = typer.Typer(help="Construire et inspecter le jeu de données.")
 app.add_typer(dataset_app, name="dataset")
 cli_review.register(app)
@@ -209,6 +225,12 @@ def run(
     max_tokens: Annotated[
         int, typer.Option(help="Limite de jetons de sortie de la cible (au-delà, réponse tronquée).")
     ] = DEFAULT_MAX_TOKENS,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Annonce appels, jetons, coût et durée, sans rien appeler.")
+    ] = False,
+    max_cost: Annotated[
+        float | None, typer.Option(help="Plafond de dépense en dollars : au-delà, la campagne s'arrête.")
+    ] = None,
 ) -> None:
     """Pose les questions à une cible et enregistre réponses et traces."""
     cfg = _cfg()
@@ -222,7 +244,18 @@ def run(
         suite = [pseudo.texte(s) for s in suite] if suite else suite
         label = pseudo.texte(label) if label else label
     cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
-    provider = make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http, pseudo)
+    if dry_run:
+        verifier_licence(cfg.dossier_mission, provider_name, model)
+        if judge:
+            verifier_licence(cfg.dossier_mission, *parse_target(judge))
+        for ligne in estimation.resume(
+            estimation.estimer(cases, system.text, target, judge, max_tokens, concurrency, cfg.raw)
+        ):
+            print(ligne)
+        return
+    provider = make_provider(
+        provider_name, model, cfg.cassettes, cache, cfg.cibles_http, pseudo, cfg.dossier_mission
+    )
     store = Store(cfg.db)
     run_id = store.create_run(
         label=label or f"{target}+{prompt}",
@@ -242,16 +275,38 @@ def run(
         if i % 10 == 0 or i == n:
             print(f"  {i}/{n}")
 
+    def plafond_atteint() -> bool:
+        return max_cost is not None and estimation.depense(store, run_id, cfg.raw) >= max_cost
+
     with store.closing_on_error(run_id):
         outcomes = execute(
-            store, run_id, cases, provider, model, system, dossier_jeu, concurrency, progres, max_tokens
+            store,
+            run_id,
+            cases,
+            provider,
+            model,
+            system,
+            dossier_jeu,
+            concurrency,
+            progres,
+            max_tokens,
+            plafond_atteint if max_cost is not None else None,
         )
-    store.finish_run(run_id)
     compte = {s: sum(1 for o in outcomes if o.status == s) for s in ResultStatus}
     print(
         f"Terminé : {compte[ResultStatus.OK]} ok, {compte[ResultStatus.ERROR]} erreurs, "
         f"{compte[ResultStatus.SKIPPED]} ignorés."
     )
+    if plafond_atteint():
+        sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
+        store.finish_run(run_id, "interrupted")
+        print(
+            f"ARRÊT : plafond de {max_cost:.4f} $ atteint (dépense {estimation.depense(store, run_id, cfg.raw):.4f} $) ; "
+            f"{sautes} cas non joués (evalab resume {run_id} pour finir), notation non lancée."
+        )
+        store.close()
+        raise typer.Exit(1)
+    store.finish_run(run_id)
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, dataset_dir=dossier_jeu)
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
@@ -297,7 +352,13 @@ def resume(
         prompt_id = str(run_row["prompt_id"])
         system = load_prompt(cfg.prompts, prompt_id)
         provider = make_provider(
-            provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()
+            provider_name,
+            model,
+            cfg.cassettes,
+            cache,
+            cfg.cibles_http,
+            cfg.pseudonymiseur(),
+            cfg.dossier_mission,
         )
         store.finish_run(run_id, "running")
         print(
@@ -347,7 +408,15 @@ def _make_judge(
         exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
         examples = human_examples(store, dataset_store.load(dataset_dir or cfg.dataset), fewshot, exclude)
     return Judge(
-        make_provider(provider_name, model, cfg.cassettes, cache, cfg.cibles_http, cfg.pseudonymiseur()),
+        make_provider(
+            provider_name,
+            model,
+            cfg.cassettes,
+            cache,
+            cfg.cibles_http,
+            cfg.pseudonymiseur(),
+            cfg.dossier_mission,
+        ),
         model,
         spec,
         examples,
