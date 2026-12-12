@@ -145,7 +145,7 @@ normalisées, voir `python scripts/grille.py --empreinte`). La dernière emprein
   bdbcf11b6779c0a62dfeabacd746c0f5caae5a36a83b5adf7e064d429a267009
 - 12/12/2026, intégrité de la notation, après deux relectures neuves (20 écarts, 13 corrigés et gelés
   par des tests, le reste écarté avec raison dans l'historique) :
-  5bbe9d00ebe540ad31a50d93cfc690f6ffe72ba9031a827abc28634c9ed72afc
+  2a39eb0b7c45c636facf823375ee4eaa232b3cbc1005fbb9c4ba4680c132fa5b
 
 ## Historique des changements de la grille
 

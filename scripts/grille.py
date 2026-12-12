@@ -857,6 +857,7 @@ def main() -> int:
         lignes.append(f"[{cid}]" + (f" ({c.note})" if c.note else ""))
         lignes += [f"  {statuts[p.cible]:15} {p.type:8} {p.cible}" for p in c.preuves]
     resultat["total"] = total
+    RAPPORTS.mkdir(exist_ok=True)
     (RAPPORTS / "grille.json").write_text(
         json.dumps(resultat, indent=1, ensure_ascii=False), encoding="utf-8"
     )
