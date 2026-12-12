@@ -12,6 +12,10 @@ from typing import Any
 import pytest
 
 _RESULTATS: dict[str, dict[str, Any]] = {}
+# Chemin du rapport retiré de l'environnement au chargement : simple hygiène, pas une protection (le
+# chemin reste dans sys.argv). La notation ne se fie pas à ce fichier seul : grille.py recoupe avec le
+# rapport JUnit et avec le résumé affiché par pytest.
+_CHEMIN = os.environ.pop("GRILLE_RAPPORT_TESTS", "")
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -34,6 +38,5 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    chemin = os.environ.get("GRILLE_RAPPORT_TESTS")
-    if chemin:
-        Path(chemin).write_text(json.dumps(_RESULTATS, indent=1, ensure_ascii=False), encoding="utf-8")
+    if _CHEMIN:
+        Path(_CHEMIN).write_text(json.dumps(_RESULTATS, indent=1, ensure_ascii=False), encoding="utf-8")

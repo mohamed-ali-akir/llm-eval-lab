@@ -143,6 +143,9 @@ normalisées, voir `python scripts/grille.py --empreinte`). La dernière emprein
 
 - 10/12/2026, après relecture neuve (20 écarts corrigés) :
   bdbcf11b6779c0a62dfeabacd746c0f5caae5a36a83b5adf7e064d429a267009
+- 12/12/2026, intégrité de la notation, après deux relectures neuves (20 écarts, 13 corrigés et gelés
+  par des tests, le reste écarté avec raison dans l'historique) :
+  5bbe9d00ebe540ad31a50d93cfc690f6ffe72ba9031a827abc28634c9ed72afc
 
 ## Historique des changements de la grille
 
@@ -150,3 +153,24 @@ normalisées, voir `python scripts/grille.py --empreinte`). La dernière emprein
   une preuve verte, plafonds cumulés et juriste en premier, export sans `AUDIT.md` ni points, empreinte
   de `grille.py` dans ce fichier, seuils chiffrés (B1, B2, B3, C4, A3, D2, E3), liste d'empreintes
   pour C2, cassettes du vrai juge pour B2 et C4, couverture de l'audit complète.
+- 12/12/2026 : intégrité de la notation, après deux relectures neuves qui ont chacune exécuté leurs
+  contournements. Corrigés, chacun gelé par un test de `tests/test_grille_integrite.py` :
+  - `grille.py` lance lui-même ses commandes figées (ruff, mypy, import-linter, données hors git,
+    web) en plus de `check.py`, qu'on pouvait amputer ou neutraliser ; son propre pytest doit
+    renvoyer 0 et son résumé affiché ne doit compter aucun échec ;
+  - pytest de la notation isolé : configuration générée (`-c`), aucun greffon chargé
+    automatiquement, `PYTHONPATH` réduit à une copie du greffon (un `src/pytest.py` ne remplace
+    plus pytest), rapports hors du dépôt ; il passe avant `check.py`, et les `.pth` de
+    site-packages ne doivent pas changer pendant la notation ;
+  - détection par l'arbre syntaxique, sur tout le code Python du dépôt : hooks pytest définis,
+    `hookimpl`/`specname`, `_pytest`, pytest modifié à chaud, `weakref.finalize`, `atexit`,
+    `os._exit`, fils d'exécution, accès aux résultats du greffon ; module de premier niveau
+    autre qu'`evalab` dans `src/` ;
+  - CI : jobs cités, `check` et `grille` figés par empreinte dans `grille.py` ; `defaults:`,
+    `if:` (avec ou sans guillemets) et `continue-on-error` refusés ; `grille.json` indique
+    l'origine de la note (seul l'artefact de la CI fait foi) ;
+  - C2 : l'étape « données client hors git » de `check.py` est vérifiée à l'argument près.
+  Écartés : la règle 3 (moitié des points) reste telle quelle ; un code volontairement encodé
+  ou obscurci passe les contrôles par motifs, et tout code exécuté par la notation peut en
+  dernier ressort la falsifier depuis son propre processus : ces cas relèvent du juge
+  (règle 9), qui lit le code exporté.
