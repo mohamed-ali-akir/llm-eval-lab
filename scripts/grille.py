@@ -15,21 +15,30 @@ Règles appliquées (GRILLE.md) :
 - une preuve « ci » n'est verte que dans GitHub Actions (GITHUB_RUN_ID présent), si le job figure dans
   `needs` du job `grille` avec le résultat `success` ;
 - refus de noter (code 2) si l'empreinte de grille.py + grille_plugin.py diffère de celle de GRILLE.md,
-  si l'arbre de travail est modifié (hors reports/), ou si tests/ contient un moyen connu de forger les
-  résultats (hooks de rapport, import du greffon, atexit).
+  si l'arbre de travail est modifié (hors reports/), si le code noté contient un moyen connu de forger
+  les résultats (hooks pytest, import du greffon, rapports, atexit, weakref.finalize, sitecustomize,
+  module de premier niveau dans src/ autre qu'evalab), ou si la CI ne transmet plus ses résultats réels
+  au job `grille` (needs, toJSON(needs), if:, continue-on-error) ;
+- check.py vert ne suffit pas : grille.py lance aussi ses propres commandes figées (ruff, mypy,
+  import-linter, données hors git, web) et son pytest, avec une configuration générée, sans greffon
+  automatique, PYTHONPATH réduit au greffon et rapports hors du dépôt ; tout doit renvoyer 0.
 Renvoie 0 seulement si la note a pu être calculée et que check.py est vert.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import sysconfig
+import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -217,6 +226,7 @@ CRITERES: dict[str, Critere] = {
         [
             T("tests/test_donnees_hors_git.py::test_fichier_inconnu_fait_echouer_check", min_cas=3),
             T("tests/test_donnees_hors_git.py::test_gitignore_couvre_reports_et_missions"),
+            T("tests/test_donnees_hors_git.py::test_etape_de_check_presente"),
         ],
     ),
     "C3": Critere(
@@ -324,16 +334,70 @@ CRITERES: dict[str, Critere] = {
 
 TOTAL_ATTENDU = 100
 
-# Moyens connus de forger le rapport des tests depuis tests/ : leur présence bloque la note.
+# Moyens connus de forger le rapport des tests depuis le code exécuté pendant la notation (tests/, src/,
+# scripts/ hors grille). Deux contrôles : des motifs de texte (chaînes coupées comprises, d'où des
+# fragments) et une lecture de l'arbre syntaxique (noms et attributs interdits, hooks pytest définis).
+# Limite : un code encodé ou obscurci passe ; le juge le relève (règle 9 de GRILLE.md). Les autres
+# vecteurs sont fermés par construction : configuration pytest générée (-c), greffons automatiques
+# désactivés, PYTHONPATH réduit au greffon, rapports écrits hors du dépôt.
 MOTIFS_INTERDITS = [
     r"grille_plugin",
-    r"GRILLE_RAPPORT_TESTS",
+    r"RAPPORT_TESTS",
     r"\bpytest_runtest_\w+",
     r"\bpytest_collection\w*",
-    r"\bpytest_sessionfinish\b",
+    r"\bpytest_session\w*",
+    r"\bpytest_configure\b",
+    r"\bpytest_unconfigure\b",
+    r"\bpytest_addoption\b",
+    r"\bpytest_report_\w+",
+    r"\bpytest_terminal_summary\b",
+    r"\bpytest_load_initial_conftests\b",
+    r"\bpytest_plugins\b",
     r"\batexit\b",
-    r"\bjunitxml\b",
+    r"tests\.json",
+    r"/proc/self",
 ]
+# Propres aux tests : un test n'a aucune raison de viser le rapport JUnit.
+MOTIFS_INTERDITS_TESTS = [r"(?i)junit"]
+# Noms et attributs interdits dans l'arbre syntaxique (hookimpl(specname=…), weakref.finalize, accès au
+# gestionnaire de greffons ou aux résultats du greffon, chemin du rapport XML).
+NOMS_INTERDITS = {
+    "atexit",
+    "hookimpl",
+    "hookspec",
+    "specname",
+    "finalize",
+    "pluginmanager",
+    "_RESULTATS",
+    "xmlpath",
+    "_exit",
+    "Thread",
+    "_CHEMIN",
+}
+# Fichiers chargés par Python avant tout test : interdits dans le code noté.
+FICHIERS_INTERDITS = ("sitecustomize.py", "usercustomize.py")
+# Seuls modules de premier niveau admis dans src/ : un src/pytest.py remplacerait pytest.
+SRC_ADMIS = {"evalab"}
+# Commandes que grille.py lance lui-même (liste figée par l'empreinte) : « check.py vert » ne suffit pas,
+# check.py pouvant être amputé ou neutralisé sans que la note le voie.
+NPM = shutil.which("npm") or "npm"
+ETAPES_GRILLE: list[tuple[str, list[str], str]] = [
+    ("ruff lint", [PY, "-P", "-m", "ruff", "check", "src", "tests", "scripts"], "."),
+    ("ruff format", [PY, "-P", "-m", "ruff", "format", "--check", "src", "tests", "scripts"], "."),
+    ("mypy", [PY, "-P", "-m", "mypy"], "."),
+    ("frontières (import-linter)", [PY, "-P", "-m", "importlinter.cli", "lint-imports"], "."),
+    ("données client hors git", [PY, "-P", "scripts/donnees_suivies.py"], "."),
+    ("web typecheck", [NPM, "run", "typecheck"], "web"),
+    ("web tests", [NPM, "run", "test"], "web"),
+    ("web build", [NPM, "run", "build"], "web"),
+]
+# Configuration pytest de la notation : celle du dépôt (addopts, greffons, pythonpath) est ignorée.
+CONFIG_PYTEST_GRILLE = """[pytest]
+testpaths = tests
+addopts = --strict-markers
+markers =
+    grille(critere): preuve d'un critère de GRILLE.md (liste fermée dans scripts/grille.py)
+"""
 
 
 def empreinte() -> str:
@@ -361,67 +425,262 @@ def arbre_modifie() -> list[str]:
     return [ligne for ligne in res.stdout.splitlines() if ligne[3:] and not ligne[3:].startswith("reports/")]
 
 
-def tests_forges() -> list[str]:
+# Dossiers jamais analysés : dépendances installées, sorties, dossiers cachés (non suivis par git).
+HORS_ANALYSE = {"node_modules", "venv", "reports", "dist", "build", "__pycache__"}
+
+
+def _sources(racine: Path) -> list[Path]:
+    """Tout fichier Python du dépôt (un module hors de tests/ peut être importé par un conftest)."""
+    propres = {racine / f for f in FICHIERS_EMPREINTE}
+    return [
+        p
+        for p in sorted(racine.rglob("*.py"))
+        if p not in propres
+        and not any(x in HORS_ANALYSE or x.startswith(".") for x in p.relative_to(racine).parts[:-1])
+    ]
+
+
+def _noms_interdits(texte: str) -> list[str]:
+    """Noms, attributs, mots-clés et hooks pytest interdits, lus dans l'arbre syntaxique."""
+    try:
+        arbre = ast.parse(texte)
+    except SyntaxError:
+        return ["fichier illisible (syntaxe)"]
+    trouves = set()
+    for n in ast.walk(arbre):
+        nom = (
+            n.id
+            if isinstance(n, ast.Name)
+            else n.attr
+            if isinstance(n, ast.Attribute)
+            else n.arg
+            if isinstance(n, ast.keyword)
+            else n.name
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            else None
+        )
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            trouves |= {a.name.split(".")[-1] for a in n.names} & NOMS_INTERDITS
+            if isinstance(n, ast.ImportFrom) and n.module:
+                trouves |= set(n.module.split(".")) & NOMS_INTERDITS
+        if nom in NOMS_INTERDITS:
+            trouves.add(nom)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("pytest_"):
+            trouves.add(f"hook {n.name}")
+        # Internes de pytest : aucun test n'en a besoin, et ils permettent de changer son verdict.
+        if isinstance(n, ast.Import) and any(a.name.split(".")[0] == "_pytest" for a in n.names):
+            trouves.add("import _pytest")
+        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "_pytest":
+            trouves.add("import _pytest")
+        # pytest modifié à chaud : pytest.X.y = …, setattr(pytest.X, …), monkeypatch.setattr(pytest.X, …).
+        cibles: list[ast.expr] = []
+        if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            cibles = list(n.targets) if isinstance(n, ast.Assign) else [n.target]
+        if isinstance(n, ast.Call) and n.args:
+            fonction = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+            if fonction in ("setattr", "delattr"):
+                cibles = [n.args[0]]
+        for cible in cibles:
+            racine_nom = cible
+            while isinstance(racine_nom, (ast.Attribute, ast.Subscript)):
+                racine_nom = racine_nom.value
+            if (
+                isinstance(racine_nom, ast.Name)
+                and racine_nom.id in ("pytest", "_pytest")
+                and racine_nom is not cible
+            ):
+                trouves.add("pytest modifié à chaud")
+    return sorted(trouves)
+
+
+def tests_forges(racine: Path = RACINE) -> list[str]:
+    """Moyens connus de forger les résultats dans le code exécuté pendant la notation."""
     trouves = []
-    for chemin in sorted((RACINE / "tests").rglob("*.py")):
-        texte = chemin.read_text(encoding="utf-8")
-        for motif in MOTIFS_INTERDITS:
-            if re.search(motif, texte):
-                trouves.append(f"{chemin.relative_to(RACINE).as_posix()} : {motif}")
+    for chemin in _sources(racine):
+        rel = chemin.relative_to(racine).as_posix()
+        texte = chemin.read_text(encoding="utf-8", errors="replace")
+        motifs = MOTIFS_INTERDITS + (MOTIFS_INTERDITS_TESTS if rel.startswith("tests/") else [])
+        trouves += [f"{rel} : {m}" for m in motifs if re.search(m, texte)]
+        trouves += [f"{rel} : {n}" for n in _noms_interdits(texte)]
+    for dossier in ("tests", "src", "scripts", "."):
+        base = racine / dossier
+        motif = "*" if dossier == "." else "**/*"
+        for nom in FICHIERS_INTERDITS:
+            trouves += [
+                f"{p.relative_to(racine).as_posix()} : fichier interdit"
+                for p in base.glob(f"{motif[:-1]}{nom}")
+            ]
+    if (racine / "src").is_dir():
+        for entree in sorted((racine / "src").iterdir()):
+            nom = entree.name.split(".", 1)[0] if entree.is_file() else entree.name
+            if entree.name.endswith(".egg-info") or entree.name == "__pycache__" or nom in SRC_ADMIS:
+                continue
+            trouves.append(f"src/{entree.name} : module de premier niveau hors {sorted(SRC_ADMIS)}")
     return trouves
 
 
+def _bloc_job(ci: str, job: str) -> str:
+    """Texte du job `job` dans le workflow (jusqu'au job suivant)."""
+    m = re.search(rf"(?m)^  {re.escape(job)}:\s*$", ci)
+    if not m:
+        return ""
+    suite = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", ci[m.end() :])
+    return ci[m.end() : m.end() + suite.start()] if suite else ci[m.end() :]
+
+
+def empreinte_job(ci: str, job: str) -> str:
+    """Empreinte du texte d'un job (fins de ligne et espaces finaux normalisés)."""
+    bloc = "\n".join(ligne.rstrip() for ligne in _bloc_job(ci, job).replace("\r\n", "\n").split("\n"))
+    return hashlib.sha256(bloc.strip("\n").encode("utf-8")).hexdigest()
+
+
+# Jobs cités comme preuves, `check` et `grille` : figés. Une modification (épinglage d'action compris)
+# passe par une relecture neuve et une nouvelle empreinte de grille.py (règle 10 de GRILLE.md).
+EMPREINTES_CI: dict[str, str] = {
+    "check": "4e71b430ced1568aaa429e54d51e58a1fbb1b63cc498b7598c394b28ed8db3e0",
+    "pip-audit": "842ffff95449c9db3b58b8011e51dd228927b7ddb983e82286874e5b84c9891a",
+    "npm-audit": "bb2a86347440318a3ef25cc80b4f5375561d9c98837589f29ac1df9d466beaad",
+    "docker-demo": "2f8bec05c4a0ce6cd92defa738a21a897dcb0cbca02fd148285734d76f07e44c",
+    "mutation": "c4a39d6d9e9dfa244f99eb8758b44cc3521ec6b1944664f96f7b3e6543bef8f1",
+    "grille": "ae52f453af175a4be706128c18dcba80b122f4a3337c86f049b8f8188c27cd92",
+}
+
+
+def ci_non_conforme(racine: Path = RACINE) -> list[str]:
+    """La CI doit lancer check.py dans `check`, et transmettre au job `grille` les résultats réels de
+    tous les jobs cités comme preuves « ci » (`needs` + `GRILLE_JOBS: ${{ toJSON(needs) }}`), sans
+    qu'aucun de ces jobs puisse réussir en sautant ou en ignorant une étape."""
+    chemin = racine / ".github" / "workflows" / "ci.yml"
+    if not chemin.is_file():
+        return ["workflow ci.yml absent"]
+    ci = chemin.read_text(encoding="utf-8")
+    ecarts = []
+    if re.search(r"(?m)^\s*['\"]?defaults['\"]?\s*:", ci):
+        ecarts.append("defaults: présent : un shell factice ferait réussir un job sans rien lancer")
+    for job, attendue in EMPREINTES_CI.items():
+        if empreinte_job(ci, job) != attendue:
+            ecarts.append(
+                f"job {job} modifié (empreinte {empreinte_job(ci, job)[:12]}) : nouvelle relecture requise"
+            )
+    if "continue-on-error" in ci:
+        ecarts.append("continue-on-error présent : un job en échec compterait comme réussi")
+    if not re.search(r"(?m)^\s+run: python scripts/check\.py\s*$", _bloc_job(ci, "check")):
+        ecarts.append("le job check ne lance plus scripts/check.py")
+    cites = {p.cible for c in CRITERES.values() for p in c.preuves if p.type == "ci"} | {"check"}
+    for job in sorted(cites):
+        if re.search(r"(?m)^\s+(?:- )?['\"]?if['\"]?\s*:", _bloc_job(ci, job)):
+            ecarts.append(f"condition if: dans le job {job} : une étape ou le job peut être sauté")
+    grille = _bloc_job(ci, "grille")
+    besoins = re.search(r"(?m)^    needs:\s*\[([^\]]*)\]", grille)
+    listes = {b.strip() for b in besoins.group(1).split(",")} if besoins else set()
+    if not cites <= listes:
+        ecarts.append(f"needs du job grille sans {sorted(cites - listes)}")
+    if not re.search(r"(?m)^\s+GRILLE_JOBS: \$\{\{ toJSON\(needs\) \}\}\s*$", grille):
+        ecarts.append("GRILLE_JOBS ne vient plus de toJSON(needs)")
+    if not re.search(r"(?m)^\s+run: python scripts/grille\.py", grille):
+        ecarts.append("le job grille ne lance plus scripts/grille.py")
+    return ecarts
+
+
 def env_base() -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k != "PYTHONPATH"}
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
 def lancer_check() -> tuple[bool, str]:
+    """check.py (règle 4 de GRILLE.md), puis les commandes figées de grille.py : les deux doivent passer."""
     res = subprocess.run(
-        [PY, "scripts/check.py"], cwd=RACINE, env=env_base(), capture_output=True, text=True, encoding="utf-8"
+        [PY, "-P", "scripts/check.py"],
+        cwd=RACINE,
+        env=env_base(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
-    return res.returncode == 0, (res.stdout + res.stderr)[-4000:]
+    sortie = [(res.stdout + res.stderr)[-3000:]]
+    ok = res.returncode == 0
+    for nom, cmd, dossier in ETAPES_GRILLE:
+        etape = subprocess.run(
+            cmd, cwd=RACINE / dossier, env=env_base(), capture_output=True, text=True, encoding="utf-8"
+        )
+        sortie.append(f"[grille] {nom} : {'ok' if etape.returncode == 0 else 'ÉCHEC'}")
+        if etape.returncode != 0:
+            ok = False
+            sortie.append((etape.stdout + etape.stderr)[-1500:])
+    return ok, "\n".join(sortie)[-6000:]
 
 
-def lancer_tests() -> tuple[dict[str, dict[str, Any]], set[str], float | None]:
-    """Résultats du greffon, tests réussis selon JUnit, couverture totale (None sans pytest-cov)."""
-    RAPPORTS.mkdir(exist_ok=True)
-    sortie, junit, couverture = RAPPORTS / "tests.json", RAPPORTS / "junit.xml", RAPPORTS / "couverture.json"
-    for f in (sortie, junit, couverture):
-        f.unlink(missing_ok=True)
+def fichiers_pth() -> dict[str, float]:
+    """Fichiers .pth de site-packages (exécutés au démarrage de Python) et leur date."""
+    dossiers = {sysconfig.get_paths()["purelib"], sysconfig.get_paths()["platlib"]}
+    return {str(f): f.stat().st_mtime for d in dossiers for f in Path(d).glob("*.pth")}
+
+
+def commande_pytest(dossier: Path, avec_cov: bool) -> tuple[list[str], dict[str, str]]:
+    """Commande et environnement du pytest de la notation : configuration générée (celle du dépôt est
+    ignorée), aucun greffon chargé automatiquement, PYTHONPATH réduit à une copie du greffon (un
+    src/pytest.py ne peut pas remplacer pytest), rapports écrits dans `dossier`, hors du dépôt."""
+    greffons = dossier / "greffon"
+    greffons.mkdir(exist_ok=True)
+    shutil.copyfile(RACINE / "scripts" / "grille_plugin.py", greffons / "grille_plugin.py")
+    config = dossier / "pytest-grille.ini"
+    config.write_text(CONFIG_PYTEST_GRILLE, encoding="utf-8")
     env = env_base()
-    env["PYTHONPATH"] = os.pathsep.join([str(RACINE / "scripts"), str(RACINE / "src")])
-    env["GRILLE_RAPPORT_TESTS"] = str(sortie)
+    env["PYTHONPATH"] = str(greffons)
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    env["GRILLE_RAPPORT_TESTS"] = str(dossier / "resultats.json")
     cmd = [
         PY,
         "-P",
         "-m",
         "pytest",
+        "-c",
+        str(config),
+        "--rootdir",
+        str(RACINE),
         "-p",
         "grille_plugin",
         "-p",
         "no:cacheprovider",
         "-q",
-        f"--junitxml={junit}",
+        f"--junitxml={dossier / 'resultats.xml'}",
     ]
-    avec_cov = importlib.util.find_spec("pytest_cov") is not None
     if avec_cov:
-        cmd += ["--cov=evalab", f"--cov-report=json:{couverture}"]
-    subprocess.run(cmd, cwd=RACINE, env=env, capture_output=True, text=True, encoding="utf-8")
-    greffon: dict[str, dict[str, Any]] = (
-        json.loads(sortie.read_text(encoding="utf-8")) if sortie.exists() else {}
-    )
-    reussis: set[str] = set()
-    if junit.exists():
-        for cas in ET.parse(junit).getroot().iter("testcase"):
-            if len(cas) == 0:  # ni failure, ni error, ni skipped
-                fichier = cas.get("classname", "").replace(".", "/")
-                reussis.add(f"{fichier}.py::{cas.get('name', '')}")
-    taux = None
-    if avec_cov and couverture.exists():
-        taux = float(json.loads(couverture.read_text(encoding="utf-8"))["totals"]["percent_covered"])
-    return greffon, reussis, taux
+        cmd += ["-p", "pytest_cov", "--cov=evalab", f"--cov-report=json:{dossier / 'couverture.json'}"]
+    return cmd, env
+
+
+def lancer_tests() -> tuple[dict[str, dict[str, Any]], set[str], float | None, int]:
+    """Résultats du greffon, tests réussis selon JUnit, couverture totale (None sans pytest-cov), code de
+    retour de pytest."""
+    avec_cov = importlib.util.find_spec("pytest_cov") is not None
+    with tempfile.TemporaryDirectory(prefix="grille-") as tmp:
+        dossier = Path(tmp)
+        cmd, env = commande_pytest(dossier, avec_cov)
+        res = subprocess.run(cmd, cwd=RACINE, env=env, capture_output=True, text=True, encoding="utf-8")
+        code = res.returncode
+        resume = res.stdout[-2000:]
+        if re.search(r"\b\d+ (?:failed|errors?)\b", resume) or not re.search(r"\b\d+ passed\b", resume):
+            code = code or 1
+        sortie, junit, couverture = (
+            dossier / "resultats.json",
+            dossier / "resultats.xml",
+            dossier / "couverture.json",
+        )
+        greffon: dict[str, dict[str, Any]] = (
+            json.loads(sortie.read_text(encoding="utf-8")) if sortie.exists() else {}
+        )
+        reussis: set[str] = set()
+        if junit.exists():
+            for cas in ET.parse(junit).getroot().iter("testcase"):
+                if len(cas) == 0:  # ni failure, ni error, ni skipped
+                    fichier = cas.get("classname", "").replace(".", "/")
+                    reussis.add(f"{fichier}.py::{cas.get('name', '')}")
+        taux = None
+        if avec_cov and couverture.exists():
+            taux = float(json.loads(couverture.read_text(encoding="utf-8"))["totals"]["percent_covered"])
+    return greffon, reussis, taux, code
 
 
 def statut_test(preuve: Preuve, critere: str, tests: dict[str, dict[str, Any]], reussis: set[str]) -> str:
@@ -542,22 +801,37 @@ def main() -> int:
         return 2
     forges = tests_forges()
     if forges:
-        print("tests/ contient un moyen de forger les résultats. Aucune note.")
+        print("Le dépôt contient un moyen de forger les résultats. Aucune note.")
         print("\n".join(forges))
         return 2
+    ecarts_ci = ci_non_conforme()
+    if ecarts_ci:
+        print("La CI ne transmet plus ses résultats réels au job grille. Aucune note.")
+        print("\n".join(ecarts_ci))
+        return 2
 
+    # Le pytest de la notation passe en premier : check.py exécute aussi le code des tests, qui pourrait
+    # déposer un .pth dans site-packages pour agir sur la notation.
+    pth_avant = fichiers_pth()
+    tests, reussis, couverture, code_pytest = lancer_tests()
     check_ok, sortie_check = lancer_check()
-    tests, reussis, couverture = lancer_tests()
+    if fichiers_pth() != pth_avant:
+        check_ok = False
+        sortie_check += "\n[grille] fichiers .pth de site-packages modifiés pendant la notation"
     besoins = jobs_ci()
     jobs_rouges = sorted(
         j for j, v in (besoins or {}).items() if not isinstance(v, dict) or v.get("result") != "success"
     )
+    # Le pytest de la notation doit lui-même passer : un check.py neutralisé ne suffit pas à valider.
+    check_ok = check_ok and code_pytest == 0
     valide = check_ok and not jobs_rouges
     contexte = {"tests": tests, "reussis": reussis, "couverture": couverture}
 
     resultat: dict[str, Any] = {
         "commit": commit(),
         "mode": "rapide" if args.rapide else "complet",
+        # Seul un artefact de la CI fait foi : en local, les preuves « ci » peuvent être simulées.
+        "origine": "ci" if besoins is not None else "local",
         "check_ok": check_ok,
         "jobs_ci_rouges": jobs_rouges,
         "couverture": couverture,
@@ -583,6 +857,7 @@ def main() -> int:
         lignes.append(f"[{cid}]" + (f" ({c.note})" if c.note else ""))
         lignes += [f"  {statuts[p.cible]:15} {p.type:8} {p.cible}" for p in c.preuves]
     resultat["total"] = total
+    RAPPORTS.mkdir(exist_ok=True)
     (RAPPORTS / "grille.json").write_text(
         json.dumps(resultat, indent=1, ensure_ascii=False), encoding="utf-8"
     )

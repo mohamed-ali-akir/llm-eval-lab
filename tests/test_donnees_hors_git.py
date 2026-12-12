@@ -79,6 +79,7 @@ def test_le_depot_reel_respecte_la_liste() -> None:
     assert res.returncode == 0, res.stdout + res.stderr
 
 
+@pytest.mark.grille("C2")
 def test_etape_de_check_presente() -> None:
     spec = __import__("importlib.util").util.spec_from_file_location("check", RACINE / "scripts" / "check.py")
     assert spec and spec.loader
@@ -86,5 +87,5 @@ def test_etape_de_check_presente() -> None:
     spec.loader.exec_module(module)
     etapes = {nom: cmd for nom, cmd, _ in module.ETAPES}
     assert "données client hors git" in etapes
-    assert any(str(a).endswith("donnees_suivies.py") for a in etapes["données client hors git"])
+    assert etapes["données client hors git"] == [module.PY, "scripts/donnees_suivies.py"]
     assert shutil.which("git")
