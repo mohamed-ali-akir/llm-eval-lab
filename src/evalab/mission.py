@@ -178,8 +178,11 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # est élaguée : seules restent les valeurs dont le jeton figure encore dans une donnée de la mission.
     table = mission.dossier / FICHIER_TABLE
     table_echue = table.is_file() and table.stat().st_mtime < limite.timestamp()
+    jeux_utilises = _jeux_des_campagnes(mission)
     for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
+            if sous == mission.jeux and f.relative_to(sous).parts[0] in jeux_utilises:
+                continue  # jeu d'une campagne conservée : il part avec elle, pas avant
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
                 f.unlink()
                 fichiers += 1
@@ -201,6 +204,17 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     if campagnes or relectures or fichiers or table_echue:
         fichiers += _elaguer_table(mission)
     return BilanPurge(campagnes, relectures, fichiers)
+
+
+def _jeux_des_campagnes(mission: Mission) -> set[str]:
+    """Noms des jeux de la mission utilisés par une campagne encore en base (après la purge des échues)."""
+    if not mission.db.exists():
+        return set()
+    store = Store(mission.db)
+    try:
+        return {Path(str(r["dataset"])).name for r in store.query("SELECT DISTINCT dataset FROM runs")}
+    finally:
+        store.close()
 
 
 def _elaguer_export(chemin: Path, limite: str) -> int:

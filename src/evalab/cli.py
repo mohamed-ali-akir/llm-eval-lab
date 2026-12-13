@@ -678,6 +678,9 @@ def audit_report(
         str | None,
         typer.Option("--date", help="Date imprimée dans le rapport (AAAA-MM-JJ, défaut : aujourd'hui)."),
     ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Écrire le rapport même si le jeu a changé depuis la campagne.")
+    ] = False,
 ) -> None:
     """Rapport d'audit livrable : un fichier HTML autonome, imprimable en PDF."""
     from evalab import etalonnage
@@ -688,6 +691,9 @@ def audit_report(
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
     dossier = _run_dataset_dir(cfg, store, run_id, dataset)
+    # Le livrable cite les questions du jeu : réimporté depuis (mêmes identifiants, autres questions), il
+    # citerait des questions jamais posées à cette campagne.
+    _check_dataset(cfg, store, run_id, force, dossier)
     pseudo = cfg.pseudonymiseur()
     html_rapport = rapport_audit(
         store,

@@ -84,7 +84,9 @@ def incomparable(a: dict[str, Any], b: dict[str, Any], dataset_hash: str) -> lis
     return ecarts
 
 
-def rapport_avant_apres(cmp: Comparison, decision: GateDecision, label_a: str, label_b: str, jeu: str) -> str:
+def rapport_avant_apres(
+    cmp: Comparison, decision: GateDecision, label_a: str, label_b: str, jeu: str, alerte: str | None = None
+) -> str:
     """Rapport de contre-audit en Markdown : métriques avant/après, décision, et **tous** les cas qui
     basculent (sans la troncature de l'affichage en console), pour le client qui a corrigé son chatbot."""
     lignes = [
@@ -95,6 +97,7 @@ def rapport_avant_apres(cmp: Comparison, decision: GateDecision, label_a: str, l
         f"- Jeu de questions : {jeu} ({cmp.cases} cas communs)",
         f"- Décision : {'aucune régression au-delà des seuils' if decision.passed else 'RÉGRESSION'}",
         *[f"  - {r}" for r in decision.reasons],
+        *([f"- Réserve : {alerte}"] if alerte else []),
         "",
         "## Métriques",
         "",
@@ -142,7 +145,7 @@ def print_decision(decision: GateDecision) -> None:
         typer.echo(f"  - {r}")
 
 
-def _afficher_puissance(gate: GateConfig, run: SuiteRun, chemin: Path) -> None:
+def _afficher_puissance(gate: GateConfig, run: SuiteRun, chemin: Path) -> str | None:
     """Puissance simulée de cette barrière (taux de la référence, ou de cette campagne sans référence)."""
     suites = {c.id: c.suite for c in run.cases}
     notes = baseline_scores(load_baseline(chemin)) if chemin.exists() else run.scores
@@ -159,6 +162,7 @@ def _afficher_puissance(gate: GateConfig, run: SuiteRun, chemin: Path) -> None:
     )
     if (alerte := puissance.avertissement(p)) is not None:
         typer.echo(alerte)
+    return alerte
 
 
 def register(app: typer.Typer) -> None:
@@ -255,7 +259,7 @@ def register(app: typer.Typer) -> None:
                 f"Campagne {run.run_id} : {len(run.cases)} cas, {run.target_errors} erreurs de la cible, "
                 f"{run.judge_errors} erreurs du juge"
             )
-            _afficher_puissance(gate, run, chemin)
+            alerte = _afficher_puissance(gate, run, chemin)
             if update_baseline:
                 write_baseline(chemin, baseline_document(gate, run, cfg.dataset.name))
                 affiche = chemin.relative_to(cfg.root) if chemin.is_relative_to(cfg.root) else chemin
@@ -281,7 +285,12 @@ def register(app: typer.Typer) -> None:
             rapport.parent.mkdir(parents=True, exist_ok=True)
             rapport.write_text(
                 rapport_avant_apres(
-                    cmp, decision, libelle_ref, f"{gate.target} + {gate.prompt}", cfg.dataset.name
+                    cmp,
+                    decision,
+                    libelle_ref,
+                    f"{gate.target} + {gate.prompt}",
+                    pseudo.texte(cfg.dataset.name) if (pseudo := cfg.pseudonymiseur()) else cfg.dataset.name,
+                    alerte,
                 ),
                 encoding="utf-8",
                 newline="\n",

@@ -84,7 +84,7 @@ class Detecteur:
 DETECTEURS = (
     Detecteur(
         "EMAIL",
-        re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"),
+        re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"),
         lambda _: True,
         str.lower,
     ),
@@ -110,7 +110,9 @@ DETECTEURS = (
     ),
     Detecteur(
         "TEL",
-        re.compile(rf"(?<![\w+])(?:(?:\+|00)33{SEP}?(?:\(0\){SEP}?)?|0)[1-9](?:{SEP}?\d{{2}}){{4}}(?!\d)"),
+        re.compile(
+            rf"(?<![\w+])(?:(?:\(\+33\)|\(0033\)|(?:\+|00)33){SEP}?(?:\(0\){SEP}?)?|0)[1-9](?:{SEP}?\d{{2}}){{4}}(?!\d)"
+        ),
         lambda _: True,
         lambda v: "0" + _chiffres(v)[-9:],
     ),
@@ -271,16 +273,26 @@ class Pseudonymiseur:
         return resultat
 
 
-def pseudonymiser_cas(cases: "list[Case]", pseudo: Pseudonymiseur) -> "list[Case]":
+def pseudonymiser_cas(cases: "list[Case]", pseudo: Pseudonymiseur, identifiants: bool = True) -> "list[Case]":
     """Tout le texte d'un cas passe par la pseudonymisation : la réponse du chatbot l'est aussi, la référence
     doit donc porter les mêmes jetons, et rien du cas n'arrive en clair dans la base (justification d'un
-    contrôle exact). Sans effet sur un cas déjà pseudonymisé (jeu importé en mission)."""
+    contrôle exact). Sans effet sur un cas déjà pseudonymisé (jeu importé en mission).
+
+    `identifiants=False` (lecture d'un jeu) : identifiant, suite et étiquettes restent tels qu'enregistrés,
+    pseudonymisés une fois pour toutes à l'import. Un nom ajouté à noms.txt plus tard ne doit pas les
+    changer, sinon les cas ne correspondent plus aux réponses en base (rapport à 0 cas)."""
     return [
         c.model_copy(
             update={
-                "id": pseudo.texte(c.id),
-                "suite": pseudo.texte(c.suite),
-                "tags": [pseudo.texte(t) for t in c.tags],
+                **(
+                    {
+                        "id": pseudo.texte(c.id),
+                        "suite": pseudo.texte(c.suite),
+                        "tags": [pseudo.texte(t) for t in c.tags],
+                    }
+                    if identifiants
+                    else {}
+                ),
                 "question": pseudo(c.question),
                 "aliases": [pseudo.texte(a) for a in c.aliases],
                 "reference": pseudo(c.reference),

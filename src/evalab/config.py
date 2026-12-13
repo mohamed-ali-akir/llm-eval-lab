@@ -43,7 +43,7 @@ class Config:
         """Cas d'un jeu ; en mission, pseudonymisés comme les réponses (jeu du projet passé par -d compris)."""
         cases = dataset_store.load(dossier)
         pseudo = self.pseudonymiseur()
-        return pseudonymiser_cas(cases, pseudo) if pseudo is not None else cases
+        return pseudonymiser_cas(cases, pseudo, identifiants=False) if pseudo is not None else cases
 
     @property
     def cibles_http(self) -> Path:
