@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from evalab.core.calibration import agreement, binarize
-from evalab.core.judge import JudgeParseError
+from evalab.core.judge import JudgeParseError, spec_du_juge
 from evalab.core.models import Case, Metric
 from evalab.providers.base import ProviderError
 from evalab.scorer import Judge, ask_judge
@@ -169,6 +169,6 @@ def meme_famille(cible: str, juge: str | None) -> str | None:
     """Famille commune de la cible et du juge (identifiant « judge:fournisseur:modèle@… » accepté)."""
     if not juge:
         return None
-    spec_juge = juge.removeprefix("judge:").split("@", 1)[0]
+    spec_juge = spec_du_juge(juge)
     f_cible, f_juge = famille(cible), famille(spec_juge)
     return f_cible if f_cible and f_cible == f_juge else None

@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
+from evalab.providers.base import ChatRequest, ChatResponse, ProviderError, jetons_estimes
 from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import host_label, mask_secret, validate_http_url
 
@@ -203,11 +203,18 @@ class HttpProvider:
         valeurs = {"question": request.user, "system": request.system, "historique": historique}
         corps = _remplit(self._cible.corps, valeurs, request.messages())
         try:
-            return with_retries(lambda: self._attempt(corps), self._retry)
+            reponse = with_retries(lambda: self._attempt(corps), self._retry)
         except ProviderError as e:
             masque = meme_classe(e, self._masque(str(e)))
             masque.attempts = e.attempts
             raise masque from None
+        # Le chatbot du client ne rapporte pas ses jetons : estimés comme par `run --dry-run`, pour que
+        # `--max-cost` et le coût des spans suivent la dépense avec `[tarifs."http:<nom>"]` (GRILLE D3).
+        reponse.input_tokens = reponse.input_tokens or jetons_estimes(
+            request.system + historique + request.user
+        )
+        reponse.output_tokens = reponse.output_tokens or jetons_estimes(reponse.text)
+        return reponse
 
     def _attempt(self, corps: Any) -> ChatResponse:
         label = f"http:{self._cible.nom}"

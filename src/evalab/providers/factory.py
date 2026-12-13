@@ -66,6 +66,8 @@ def make_provider(
         inner = PseudoProvider(inner, pseudo)  # avant la cassette : elle ne voit que des jetons
     fichier = cassettes / f"{provider}__{model.replace(':', '_').replace('/', '_')}.jsonl"
     cached = CachedProvider(inner, fichier, mode, name=provider)
+    if pseudo is not None:
+        cached.masque = pseudo.texte
     if mode == CacheMode.REPLAY and provider == "ollama":
         cached.supports_images = OllamaProvider.supports_images_for(model)
     elif mode == CacheMode.REPLAY and provider in ("docs-assistant", "http"):

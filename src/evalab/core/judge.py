@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -391,6 +392,17 @@ def parse_verdict(text: str, case: Case, source: str) -> list[Score]:
             Score(metric=metric, value=float(valeur), source=source, rationale=v.raisonnement[:500])
         )
     return scores
+
+
+def spec_du_juge(identifiant: str) -> str:
+    """Modèle d'un identifiant de juge : `judge:gemini:x@judge-v3-…+fewshot2-…` donne `gemini:x`."""
+    return identifiant.removeprefix("judge:").split("@", 1)[0]
+
+
+def exemples_du_juge(identifiant: str) -> int:
+    """Nombre d'exemples few-shot d'un identifiant de juge (0 sans exemple)."""
+    trouve = re.search(r"\+fewshot(\d+)-", identifiant)
+    return int(trouve.group(1)) if trouve else 0
 
 
 def judge_id(

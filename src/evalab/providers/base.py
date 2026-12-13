@@ -52,6 +52,14 @@ class ChatRequest:
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
 
 
+# Estimation des jetons quand un fournisseur ne les rapporte pas (chatbot HTTP, `run --dry-run`).
+CARACTERES_PAR_JETON = 4
+
+
+def jetons_estimes(texte: str) -> int:
+    return -(-len(texte) // CARACTERES_PAR_JETON)
+
+
 @dataclass
 class ChatResponse:
     text: str

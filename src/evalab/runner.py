@@ -120,8 +120,11 @@ def _conversation(
         )
     notes = case.tours_a_noter()
     texte = "\n\n".join(reponses[i - 1].text for i in notes)
+    # Les tours du cas sont stockés tels qu'envoyés au modèle : pseudonymisés en mission (GRILLE C1),
+    # même pour un cas qui n'est pas passé par l'import.
+    masque = getattr(provider, "masque", None) or (lambda texte: texte)
     transcription = [
-        {"tour": i, "utilisateur": u, "assistant": r.text}
+        {"tour": i, "utilisateur": masque(u), "assistant": r.text}
         for i, (u, r) in enumerate(zip(case.turns, reponses, strict=True), 1)
     ]
     meta = {k: v for r in reponses for k, v in r.meta.items()}

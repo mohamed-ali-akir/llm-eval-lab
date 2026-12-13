@@ -133,7 +133,7 @@ le coût et la durée. Les tarifs se règlent dans `evalab.toml` (`[tarifs."open
 `mock` à 0), la latence par appel dans `[latence_s]` (3 s par défaut) ; un tarif inconnu est signalé.
 `--max-cost <dollars>` exige un tarif connu pour la cible et le juge (sinon refus, code 2 : une dépense
 non chiffrée compterait 0 $ et le plafond ne protégerait de rien), puis vérifie la dépense avant chaque cas
-(coût rapporté par le fournisseur, ou jetons × tarif s'il est plus élevé) : au plafond, les cas restants ne sont pas joués, la notation n'est pas lancée,
+(coût rapporté par le fournisseur, ou jetons × tarif s'il est plus élevé ; pour un chatbot `http:` qui ne rapporte pas ses jetons, ils sont estimés à 4 caractères par jeton) : au plafond, les cas restants ne sont pas joués, la notation n'est pas lancée,
 la campagne est marquée interrompue (code 1) et `evalab resume` la finit. Limite : avec `-c N`, jusqu'à
 N − 1 appels déjà partis peuvent dépasser le plafond. Mode de preuve : simulé (`tests/test_estimation.py`).
 
@@ -143,7 +143,7 @@ ne rejoue que ceux-là. Si la cible refuse encore pour quota (HTTP 429) après l
 s'arrête : les cas restants ne sont pas joués ni enregistrés, la notation n'est pas lancée, la campagne
 reste interrompue et la commande rend le **code 3** ; `evalab resume` reprend une fois le quota rétabli.
 De même côté juge : au premier quota épuisé, la notation s'arrête (plus aucun appel), la campagne reste
-interrompue et la commande rend le code 3 ; `evalab resume <campagne>` relance la notation et termine la campagne.
+interrompue et la commande rend le code 3 ; `evalab resume <campagne>` relance la notation avec le juge de la campagne (modèle et exemples, sauf `--judge` autre) et termine la campagne.
 Mode de preuve : simulé, `tests/test_campagne_longue.py` (200 cas, chatbot `mock:instable` à 20 % d'erreurs
 passagères, graine fixe : 0 cas perdu après réessais et reprise ; `mock:quota` : code 3).
 
