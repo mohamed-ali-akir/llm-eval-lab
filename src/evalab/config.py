@@ -1,12 +1,19 @@
 """Lecture de evalab.toml."""
 
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from evalab.core.langue import LANGUE_DEFAUT, Langue
-from evalab.pseudo import Pseudonymiseur, pour_mission
+from evalab.core.models import Case
+from evalab.dataset import store as dataset_store
+from evalab.pseudo import Pseudonymiseur, pour_mission, pseudonymiser_cas
+
+
+class JeuIntrouvable(ValueError):
+    """Le jeu enregistré par une campagne n'existe plus : relire un autre jeu donnerait un rapport faux."""
 
 
 @dataclass(frozen=True)
@@ -32,18 +39,48 @@ class Config:
         dossier = self.dossier_mission
         return pour_mission(dossier) if dossier else None
 
+    def charger_jeu(self, dossier: Path) -> "list[Case]":
+        """Cas d'un jeu ; en mission, pseudonymisés comme les réponses (jeu du projet passé par -d compris)."""
+        cases = dataset_store.load(dossier)
+        pseudo = self.pseudonymiseur()
+        return pseudonymiser_cas(cases, pseudo) if pseudo is not None else cases
+
     @property
     def cibles_http(self) -> Path:
         """Description des chatbots `http:<nom>` : celle de la mission si elle est active."""
         return (self.jeux.parent if self.mission and self.jeux else self.root) / "cibles-http.toml"
 
+    def nom_de_jeu(self, dossier: Path) -> str:
+        """Ce qu'une campagne enregistre de son jeu : son nom s'il est rangé dans les jeux (mission ou projet)
+        ou s'il est le jeu configuré, sinon son chemin absolu, pour que les rapports relisent le même jeu."""
+        if dossier.resolve() == self.dataset.resolve() or any(
+            dossier.resolve() == (racine / dossier.name).resolve()
+            for racine in (self.dossier_jeux, self.root / "datasets")
+        ):
+            return dossier.name
+        return str(dossier.resolve())
+
+    def jeu_de_la_campagne(self, nom: object) -> Path:
+        """Comme `jeu_de_campagne`, pour la ligne de commande : un jeu introuvable arrête en code 2."""
+        try:
+            return self.jeu_de_campagne(nom)
+        except JeuIntrouvable as e:
+            sys.stderr.write(f"ERREUR : {e}\n")
+            raise SystemExit(2) from e
+
     def jeu_de_campagne(self, nom: object) -> Path:
-        """Dossier du jeu enregistré par une campagne : jeux de la mission ou du projet, sinon le jeu configuré."""
-        if isinstance(nom, str) and nom:
-            for racine in (self.dossier_jeux, self.root / "datasets"):
-                if (racine / nom / "cases.jsonl").is_file():
-                    return racine / nom
-        return self.dataset
+        """Dossier du jeu enregistré par une campagne (voir `nom_de_jeu`) ; le jeu configuré si la campagne
+        n'en a pas enregistré. Un jeu enregistré mais introuvable est une erreur, jamais un autre jeu."""
+        if not isinstance(nom, str) or not nom:
+            return self.dataset
+        for candidat in (self.dossier_jeux / nom, self.root / "datasets" / nom, Path(nom)):
+            if (candidat / "cases.jsonl").is_file():
+                return candidat
+        if nom == self.dataset.name:
+            return self.dataset
+        raise JeuIntrouvable(
+            f"jeu « {nom} » de la campagne introuvable ; --dataset pour indiquer où il se trouve"
+        )
 
     @property
     def dossier_jeux(self) -> Path:

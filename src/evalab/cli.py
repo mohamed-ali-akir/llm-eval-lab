@@ -28,7 +28,7 @@ from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.providers.http_client import charger_cibles
-from evalab.pseudo import Pseudonymiseur
+from evalab.pseudo import Pseudonymiseur, pseudonymiser_cas
 from evalab.runner import PLAFOND_ATTEINT, QUOTA_EPUISE, Outcome, execute
 from evalab.scorer import Judge, load_rows, score_run
 from evalab.store.db import Store
@@ -136,7 +136,7 @@ def _run_dataset_dir(cfg: Config, store: Store, run_id: str, dataset: str | None
     """Résout le dossier du jeu de données d'une campagne (option explicite, sinon nom enregistré, sinon config)."""
     if dataset:
         return _dataset_dir(cfg, dataset)
-    return cfg.jeu_de_campagne((store.run(run_id) or {}).get("dataset"))
+    return cfg.jeu_de_la_campagne((store.run(run_id) or {}).get("dataset"))
 
 
 @dataset_app.command("stats")
@@ -149,7 +149,7 @@ def dataset_stats(
     """Compte les cas par suite, ou par catégorie et par langue (--by tag)."""
     cfg = _cfg()
     dossier = _dataset_dir(cfg, dataset)
-    cases = dataset_store.load(dossier)
+    cases = cfg.charger_jeu(dossier)
     if by == "tag":
         par_tag = dataset_store.stats_par_tag(cases)
         langues = sorted({lg for d in par_tag.values() for lg in d})
@@ -181,23 +181,7 @@ def dataset_import(
     try:
         cases = importer.parse_cases(fichier, name)
         if (pseudo := cfg.pseudonymiseur()) is not None:
-            cases = [
-                c.model_copy(
-                    update={
-                        "id": pseudo.texte(c.id),
-                        "suite": pseudo.texte(c.suite),
-                        "tags": [pseudo.texte(t) for t in c.tags],
-                        "question": pseudo(c.question),
-                        "aliases": [pseudo.texte(a) for a in c.aliases],
-                        "reference": pseudo(c.reference),
-                        "context": pseudo(c.context),
-                        "turns": [pseudo.texte(t) for t in c.turns],
-                        "interdit": [pseudo.texte(i) for i in c.interdit],
-                        "canari": pseudo(c.canari),
-                    }
-                )
-                for c in cases
-            ]
+            cases = pseudonymiser_cas(cases, pseudo)
             premiers: dict[str, int] = {}
             for i, c in enumerate(cases, start=1):
                 if c.id in premiers:
@@ -274,7 +258,7 @@ def run(
         # Le jeu importé en mission a ses suites pseudonymisées : le filtre et le libellé suivent.
         suite = [pseudo.texte(s) for s in suite] if suite else suite
         label = pseudo.texte(label) if label else label
-    cases = select_cases(dataset_store.load(dossier_jeu), suite, per_suite)
+    cases = select_cases(cfg.charger_jeu(dossier_jeu), suite, per_suite)
     _verifier_avant_appel(cfg, [*cibles, *([judge] if judge else [])])
     for spec in cibles:
         commune = meme_famille(spec, judge)
@@ -382,7 +366,7 @@ def _campagne(
         model=model,
         prompt_id=prompt,
         prompt_version=system.version,
-        dataset=dossier_jeu.name,
+        dataset=cfg.nom_de_jeu(dossier_jeu),
         dataset_hash=dataset_store.dataset_hash(dossier_jeu),
         judge=None,
         git_sha=_git_sha(cfg),
@@ -485,7 +469,7 @@ def resume(
     suites = run_cfg.get("suites")
     per_suite = run_cfg.get("per_suite")
     max_tokens = int(run_cfg.get("max_tokens") or DEFAULT_MAX_TOKENS)
-    all_cases = select_cases(dataset_store.load(dossier_jeu), suites, per_suite)
+    all_cases = select_cases(cfg.charger_jeu(dossier_jeu), suites, per_suite)
     done_ids = store.completed_case_ids(run_id)
     remaining = [c for c in all_cases if c.id not in done_ids]
     if not remaining:
@@ -570,7 +554,7 @@ def _make_judge(
     examples: list[JudgeExample] = []
     if fewshot and store:
         exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
-        examples = human_examples(store, dataset_store.load(dataset_dir or cfg.dataset), fewshot, exclude)
+        examples = human_examples(store, cfg.charger_jeu(dataset_dir or cfg.dataset), fewshot, exclude)
     return Judge(
         make_provider(
             provider_name,
@@ -602,12 +586,13 @@ def _score(
     """Note la campagne ; rend le nombre d'erreurs du juge. `arret` (plafond de coût) saute les cas restants."""
     _juge_exige_en_mission(cfg, judge_spec)
     dossier = dataset_dir or cfg.dataset
-    cases = dataset_store.load(dossier)
+    cases = cfg.charger_jeu(dossier)
     judge = _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier) if judge_spec else None
     print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
     rep = score_run(store, run_id, cases, dossier, judge, concurrency, arret=arret)
     if judge:
-        print(f"  juge : {rep.judged} cas notés, {rep.judge_errors} erreurs")
+        deja = f", {rep.deja} déjà notés" if rep.deja else ""
+        print(f"  juge : {rep.judged} cas notés{deja}, {rep.judge_errors} erreurs")
     if rep.sautes:
         print(f"  {rep.sautes} cas non notés : plafond de coût atteint (--max-cost)")
     if rep.quota:
@@ -693,7 +678,7 @@ def audit_report(
     html_rapport = rapport_audit(
         store,
         run_id,
-        dataset_store.load(dossier),
+        cfg.charger_jeu(dossier),
         genere_le=date or datetime.now(UTC).date().isoformat(),
         commit_outil=_git_sha(cfg),
         pseudo=pseudo.texte if pseudo else None,
@@ -736,7 +721,7 @@ NOMS = {
 def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | None = None) -> None:
     dossier = dataset_dir or cfg.dataset
     run_row = store.run(run_id) or {}
-    rows = load_rows(store, run_id, dataset_store.load(dossier))
+    rows = load_rows(store, run_id, cfg.charger_jeu(dossier))
     resume = summarize(rows, run_row.get("judge"))
     if not resume:
         return

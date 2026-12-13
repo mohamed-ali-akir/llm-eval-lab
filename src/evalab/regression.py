@@ -151,7 +151,7 @@ def run_suite(
         model=model,
         prompt_id=gate.prompt,
         prompt_version=system.version,
-        dataset=cfg.dataset.name,
+        dataset=cfg.nom_de_jeu(cfg.dataset),
         dataset_hash=empreinte,
         judge=judge.id,
         git_sha=None,

@@ -16,6 +16,7 @@ class PseudoProvider:
         self._pseudo = pseudo
         self.name = inner.name
         self.supports_images = inner.supports_images
+        self.version_connue: bool = getattr(inner, "version_connue", True)
 
     @property
     def version(self) -> str:

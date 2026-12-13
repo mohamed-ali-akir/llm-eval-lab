@@ -209,10 +209,16 @@ class CachedProvider:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     def _usable(self, version: str) -> bool:
-        """En rejeu, toute réponse enregistrée sert. En auto, seulement si le modèle n'a pas changé."""
+        """En rejeu, toute réponse enregistrée sert. En auto, seulement si le modèle n'a pas changé, ce qu'on
+        ne sait pas d'un chatbot `http:` (sa réponse est alors toujours redemandée)."""
         if self._mode == CacheMode.REPLAY:
             return True
-        return self._mode == CacheMode.AUTO and self._inner is not None and version == self._inner.version
+        return (
+            self._mode == CacheMode.AUTO
+            and self._inner is not None
+            and getattr(self._inner, "version_connue", True)
+            and version == self._inner.version
+        )
 
     def _store(self, key: str, r: ChatResponse) -> None:
         entry: dict[str, object] = {

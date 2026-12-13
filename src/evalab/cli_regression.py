@@ -181,8 +181,8 @@ def register(app: typer.Typer) -> None:
         ids = [store.resolve_run(ref) for ref in (run_a, run_b)]
         runs = [store.run(rid) or {} for rid in ids]
         nom_jeu = runs[0].get("dataset")
-        dossier = resolve_dataset(cfg, dataset) if dataset else cfg.jeu_de_campagne(nom_jeu)
-        cases = dataset_store.load(dossier)
+        dossier = resolve_dataset(cfg, dataset) if dataset else cfg.jeu_de_la_campagne(nom_jeu)
+        cases = cfg.charger_jeu(dossier)
         suites = {c.id: c.suite for c in cases}
         notes = [run_scores(store, rid, cases) for rid in ids]
         labels = [f"{run.get('label')} [{rid}]" for run, rid in zip(runs, ids, strict=True)]
