@@ -15,7 +15,7 @@ from evalab import __version__, cli_mission, cli_review, estimation, repetitions
 from evalab.calibrate import human_examples
 from evalab.config import Config, load_config, resolve_dataset
 from evalab.core.aggregate import summarize
-from evalab.core.judge import JudgeExample
+from evalab.core.judge import JudgeExample, exemples_du_juge, spec_du_juge
 from evalab.core.models import Case, Metric, ResultStatus
 from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
@@ -457,7 +457,10 @@ def resume(
     concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
     cache: Annotated[CacheMode, typer.Option(help="off (défaut), auto, record ou replay.")] = CacheMode.OFF,
     judge: Annotated[
-        str | None, typer.Option("--judge", "-j", help="Juge à lancer après la reprise.")
+        str | None,
+        typer.Option(
+            "--judge", "-j", help="Juge à lancer après la reprise (par défaut : celui de la campagne)."
+        ),
     ] = None,
     force: Annotated[bool, typer.Option(help="Reprendre même si le jeu de données a changé.")] = False,
     max_errors: Annotated[
@@ -466,10 +469,15 @@ def resume(
 ) -> None:
     """Reprend une campagne interrompue ou partiellement en erreur : ne rejoue que les cas manquants ou en erreur."""
     cfg = _cfg()
-    _juge_exige_en_mission(cfg, judge)
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
     run_row = store.run(run_id) or {}
+    # Sans --judge, le juge de la campagne (modèle et exemples) reprend là où il s'est arrêté (quota
+    # épuisé : code 3) ; ses notes gardent le même identifiant que celles d'avant l'arrêt.
+    juge_campagne = str(run_row.get("judge") or "")
+    fewshot = exemples_du_juge(juge_campagne) if not judge else 0
+    judge = judge or spec_du_juge(juge_campagne) or None
+    _juge_exige_en_mission(cfg, judge)
     dossier_jeu = _run_dataset_dir(cfg, store, run_id)
     _check_dataset(cfg, store, run_id, force, dossier_jeu)
     run_cfg = json.loads(run_row.get("config") or "{}")
@@ -508,7 +516,7 @@ def resume(
             )
         _arret_quota(store, run_id, outcomes)
         store.finish_run(run_id)
-    judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, dataset_dir=dossier_jeu)
+    judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, fewshot, dataset_dir=dossier_jeu)
     _print_traces(store, run_id)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
     statuts = {

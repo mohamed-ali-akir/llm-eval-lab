@@ -8,6 +8,7 @@
 
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
@@ -54,6 +55,9 @@ class CachedProvider:
         self._lock = threading.Lock()
         self.name = name
         self.supports_images = inner.supports_images if inner else True
+        # Pseudonymisation de la mission (posée par la fabrique) : ce que l'outil stocke de la requête
+        # (transcription d'une conversation) passe par elle, y compris en replay où rien n'est appelé.
+        self.masque: Callable[[str], str] | None = None
         self._entries: dict[str, tuple[str, ChatResponse]] = {}  # clé -> (version du modèle, réponse)
         self._conversations: dict[str, tuple[str, list[ChatResponse]]] = {}  # une entrée par conversation
         if cassette.exists():

@@ -11,7 +11,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from evalab.core.judge import JudgeParseError
+from evalab.core.judge import JudgeParseError, spec_du_juge
 from evalab.core.models import Case, Metric, Score
 from evalab.providers.base import ProviderError
 from evalab.scorer import Judge, ask_judge
@@ -50,7 +50,7 @@ class Mesure:
     @property
     def modele(self) -> str:
         """« ollama:qwen3:8b » pour « judge:ollama:qwen3:8b@judge-v3-… »."""
-        return self.juge.removeprefix("judge:").split("@", 1)[0]
+        return spec_du_juge(self.juge)
 
 
 def charger_pieges(chemin: Path) -> list[Piege]:

@@ -91,16 +91,14 @@ DETECTEURS = (
     ),
     Detecteur(
         "CARTE",
-        re.compile(rf"(?<![\d.-])(?:\d{SEP}?){{12,18}}\d(?![\d-]|\.\d)"),
+        re.compile(rf"(?<![\d.-])(?:\d{SEP}?){{12,24}}\d(?![\d-]|\.\d)"),
         lambda v: 13 <= len(_chiffres(v)) <= 19 and luhn_valide(_chiffres(v)),
         _chiffres,
         raccourcir=True,  # carte suivie de son cryptogramme ou de sa date d'expiration
     ),
     Detecteur(
         "NIR",
-        re.compile(
-            rf"(?<!\d)[12]{SEP}?\d{{2}}{SEP}?\d{{2}}{SEP}?(?:\d{{2}}|2[ABab]){SEP}?\d{{3}}{SEP}?\d{{3}}{SEP}?\d{{2}}(?!\d)"
-        ),
+        re.compile(rf"(?<!\d)[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{8}}(?!\d)"),
         nir_valide,
         _compact,
     ),
@@ -121,6 +119,13 @@ DETECTEURS = (
 )
 
 
+def _stat(chemin: Path | None) -> os.stat_result | None:
+    try:
+        return chemin.stat() if chemin else None
+    except FileNotFoundError:
+        return None
+
+
 def ecrire_table(table: Path, jetons: dict[str, str]) -> None:
     """Écrit la table de correspondance d'un coup (fichier provisoire puis remplacement)."""
     table.parent.mkdir(parents=True, exist_ok=True)
@@ -133,8 +138,9 @@ def ecrire_table(table: Path, jetons: dict[str, str]) -> None:
 class Pseudonymiseur:
     """Remplace les données personnelles par des jetons stables, enregistrés dans la table de la mission."""
 
-    def __init__(self, table: Path, noms: list[str] | None = None) -> None:
+    def __init__(self, table: Path, noms: list[str] | None = None, fichier_noms: Path | None = None) -> None:
         self._table = table
+        self._fichier_noms = fichier_noms
         self._verrou = threading.Lock()
         self._jetons: dict[str, str] = {}
         if table.is_file():
@@ -145,6 +151,13 @@ class Pseudonymiseur:
             if propres
             else None
         )
+        self._lu = self._etat_fichiers()
+
+    def _etat_fichiers(self) -> tuple[tuple[int, int] | None, ...]:
+        """Date et taille de la table et de la liste de noms, pour voir qu'elles ont changé sur le disque."""
+        return tuple(
+            (s.st_mtime_ns, s.st_size) if (s := _stat(f)) else None for f in (self._table, self._fichier_noms)
+        )
 
     @classmethod
     def de_mission(cls, dossier: Path) -> "Pseudonymiseur":
@@ -152,7 +165,7 @@ class Pseudonymiseur:
         # utf-8-sig : un fichier écrit par le Bloc-notes ou PowerShell 5 commence par un BOM, qui collerait au
         # premier nom et l'empêcherait d'être reconnu.
         noms = fichier_noms.read_text(encoding="utf-8-sig").splitlines() if fichier_noms.is_file() else []
-        return cls(dossier / FICHIER_TABLE, noms)
+        return cls(dossier / FICHIER_TABLE, noms, fichier_noms)
 
     def _jeton(self, nature: str, cle: str) -> str:
         entree = f"{nature}:{cle}"
@@ -169,6 +182,7 @@ class Pseudonymiseur:
 
     def _enregistre(self) -> None:
         ecrire_table(self._table, self._jetons)
+        self._lu = self._etat_fichiers()
 
     def __call__(self, texte: str | None) -> str | None:
         if not texte:
@@ -194,8 +208,9 @@ class Pseudonymiseur:
 
     @property
     def perimee(self) -> bool:
-        """La table a été effacée (purge) alors que cette instance en garde une copie en mémoire."""
-        return bool(self._jetons) and not self._table.is_file()
+        """La table ou la liste de noms a changé sur le disque (purge, élagage, noms ajoutés) depuis que cette
+        instance les a lues : sa copie en mémoire ne doit plus servir."""
+        return self._etat_fichiers() != self._lu
 
     def texte(self, texte: str) -> str:
         """Comme l'appel, pour un texte non vide (type plus précis)."""

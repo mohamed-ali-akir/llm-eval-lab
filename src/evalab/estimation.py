@@ -12,10 +12,10 @@ from evalab.core.judge import SYSTEM as SYSTEM_JUGE
 from evalab.core.judge import judge_prompt
 from evalab.core.models import Case
 from evalab.prompts import user_message
+from evalab.providers.base import CARACTERES_PAR_JETON
 from evalab.providers.remote import GEMINI_PRIX
 from evalab.store.db import Store
 
-CARACTERES_PAR_JETON = 4
 SORTIE_CIBLE = 250  # jetons supposés par réponse de la cible (plafonnés par --max-tokens)
 SORTIE_JUGE = 150  # jetons supposés par verdict du juge
 LATENCE_DEFAUT = 3.0  # secondes par appel, si la configuration n'en donne pas ([latence_s])
