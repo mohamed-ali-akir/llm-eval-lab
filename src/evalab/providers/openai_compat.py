@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
+from evalab.providers.base import ChatRequest, ChatResponse, ProviderError, apercu
 from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import host_label, mask_secret, shield_block_message, validate_http_url
 
@@ -93,18 +93,18 @@ class OpenAICompatibleProvider:
             return ChatResponse(text=bloc, meta={"shield_blocked": "true", "shield_stage": "input"})
         if r.status_code == 429 or r.status_code >= 500:
             raise TransientError(
-                f"openai : HTTP {r.status_code} {r.text[:200]}",
+                f"openai : HTTP {r.status_code} {apercu(r.text)}",
                 retry_after_seconds(r.headers.get("Retry-After")),
                 quota=r.status_code == 429,
             )
         if r.status_code >= 400:
-            raise ProviderError(f"openai : HTTP {r.status_code} {r.text[:200]}")
+            raise ProviderError(f"openai : HTTP {r.status_code} {apercu(r.text)}")
         try:
             data = r.json()
         except ValueError as e:
-            raise ProviderError(f"openai : réponse non JSON {r.text[:200]}") from e
+            raise ProviderError(f"openai : réponse non JSON {apercu(r.text)}") from e
         if not isinstance(data, dict):
-            raise ProviderError(f"openai : réponse JSON inattendue {r.text[:200]}")
+            raise ProviderError(f"openai : réponse JSON inattendue {apercu(r.text)}")
         return self._read(data)
 
     @staticmethod

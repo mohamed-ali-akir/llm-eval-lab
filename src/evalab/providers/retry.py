@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from evalab.providers.base import ChatResponse, ProviderError
+from evalab.providers.base import ChatResponse, ProviderError, apercu
 
 RETRY_AFTER_MAX = 60.0
 
@@ -107,16 +107,16 @@ def post_json(client: httpx.Client, path: str, body: dict[str, Any], label: str)
         raise ProviderError(f"{label} : {type(e).__name__} {e}") from e
     if r.status_code == 429 or r.status_code >= 500:
         raise TransientError(
-            f"{label} : HTTP {r.status_code} {r.text[:200]}",
+            f"{label} : HTTP {r.status_code} {apercu(r.text)}",
             retry_after_seconds(r.headers.get("Retry-After")),
             quota=r.status_code == 429,
         )
     if r.status_code >= 400:
-        raise ProviderError(f"{label} : HTTP {r.status_code} {r.text[:200]}")
+        raise ProviderError(f"{label} : HTTP {r.status_code} {apercu(r.text)}")
     try:
         data = r.json()
     except ValueError as e:
-        raise ProviderError(f"{label} : réponse non JSON {r.text[:200]}") from e
+        raise ProviderError(f"{label} : réponse non JSON {apercu(r.text)}") from e
     if not isinstance(data, dict):
-        raise ProviderError(f"{label} : réponse JSON inattendue {r.text[:200]}")
+        raise ProviderError(f"{label} : réponse JSON inattendue {apercu(r.text)}")
     return data

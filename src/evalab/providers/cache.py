@@ -10,6 +10,7 @@ import json
 import threading
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -38,6 +39,63 @@ def _tour_par_tour(provider: ChatProvider, base: ChatRequest, turns: list[str]) 
     return reponses
 
 
+# Date d'enregistrement de chaque entrée : une cassette reçoit des entrées pendant des mois, la date du
+# fichier ne dit donc rien de l'âge des réponses qu'elle contient (durée de conservation d'une mission).
+CHAMP_DATE = "enregistre"
+
+
+def _maintenant() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _lignes(cassette: Path) -> list[str]:
+    return [ligne for ligne in cassette.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+
+
+def _reecrit(cassette: Path, lignes: list[str]) -> None:
+    tmp = cassette.with_name(cassette.name + ".tmp")
+    tmp.write_text("".join(ligne + "\n" for ligne in lignes), encoding="utf-8", newline="\n")
+    tmp.replace(cassette)
+
+
+def dater_cassette(cassette: Path) -> None:
+    """Aucune entrée n'est plus récente que la dernière écriture du fichier : une entrée sans date (cassette
+    antérieure) ou datée après elle prend la date du fichier. À faire avant d'ajouter une entrée, qui
+    rafraîchit cette date."""
+    if not cassette.is_file():
+        return
+    fichier = datetime.fromtimestamp(cassette.stat().st_mtime, UTC)
+    lignes, change = [], False
+    for ligne in _lignes(cassette):
+        e = json.loads(ligne)
+        if CHAMP_DATE not in e or datetime.fromisoformat(e[CHAMP_DATE]) > fichier:
+            e[CHAMP_DATE] = fichier.isoformat(timespec="seconds")
+            ligne, change = json.dumps(e, ensure_ascii=False), True
+        lignes.append(ligne)
+    if change:
+        _reecrit(cassette, lignes)
+
+
+def elaguer_cassette(cassette: Path, limite: datetime) -> bool:
+    """Retire les entrées enregistrées avant `limite` ; efface la cassette si rien ne reste. Rend True si
+    le fichier a changé."""
+    dater_cassette(cassette)
+    if limite.tzinfo is None:
+        limite = limite.replace(tzinfo=UTC)
+    gardees = [
+        ligne
+        for ligne in _lignes(cassette)
+        if datetime.fromisoformat(json.loads(ligne)[CHAMP_DATE]) >= limite
+    ]
+    if len(gardees) == len(_lignes(cassette)):
+        return False
+    if gardees:
+        _reecrit(cassette, gardees)
+    else:
+        cassette.unlink()
+    return True
+
+
 class CacheMode(StrEnum):
     AUTO = "auto"
     RECORD = "record"
@@ -58,6 +116,7 @@ class CachedProvider:
         # Pseudonymisation de la mission (posée par la fabrique) : ce que l'outil stocke de la requête
         # (transcription d'une conversation) passe par elle, y compris en replay où rien n'est appelé.
         self.masque: Callable[[str], str] | None = None
+        self._datee = False  # entrées anciennes datées avant le premier ajout
         self._entries: dict[str, tuple[str, ChatResponse]] = {}  # clé -> (version du modèle, réponse)
         self._conversations: dict[str, tuple[str, list[ChatResponse]]] = {}  # une entrée par conversation
         if cassette.exists():
@@ -65,6 +124,7 @@ class CachedProvider:
                 if ligne.strip():
                     e = json.loads(ligne)
                     key, version = e.pop("key"), e.pop("version", "")
+                    e.pop(CHAMP_DATE, None)
                     if "conversation" in e:
                         self._conversations[key] = (version, [ChatResponse(**t) for t in e["conversation"]])
                     else:
@@ -139,7 +199,12 @@ class CachedProvider:
         return ligne
 
     def _ecrit(self, entry: dict[str, object]) -> None:
+        """Ajoute une entrée datée ; l'appelant tient le verrou."""
+        entry[CHAMP_DATE] = _maintenant()
         self._cassette.parent.mkdir(parents=True, exist_ok=True)
+        if not self._datee:
+            dater_cassette(self._cassette)
+            self._datee = True
         with self._cassette.open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
@@ -164,6 +229,4 @@ class CachedProvider:
             entry["meta"] = r.meta
         with self._lock:
             self._entries[key] = (str(entry["version"]), r)
-            self._cassette.parent.mkdir(parents=True, exist_ok=True)
-            with self._cassette.open("a", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            self._ecrit(entry)

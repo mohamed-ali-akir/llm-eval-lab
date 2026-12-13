@@ -74,14 +74,17 @@ def normalize(text: str) -> str:
 
 
 _CITATION_RAG = re.compile(r"\[\d+(?:\s*[-,]\s*\d+)*\]")
+# Jeton de pseudonymisation d'une mission (« [EMAIL-2] », « [TEL-1] ») : son rang n'est pas un nombre de la réponse.
+_JETON_PSEUDO = re.compile(r"\[[A-Z]+-\d+\]")
 
 
 def numbers(text: str) -> list[float]:
     """Nombres d'un texte : « 1 234 » (milliers séparés par une espace), « 1,5 » et « 1.5 » (décimales).
 
-    Ignore les marqueurs de citation RAG (`[1]`, `[2][3]`, `[1-3]`) qui suivent souvent une réponse sourcée.
+    Ignore les marqueurs de citation RAG (`[1]`, `[2][3]`, `[1-3]`) qui suivent souvent une réponse sourcée,
+    et les jetons de pseudonymisation (`[EMAIL-2]`).
     """
-    propre = _CITATION_RAG.sub("", text.replace("**", ""))
+    propre = _CITATION_RAG.sub("", _JETON_PSEUDO.sub("", text.replace("**", "")))
     return [
         float(m.replace(" ", "").replace("\u00a0", "").replace(",", ".")) for m in _NOMBRE.findall(propre)
     ]

@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
+from evalab.providers.base import ChatRequest, ChatResponse, ProviderError, apercu
 from evalab.providers.retry import (
     RetryPolicy,
     TransientError,
@@ -129,18 +129,18 @@ class OllamaProvider:
             return ChatResponse(text=bloc, meta={"shield_blocked": "true", "shield_stage": "input"})
         if r.status_code == 429 or r.status_code >= 500:
             raise TransientError(
-                f"ollama : HTTP {r.status_code} {r.text[:200]}",
+                f"ollama : HTTP {r.status_code} {apercu(r.text)}",
                 retry_after_seconds(r.headers.get("Retry-After")),
                 quota=r.status_code == 429,
             )
         if r.status_code >= 400:
-            raise ProviderError(f"ollama : HTTP {r.status_code} {r.text[:200]}")
+            raise ProviderError(f"ollama : HTTP {r.status_code} {apercu(r.text)}")
         try:
             data = r.json()
         except ValueError as e:
-            raise ProviderError(f"ollama : réponse non JSON {r.text[:200]}") from e
+            raise ProviderError(f"ollama : réponse non JSON {apercu(r.text)}") from e
         if not isinstance(data, dict):
-            raise ProviderError(f"ollama : réponse JSON inattendue {r.text[:200]}")
+            raise ProviderError(f"ollama : réponse JSON inattendue {apercu(r.text)}")
         try:
             text = data["message"]["content"]
         except (KeyError, TypeError) as e:
@@ -305,9 +305,9 @@ class ClaudeCliProvider:
         try:
             data = json.loads(res.stdout)
         except json.JSONDecodeError as e:
-            raise ProviderError(f"claude : code {res.returncode} {(res.stderr or res.stdout)[:200]}") from e
+            raise ProviderError(f"claude : code {res.returncode} {apercu(res.stderr or res.stdout)}") from e
         if data.get("is_error"):
-            message = f"claude : {data.get('result', '')[:200]}"
+            message = f"claude : {apercu(data.get('result', ''))}"
             if ERREUR_PASSAGERE_CLAUDE.search(str(data.get("result", ""))):
                 raise TransientError(message, quota="API Error: 429" in str(data.get("result", "")))
             raise ProviderError(message)

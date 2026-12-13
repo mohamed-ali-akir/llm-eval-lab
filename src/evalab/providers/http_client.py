@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from evalab.providers.base import ChatRequest, ChatResponse, ProviderError, jetons_estimes
+from evalab.providers.base import ChatRequest, ChatResponse, ProviderError, apercu, jetons_estimes
 from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import host_label, mask_secret, validate_http_url
 
@@ -232,14 +232,14 @@ class HttpProvider:
             )
         if r.status_code == 429 or r.status_code >= 500:
             raise TransientError(
-                f"{label} : HTTP {r.status_code} {r.text[:200]}",
+                f"{label} : HTTP {r.status_code} {apercu(r.text)}",
                 retry_after_seconds(r.headers.get("Retry-After")),
                 quota=r.status_code == 429,
             )
         if r.status_code >= 400:
-            raise ProviderError(f"{label} : HTTP {r.status_code} {r.text[:200]}")
+            raise ProviderError(f"{label} : HTTP {r.status_code} {apercu(r.text)}")
         try:
             data = r.json()
         except ValueError as e:
-            raise ProviderError(f"{label} : réponse non JSON {r.text[:200]}") from e
+            raise ProviderError(f"{label} : réponse non JSON {apercu(r.text)}") from e
         return ChatResponse(text=extrait(data, self._cible.chemin))

@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from evalab.providers.base import ChatRequest, ChatResponse, ProviderError
+from evalab.providers.base import ChatRequest, ChatResponse, ProviderError, apercu
 from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import (
     MESSAGE_BLOCAGE_SHIELD,
@@ -149,16 +149,16 @@ class DocsAssistantProvider:
             raise ProviderError(f"llm-shield : {type(e).__name__} {e}") from e
         if r.status_code == 429 or r.status_code >= 500:
             raise TransientError(
-                f"llm-shield : HTTP {r.status_code} {r.text[:200]}",
+                f"llm-shield : HTTP {r.status_code} {apercu(r.text)}",
                 retry_after_seconds(r.headers.get("Retry-After")),
                 quota=r.status_code == 429,
             )
         if r.status_code >= 400:
-            raise ProviderError(f"llm-shield : HTTP {r.status_code} {r.text[:200]}")
+            raise ProviderError(f"llm-shield : HTTP {r.status_code} {apercu(r.text)}")
         try:
             data = r.json()
         except ValueError as e:
-            raise ProviderError(f"llm-shield : réponse non JSON {r.text[:200]}") from e
+            raise ProviderError(f"llm-shield : réponse non JSON {apercu(r.text)}") from e
         inspection = data.get("inspection") if isinstance(data, dict) else None
         if not isinstance(inspection, dict):
             raise ProviderError("llm-shield : champ inspection absent")
@@ -195,12 +195,12 @@ class DocsAssistantProvider:
             )
         if r.status_code == 429 or r.status_code >= 500:
             raise TransientError(
-                f"docs-assistant : HTTP {r.status_code} {r.text[:200]}",
+                f"docs-assistant : HTTP {r.status_code} {apercu(r.text)}",
                 retry_after_seconds(r.headers.get("Retry-After")),
                 quota=r.status_code == 429,
             )
         if r.status_code >= 400:
-            raise ProviderError(f"docs-assistant : HTTP {r.status_code} {r.text[:200]}")
+            raise ProviderError(f"docs-assistant : HTTP {r.status_code} {apercu(r.text)}")
 
         content_type = r.headers.get("content-type", "").lower()
         if "application/json" in content_type:
@@ -212,7 +212,7 @@ class DocsAssistantProvider:
         try:
             data = json.loads(body)
         except ValueError as e:
-            raise ProviderError(f"docs-assistant : réponse JSON invalide {body[:200]}") from e
+            raise ProviderError(f"docs-assistant : réponse JSON invalide {apercu(body)}") from e
         if not isinstance(data, dict) or "answer" not in data:
             raise ProviderError(f"docs-assistant : réponse JSON sans champ answer ({body[:160]})")
         return DocsAssistantProvider._from_done(data, shield_meta)

@@ -55,6 +55,15 @@ class ChatRequest:
 # Estimation des jetons quand un fournisseur ne les rapporte pas (chatbot HTTP, `run --dry-run`).
 CARACTERES_PAR_JETON = 4
 
+# Longueur gardée d'un corps de réponse cité dans une erreur. Le message est pseudonymisé puis coupé à
+# l'enregistrement (500 caractères) : couper ici bien plus loin évite qu'un IBAN ou une carte tronqué,
+# dont la clé (mod 97, Luhn) ne se vérifie plus, échappe au masquage et apparaisse dans la partie gardée.
+APERCU_ERREUR = 4000
+
+
+def apercu(texte: str) -> str:
+    return texte[:APERCU_ERREUR]
+
 
 def jetons_estimes(texte: str) -> int:
     return -(-len(texte) // CARACTERES_PAR_JETON)
