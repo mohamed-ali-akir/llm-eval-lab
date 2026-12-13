@@ -118,6 +118,20 @@ def _poste(
     )
 
 
+def cout_appels(provider: str, model: str, spans: Sequence[dict[str, Any]], table: dict[str, Tarif]) -> float:
+    """Coût des appels réels d'un modèle (les réponses rejouées ne coûtent rien) : coût rapporté par le
+    fournisseur, ou jetons × tarif de la configuration s'il est plus élevé (cible qui ne rapporte rien)."""
+    reels = [s for s in spans if not s["cached"]]
+    rapporte = sum(float(s["cost_usd"] or 0.0) for s in reels)
+    tarif = tarif_de(f"{provider}:{model}", table)
+    if tarif is None:
+        return rapporte
+    estime = tarif.cout(
+        sum(int(s["input_tokens"] or 0) for s in reels), sum(int(s["output_tokens"] or 0) for s in reels)
+    )
+    return max(rapporte, estime)
+
+
 def depense(store: Store, run_id: str, brut: dict[str, Any]) -> float:
     """Dépense d'une campagne : coût rapporté par le fournisseur, ou jetons × tarif s'il est plus élevé."""
     table = table_tarifs(brut)

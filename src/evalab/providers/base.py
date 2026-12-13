@@ -35,6 +35,10 @@ class ChatRequest:
 
     def cache_key(self, provider: str) -> str:
         """Clé de rejeu : tout ce qui change la réponse entre dans la clé."""
+        return cle_de(self.contenu_cle(provider))
+
+    def contenu_cle(self, provider: str) -> dict[str, object]:
+        """Ce qui entre dans la clé de rejeu (JSON), gardé dans la cassette en mission pour la recalculer."""
         payload: dict[str, object] = {
             "provider": provider,
             "model": self.model,
@@ -49,7 +53,11 @@ class ChatRequest:
             payload["history"] = [list(m) for m in self.history]
         if self.seed:  # absent à 0 : les cassettes enregistrées avant l'ajout du tirage restent valides
             payload["seed"] = self.seed
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+        return payload
+
+
+def cle_de(contenu: dict[str, object]) -> str:
+    return hashlib.sha256(json.dumps(contenu, sort_keys=True).encode()).hexdigest()[:24]
 
 
 # Estimation des jetons quand un fournisseur ne les rapporte pas (chatbot HTTP, `run --dry-run`).

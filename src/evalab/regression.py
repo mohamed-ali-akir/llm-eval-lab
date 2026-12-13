@@ -104,7 +104,7 @@ def suite_cases(cfg: Config, gate: GateConfig) -> list[Case]:
         raise GateSetupError(
             f"per_suite = {gate.per_suite} : la barrière exige au moins {MIN_CAS_PAR_SUITE} cas par suite"
         )
-    cases = select_cases(dataset_store.load(cfg.dataset), per_suite=gate.per_suite, seed=gate.seed)
+    cases = select_cases(cfg.charger_jeu(cfg.dataset), per_suite=gate.per_suite, seed=gate.seed)
     effectifs = Counter(c.suite for c in cases)
     petites = sorted(f"{s} ({n})" for s, n in effectifs.items() if n < MIN_CAS_PAR_SUITE)
     if petites:
@@ -167,7 +167,7 @@ def run_suite(
             "compare ni n'écrit de référence sur une suite incomplète. Relance-la une fois le quota rétabli."
         )
     with store.closing_on_error(run_id):
-        rivals = rivals_by_case(dataset_store.load(cfg.dataset))
+        rivals = rivals_by_case(cfg.charger_jeu(cfg.dataset))
         rapport = score_run(store, run_id, cases, cfg.dataset, judge, concurrency, rivals=rivals)
     if rapport.quota:
         store.finish_run(run_id, "interrupted")

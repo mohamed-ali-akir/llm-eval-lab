@@ -8,6 +8,7 @@ from evalab.core.aggregate import final_scores, summarize
 from evalab.core.models import LOWER_IS_BETTER, Case, Metric
 from evalab.core.regression import Comparison, GateDecision
 from evalab.core.stats import percentile
+from evalab.estimation import cout_appels, table_tarifs
 from evalab.scorer import load_rows
 from evalab.store.db import Store
 
@@ -69,8 +70,13 @@ def run_summary(store: Store, run_id: str, cases: list[Case]) -> dict[str, Any]:
     }
 
 
-def traces_summary(store: Store, run_id: str | None = None) -> list[dict[str, Any]]:
-    """Latences, tokens, coût et erreurs, par type d'appel et par modèle. Toutes campagnes si run_id est None."""
+def traces_summary(
+    store: Store, run_id: str | None = None, brut: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Latences, tokens, coût et erreurs, par type d'appel et par modèle. Toutes campagnes si run_id est None.
+
+    `brut` : configuration (evalab.toml) dont les tarifs estiment le coût des cibles qui ne le rapportent pas."""
+    table = table_tarifs(brut or {})
     filtre, params = ("WHERE run_id=?", (run_id,)) if run_id else ("", ())
     spans = store.query(f"SELECT * FROM spans {filtre}", params)
     groupes: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -94,7 +100,7 @@ def traces_summary(store: Store, run_id: str | None = None) -> list[dict[str, An
                 "max_ms": max(lat) if lat else None,
                 "tokens_entree": sum(s["input_tokens"] for s in groupe),
                 "tokens_sortie": sum(s["output_tokens"] for s in groupe),
-                "cout_usd": sum(s["cost_usd"] for s in groupe),
+                "cout_usd": cout_appels(provider, model, groupe, table),
                 "erreurs_frequentes": Counter((s["error"] or "")[:80] for s in erreurs).most_common(3),
             }
         )
@@ -146,8 +152,9 @@ def case_detail(store: Store, run_id: str, case: Case) -> dict[str, Any]:
             (run_id, case.id),
         ),
         "reviews": store.query(
-            "SELECT metric, value, reviewer, note, created_at FROM reviews WHERE case_id=? AND response=?",
-            (case.id, reponse or ""),
+            "SELECT v.metric, v.value, v.reviewer, v.note, v.created_at FROM reviews v JOIN runs ru ON ru.id = ?"
+            " WHERE v.case_id=? AND v.response=? AND (v.dataset = '' OR v.dataset = ru.dataset)",
+            (run_id, case.id, reponse or ""),
         ),
         "spans": store.query(
             "SELECT kind, provider, model, started_at, latency_ms, input_tokens, output_tokens, cost_usd, cached,"

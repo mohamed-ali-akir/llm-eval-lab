@@ -44,7 +44,7 @@ def review(
             "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
         )
     }
-    deja = {(r["case_id"], r["response"]) for r in store.query("SELECT case_id, response FROM reviews")}
+    deja = store.relues(run_id)
     judge = (store.run(run_id) or {}).get("judge")
     items = pick_for_review(cases, reponses, load_rows(store, run_id, cases), judge, deja, n)
     if not items:
@@ -56,7 +56,16 @@ def review(
         note = input("  Commentaire (facultatif, sera montré au juge) > ").strip() if notes else ""
         note, qui = _masque(cfg, note), _masque(cfg, reviewer)
         for metric, valeur in notes.items():
-            store.save_review(item.case.id, item.response, metric, valeur, qui, note, item.sampling)
+            store.save_review(
+                item.case.id,
+                item.response,
+                metric,
+                valeur,
+                qui,
+                note,
+                item.sampling,
+                dataset=store.jeu_de_la_campagne(run_id),
+            )
     print(
         f"Relectures enregistrées. Pense à `evalab labels export` pour les versionner dans {FICHIER_RELECTURES}."
     )
@@ -70,7 +79,8 @@ def labels_export() -> None:
     """Écrit toutes les relectures dans data/reviews.jsonl (à commiter)."""
     cfg = load_config()
     rows = Store(cfg.db).query(
-        "SELECT case_id, response, metric, value, reviewer, note, created_at, sampling FROM reviews ORDER BY case_id, metric"
+        "SELECT dataset, case_id, response, metric, value, reviewer, note, created_at, sampling FROM reviews"
+        " ORDER BY dataset, case_id, metric"
     )
     chemin = cfg.dossier_exports / FICHIER_RELECTURES
     chemin.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +107,7 @@ def labels_import() -> None:
             _masque(cfg, r.get("note", "")),
             r.get("sampling", ""),
             r.get("created_at"),
+            str(r.get("dataset") or ""),
         )
     print(f"{len(lignes)} relectures importées")
 
@@ -125,7 +136,7 @@ def calibrate_cmd(
     dossier = cfg.jeu_de_la_campagne((store.run(run_id) or {}).get("dataset"))
     cases = cfg.charger_jeu(dossier)
     exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
-    exemples = human_examples(store, cases, fewshot, exclude) if fewshot else []
+    exemples = human_examples(store, cases, fewshot, exclude, cfg.nom_de_jeu(dossier)) if fewshot else []
     juges = []
     for spec in judge:
         provider_name, model = parse_target(spec)

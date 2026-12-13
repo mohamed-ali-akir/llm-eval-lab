@@ -138,14 +138,13 @@ def document(
 def document_du_projet(racine: Path) -> str:
     """Document calculé depuis la configuration et la référence du projet."""
     from evalab.config import load_config
-    from evalab.dataset import store as dataset_store
     from evalab.regression import GateConfig, baseline_path, baseline_scores, load_baseline, suite_cases
 
     cfg = load_config(racine)
     gate = GateConfig.from_raw(cfg.raw)
     cases = suite_cases(cfg, gate)
     effectifs = Counter(c.suite for c in cases)
-    suites = {c.id: c.suite for c in dataset_store.load(cfg.dataset)}
+    suites = {c.id: c.suite for c in cfg.charger_jeu(cfg.dataset)}
     chemin = baseline_path(cfg, gate.baseline)
     taux = taux_par_suite(baseline_scores(load_baseline(chemin)), suites) if chemin.exists() else {}
     return document(effectifs, taux, gate.thresholds, gate.seed)
