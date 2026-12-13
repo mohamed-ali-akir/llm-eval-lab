@@ -12,7 +12,6 @@ from evalab import etalonnage, juge_injection
 from evalab.calibrate import calibrate, human_examples
 from evalab.config import Config, load_config
 from evalab.core.models import ResultStatus
-from evalab.dataset import store as dataset_store
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.review import ask_labels, pick_for_review
@@ -38,7 +37,7 @@ def review(
     cfg = load_config()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    cases = dataset_store.load(cfg.jeu_de_campagne((store.run(run_id) or {}).get("dataset")))
+    cases = cfg.charger_jeu(cfg.jeu_de_la_campagne((store.run(run_id) or {}).get("dataset")))
     reponses = {
         r["case_id"]: r["response"]
         for r in store.query(
@@ -97,6 +96,7 @@ def labels_import() -> None:
             _masque(cfg, r["reviewer"]),
             _masque(cfg, r.get("note", "")),
             r.get("sampling", ""),
+            r.get("created_at"),
         )
     print(f"{len(lignes)} relectures importées")
 
@@ -122,8 +122,8 @@ def calibrate_cmd(
     cfg = load_config()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    dossier = cfg.jeu_de_campagne((store.run(run_id) or {}).get("dataset"))
-    cases = dataset_store.load(dossier)
+    dossier = cfg.jeu_de_la_campagne((store.run(run_id) or {}).get("dataset"))
+    cases = cfg.charger_jeu(dossier)
     exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
     exemples = human_examples(store, cases, fewshot, exclude) if fewshot else []
     juges = []

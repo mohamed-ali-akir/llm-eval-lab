@@ -159,6 +159,9 @@ def extrait(data: Any, chemin: tuple[str, ...]) -> str:
 class HttpProvider:
     name = "http"
     supports_images = False
+    # Le chatbot du client change derrière la même URL (correction, nouvelle version) sans que rien ne le
+    # dise : en mode auto, une réponse enregistrée ne vaut donc jamais pour lui (contre-audit).
+    version_connue = False
 
     def __init__(
         self,

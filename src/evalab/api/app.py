@@ -170,7 +170,7 @@ def _incompatibilites(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
 
 def create_app(cfg: Config) -> FastAPI:
     store = Store(cfg.db)
-    default_cases: list[Case] = dataset_store.load(cfg.dataset)
+    default_cases: list[Case] = cfg.charger_jeu(cfg.dataset)
     dataset_cache: dict[str, list[Case]] = {cfg.dataset.name: default_cases}
 
     def cases_for_dataset(name: str | None) -> list[Case]:
@@ -186,7 +186,7 @@ def create_app(cfg: Config) -> FastAPI:
                 cfg.root / "datasets" / name,
             )
             if (candidat / "cases.jsonl").is_file():
-                dataset_cache[name] = dataset_store.load(candidat)
+                dataset_cache[name] = cfg.charger_jeu(candidat)
             else:
                 return default_cases
         return dataset_cache[name]
@@ -443,7 +443,7 @@ def create_app(cfg: Config) -> FastAPI:
                 jeu_ref = _jeu_de_reference(doc["dataset"]["name"])
                 empreinte = dataset_store.dataset_hash(jeu_ref)
                 if ref == a:
-                    cases_compare = dataset_store.load(jeu_ref)
+                    cases_compare = cfg.charger_jeu(jeu_ref)
                 if doc["dataset"]["hash"] != empreinte:
                     raise HTTPException(
                         409,

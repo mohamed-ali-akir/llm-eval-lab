@@ -477,14 +477,16 @@ class Store:
         reviewer: str,
         note: str = "",
         sampling: str = "",
+        created_at: str | None = None,
     ) -> None:
+        """`created_at` : date d'origine d'une relecture réimportée (sa durée de conservation ne repart pas)."""
         with self._tx() as c:
             c.execute(
                 "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at, sampling)"
                 " VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (case_id, response, metric, reviewer)"
                 " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at,"
                 " sampling=excluded.sampling",
-                (case_id, response, metric, value, reviewer, note, now(), sampling),
+                (case_id, response, metric, value, reviewer, note, created_at or now(), sampling),
             )
 
     def reviews_for_run(self, run_id: str, sampling: str | None = None) -> list[dict[str, Any]]:

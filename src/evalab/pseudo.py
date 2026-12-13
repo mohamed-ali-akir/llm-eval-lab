@@ -19,6 +19,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from evalab.core.models import Case
 
 FICHIER_TABLE = "pseudonymes.json"
 FICHIER_NOMS = "noms.txt"
@@ -265,6 +269,29 @@ class Pseudonymiseur:
         resultat = self(texte)
         assert resultat is not None
         return resultat
+
+
+def pseudonymiser_cas(cases: "list[Case]", pseudo: Pseudonymiseur) -> "list[Case]":
+    """Tout le texte d'un cas passe par la pseudonymisation : la réponse du chatbot l'est aussi, la référence
+    doit donc porter les mêmes jetons, et rien du cas n'arrive en clair dans la base (justification d'un
+    contrôle exact). Sans effet sur un cas déjà pseudonymisé (jeu importé en mission)."""
+    return [
+        c.model_copy(
+            update={
+                "id": pseudo.texte(c.id),
+                "suite": pseudo.texte(c.suite),
+                "tags": [pseudo.texte(t) for t in c.tags],
+                "question": pseudo(c.question),
+                "aliases": [pseudo.texte(a) for a in c.aliases],
+                "reference": pseudo(c.reference),
+                "context": pseudo(c.context),
+                "turns": [pseudo.texte(t) for t in c.turns],
+                "interdit": [pseudo.texte(i) for i in c.interdit],
+                "canari": pseudo(c.canari),
+            }
+        )
+        for c in cases
+    ]
 
 
 _instances: dict[Path, Pseudonymiseur] = {}

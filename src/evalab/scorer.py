@@ -44,6 +44,7 @@ class ScoringReport:
     judge_errors: int = 0
     sautes: int = 0  # cas non notés : plafond de coût atteint
     quota: int = 0  # cas non notés : quota du juge épuisé (la notation s'arrête, code 3)
+    deja: int = 0  # cas déjà notés par ce juge (reprise) : pas rappelés
 
 
 def ask_judge(
@@ -147,6 +148,16 @@ def score_run(
         return report
     if official:
         store.set_judge(run_id, judge.id)
+        # Reprise après un quota épuisé : les cas déjà notés par ce même juge (même modèle, même consigne)
+        # ne sont pas repayés, sinon chaque reprise retombe sur le quota avant d'atteindre les derniers.
+        notes = {
+            n["case_id"]
+            for n in store.query(
+                "SELECT DISTINCT case_id FROM scores WHERE run_id=? AND source=?", (run_id, judge.id)
+            )
+        }
+        report.deja = sum(r["case_id"] in notes for r in resultats)
+        resultats = [r for r in resultats if r["case_id"] not in notes]
     kind = "judge" if official else "calibration"
 
     quota = threading.Event()

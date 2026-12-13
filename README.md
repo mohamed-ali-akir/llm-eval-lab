@@ -42,6 +42,7 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **Contre-audit** : après correction, le client rejoue la même barrière sur son chatbot, dans sa mission :
   `evalab -m <client> gate --target http:<nom> --suite <jeu> --reference <nom> --rapport avant-apres.md`
   (`--update-baseline` à l'audit pour écrire la référence dans la mission). Mêmes codes 0, 1, 2 (et 3) ; le
+  chatbot `http:` est toujours réinterrogé, même en `--cache auto` (rien ne dit qu'il a changé) ; le
   rapport Markdown, écrit dans `<mission>/rapports/` (jamais dans le dossier courant), liste les métriques
   avant/après et tous les cas corrigés ou dégradés. Mode de preuve : simulé, `tests/test_contre_audit.py`
   (chatbot HTTP simulé, référence de mission).

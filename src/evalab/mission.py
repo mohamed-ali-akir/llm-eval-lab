@@ -168,11 +168,16 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
         finally:
             store.close()
     fichiers = 0
-    # Table de correspondance et noms du client : données personnelles en clair, même durée de conservation.
-    for personnel in (mission.dossier / FICHIER_TABLE, mission.dossier / FICHIER_NOMS):
-        if personnel.is_file() and personnel.stat().st_mtime < limite.timestamp():
-            personnel.unlink()
-            fichiers += 1
+    # Noms du client : données personnelles en clair, même durée de conservation.
+    noms = mission.dossier / FICHIER_NOMS
+    if noms.is_file() and noms.stat().st_mtime < limite.timestamp():
+        noms.unlink()
+        fichiers += 1
+    # La table de correspondance n'est pas effacée en bloc à sa date : une campagne conservée peut encore
+    # porter ses jetons, et un nouveau jeton reprendrait leur rang (deux personnes, un seul jeton). Échue, elle
+    # est élaguée : seules restent les valeurs dont le jeton figure encore dans une donnée de la mission.
+    table = mission.dossier / FICHIER_TABLE
+    table_echue = table.is_file() and table.stat().st_mtime < limite.timestamp()
     for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
@@ -181,6 +186,9 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
             elif f.is_file() and sous == mission.cassettes and f.suffix == ".jsonl":
                 # Une campagne récente rafraîchit la date du fichier : les entrées échues s'effacent une à une.
                 fichiers += elaguer_cassette(f, limite)
+            elif f.is_file() and sous == mission.exports and f.suffix == ".jsonl":
+                # Relectures exportées : chacune a sa date ; une relecture échue ne doit pas pouvoir revenir.
+                fichiers += _elaguer_export(f, limite.isoformat())
     # Une sauvegarde récente peut contenir des campagnes échues : elles y sont effacées aussi.
     for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
         if sauvegarde.is_file():
@@ -190,9 +198,22 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # Sonde 3 : la table de correspondance est réécrite à chaque nouveau jeton, sa date ne dit donc rien
     # de l'âge des valeurs. Après une purge, seules restent les valeurs dont le jeton figure encore dans
     # une donnée de la mission.
-    if campagnes or relectures or fichiers:
+    if campagnes or relectures or fichiers or table_echue:
         fichiers += _elaguer_table(mission)
     return BilanPurge(campagnes, relectures, fichiers)
+
+
+def _elaguer_export(chemin: Path, limite: str) -> int:
+    """Retire d'un export JSONL les lignes dont `created_at` précède la limite ; rend 1 si le fichier a changé."""
+    lignes = [ligne for ligne in chemin.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+    gardees = [ligne for ligne in lignes if str(json.loads(ligne).get("created_at", limite)) >= limite]
+    if len(gardees) == len(lignes):
+        return 0
+    if gardees:
+        chemin.write_text("".join(ligne + "\n" for ligne in gardees), encoding="utf-8", newline="\n")
+    else:
+        chemin.unlink()
+    return 1
 
 
 def _elaguer_table(mission: Mission) -> int:
