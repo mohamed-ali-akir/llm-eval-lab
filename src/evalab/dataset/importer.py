@@ -81,13 +81,33 @@ def _completer(doc: dict[str, Any]) -> dict[str, Any]:
     return {**doc, "metrics": metriques}
 
 
+def lire_texte(fichier: Path) -> str:
+    """UTF-8 (avec ou sans BOM), sinon Windows-1252 : un CSV enregistré par Excel en français. Jamais de
+    trace Python qui recopierait les octets du fichier client."""
+    brut = fichier.read_bytes()
+    try:
+        return brut.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return brut.decode("cp1252")
+    except UnicodeDecodeError:
+        raise ImportInvalide("encodage illisible : enregistrer le fichier en UTF-8") from None
+
+
+def separateur(texte: str) -> str:
+    """Virgule, point-virgule (Excel en français) ou tabulation, d'après la ligne d'en-tête."""
+    entete = texte.split("\n", 1)[0]
+    return max((",", ";", "\t"), key=entete.count) if entete else ","
+
+
 def parse_cases(fichier: Path, nom: str) -> list[Case]:
     """Lit et valide chaque ligne avec `Case`. Lève ImportInvalide avec le numéro de ligne du fichier."""
-    texte = fichier.read_text(encoding="utf-8-sig")
+    texte = lire_texte(fichier)
     suffixe = fichier.suffix.lower()
     brutes: list[tuple[int, dict[str, Any] | str]] = []
     if suffixe == ".csv":
-        lecteur = csv.DictReader(io.StringIO(texte, newline=""))
+        lecteur = csv.DictReader(io.StringIO(texte, newline=""), delimiter=separateur(texte))
         if not lecteur.fieldnames or "question" not in lecteur.fieldnames:
             raise ImportInvalide("ligne 1 : en-tête CSV sans colonne « question »")
         for rangee in lecteur:

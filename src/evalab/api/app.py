@@ -283,7 +283,14 @@ def create_app(cfg: Config) -> FastAPI:
         lignes = store.query(
             "SELECT id, dataset FROM runs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", (limit, offset)
         )
-        return [run_summary(store, r["id"], cases_for_dataset(r["dataset"])) for r in lignes]
+        resumes = []
+        for r in lignes:
+            try:
+                resumes.append(run_summary(store, r["id"], cases_for_dataset(r["dataset"])))
+            except HTTPException:
+                # Jeu introuvable : la campagne reste listée, sans ses taux (une seule ne vide pas la liste).
+                resumes.append({**run_summary(store, r["id"], []), "jeu_introuvable": True})
+        return resumes
 
     @app.get("/api/runs/{ref}")
     def run(ref: str) -> dict[str, Any]:

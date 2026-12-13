@@ -370,7 +370,12 @@ def rapport_audit(
     famille = meme_famille(f"{run['provider']}:{run['model']}", run["judge"])
     etal = etalonnage if etalonnage is not None and etalonnage.vaut_pour(run["judge"]) else None
     non_fiables = {METRIQUE[g] for g in etal.non_fiables() if g in METRIQUE} if etal else set()
-    run = {**run, "label": masque(run["label"]), "model": masque(run["model"])}
+    run = {
+        **run,
+        "label": masque(run["label"]),
+        "model": masque(run["model"]),
+        "dataset": masque(run["dataset"]),
+    }
     # Campagne répétée : les cas instables (verdict qui change d'un passage à l'autre) sortent des
     # scores, des échecs et des recommandations ; ils sont listés à part, dans la section « Répétitions ».
     groupe = repetitions.groupe_de(store, run_id)
