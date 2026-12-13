@@ -16,7 +16,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from evalab.core.langue import LANGUE_DEFAUT, Langue, lire_langue
-from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE, ecrire_table
+from evalab.providers.cache import elaguer_cassette
+from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE, ecrire_table, verrou_table
 from evalab.store.db import Store
 
 MARQUEUR = ".evalab-mission"
@@ -177,6 +178,9 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
                 f.unlink()
                 fichiers += 1
+            elif f.is_file() and sous == mission.cassettes and f.suffix == ".jsonl":
+                # Une campagne récente rafraîchit la date du fichier : les entrées échues s'effacent une à une.
+                fichiers += elaguer_cassette(f, limite)
     # Une sauvegarde récente peut contenir des campagnes échues : elles y sont effacées aussi.
     for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
         if sauvegarde.is_file():
@@ -197,6 +201,11 @@ def _elaguer_table(mission: Mission) -> int:
     table = mission.dossier / FICHIER_TABLE
     if not table.is_file():
         return 0
+    with verrou_table(table):
+        return _elaguer_table_verrouillee(mission, table)
+
+
+def _elaguer_table_verrouillee(mission: Mission, table: Path) -> int:
     jetons: dict[str, str] = json.loads(table.read_text(encoding="utf-8"))
     contenus = [
         f.read_bytes()

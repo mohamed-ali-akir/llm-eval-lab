@@ -275,7 +275,7 @@ cassettes, jeux importés (`jeux/`), références de la barrière (`baselines/`)
 gardé) et le rapport d'audit dans `rapports/`. L'espace est refusé s'il se trouve dans un dépôt git ; le juge est obligatoire pour `run`,
 `resume` et `score` (code 2 sinon : pas de notation par motifs seuls) ; et les données plus anciennes que la durée de conservation sont effacées au lancement de chaque
 commande, y compris dans `sauvegardes/` (fichier échu effacé, campagnes échues purgées dans une
-sauvegarde récente). Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
+sauvegarde récente ; dans une cassette encore utilisée, chaque réponse porte sa date et les réponses échues sont retirées une à une). Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
 `baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
 (`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).
 

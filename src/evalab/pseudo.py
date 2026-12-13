@@ -14,7 +14,9 @@ import os
 import re
 import tempfile
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -126,6 +128,38 @@ def _stat(chemin: Path | None) -> os.stat_result | None:
         return None
 
 
+# Un verrou plus vieux que ça vient d'un processus tué pendant l'écriture : on le reprend.
+VERROU_PERIME = 30.0
+
+
+@contextmanager
+def verrou_table(table: Path, attente: float = 10.0) -> Iterator[None]:
+    """Verrou entre processus sur la table de correspondance (fichier créé en exclusif) : `run` et `serve`
+    sur la même mission ne doivent ni donner le même jeton à deux valeurs ni effacer l'ajout de l'autre."""
+    verrou = table.with_name(".pseudonymes-verrou")
+    verrou.parent.mkdir(parents=True, exist_ok=True)
+    fin = time.monotonic() + attente
+    while True:
+        try:
+            fd = os.open(verrou, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            s = _stat(verrou)
+            if s is not None and time.time() - s.st_mtime > VERROU_PERIME:
+                verrou.unlink(missing_ok=True)
+                continue
+            if time.monotonic() > fin:
+                raise TimeoutError(
+                    f"table de pseudonymisation verrouillée par un autre processus : {verrou}"
+                ) from None
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        os.close(fd)
+        verrou.unlink(missing_ok=True)
+
+
 def ecrire_table(table: Path, jetons: dict[str, str]) -> None:
     """Écrit la table de correspondance d'un coup (fichier provisoire puis remplacement)."""
     table.parent.mkdir(parents=True, exist_ok=True)
@@ -169,20 +203,34 @@ class Pseudonymiseur:
 
     def _jeton(self, nature: str, cle: str) -> str:
         entree = f"{nature}:{cle}"
-        if entree not in self._jetons:
-            # Le plus grand rang + 1 (et non le nombre de jetons) : après élagage de la table, un nouveau
-            # jeton ne reprend jamais le rang d'un jeton encore utilisé.
-            rang = 1 + max(
-                (int(j[len(nature) + 2 : -1]) for j in self._jetons.values() if j.startswith(f"[{nature}-")),
-                default=0,
-            )
-            self._jetons[entree] = f"[{nature}-{rang}]"
-            self._enregistre()
+        if entree in self._jetons:
+            return self._jetons[entree]
+        with verrou_table(self._table):
+            deja_vus = list(self._jetons.values())
+            # Un autre processus a pu écrire la table depuis notre lecture : le disque fait foi.
+            if self._etat_fichiers()[0] != self._lu[0]:
+                self._jetons = (
+                    json.loads(self._table.read_text(encoding="utf-8")) if self._table.is_file() else {}
+                )
+            if entree not in self._jetons:
+                # Le plus grand rang + 1 (et non le nombre de jetons), y compris parmi les jetons déjà donnés
+                # par cette instance : après élagage, un nouveau jeton ne reprend jamais un rang encore utilisé.
+                rang = 1 + max(
+                    (
+                        int(j[len(nature) + 2 : -1])
+                        for j in [*self._jetons.values(), *deja_vus]
+                        if j.startswith(f"[{nature}-")
+                    ),
+                    default=0,
+                )
+                self._jetons[entree] = f"[{nature}-{rang}]"
+                self._enregistre()
         return self._jetons[entree]
 
     def _enregistre(self) -> None:
         ecrire_table(self._table, self._jetons)
-        self._lu = self._etat_fichiers()
+        # Seul l'état de la table change : une liste de noms modifiée doit encore rendre l'instance périmée.
+        self._lu = (self._etat_fichiers()[0], *self._lu[1:])
 
     def __call__(self, texte: str | None) -> str | None:
         if not texte:
