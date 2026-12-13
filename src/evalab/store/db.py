@@ -101,7 +101,24 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE results ADD COLUMN meta TEXT NOT NULL DEFAULT '{}';
     """,
+    # 7 : une relecture appartient au jeu de sa campagne. Deux jeux qui numérotent leurs cas pareil (« 1 »)
+    # ne partagent plus leurs relectures. '' = relecture antérieure, jeu inconnu : elle vaut pour tout jeu.
+    """
+    CREATE TABLE reviews_v7 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, dataset TEXT NOT NULL DEFAULT '', case_id TEXT NOT NULL,
+      response TEXT NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL, reviewer TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, sampling TEXT NOT NULL DEFAULT '',
+      UNIQUE (dataset, case_id, response, metric, reviewer)
+    );
+    INSERT INTO reviews_v7 (id, dataset, case_id, response, metric, value, reviewer, note, created_at, sampling)
+      SELECT id, '', case_id, response, metric, value, reviewer, note, created_at, sampling FROM reviews;
+    DROP TABLE reviews;
+    ALTER TABLE reviews_v7 RENAME TO reviews;
+    """,
 ]
+
+# Relecture applicable à une campagne : même jeu, ou relecture antérieure à la migration 7 (jeu inconnu).
+MEME_JEU = "(v.dataset = '' OR v.dataset = ru.dataset)"
 
 
 CLE_PROCESSUS = "process"  # dans runs.config : {"pid": ..., "host": ...} du processus qui a lancé la campagne
@@ -478,15 +495,17 @@ class Store:
         note: str = "",
         sampling: str = "",
         created_at: str | None = None,
+        dataset: str = "",
     ) -> None:
-        """`created_at` : date d'origine d'une relecture réimportée (sa durée de conservation ne repart pas)."""
+        """`created_at` : date d'origine d'une relecture réimportée (sa durée de conservation ne repart pas).
+        `dataset` : jeu de la campagne relue (`runs.dataset`), la relecture ne vaut que pour lui."""
         with self._tx() as c:
             c.execute(
-                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at, sampling)"
-                " VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (case_id, response, metric, reviewer)"
+                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at, sampling, dataset)"
+                " VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (dataset, case_id, response, metric, reviewer)"
                 " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at,"
                 " sampling=excluded.sampling",
-                (case_id, response, metric, value, reviewer, note, created_at or now(), sampling),
+                (case_id, response, metric, value, reviewer, note, created_at or now(), sampling, dataset),
             )
 
     def reviews_for_run(self, run_id: str, sampling: str | None = None) -> list[dict[str, Any]]:
@@ -499,9 +518,23 @@ class Store:
         return self.query(
             "SELECT v.case_id, v.metric, AVG(v.value) AS value FROM reviews v"
             " JOIN results r ON r.case_id = v.case_id AND r.response = v.response"
+            f" JOIN runs ru ON ru.id = r.run_id AND {MEME_JEU}"
             f" WHERE r.run_id = ?{filtre} GROUP BY v.case_id, v.metric",
             params,
         )
+
+    def relues(self, run_id: str) -> set[tuple[str, str]]:
+        """(cas, réponse) déjà relus pour le jeu de cette campagne : la file de relecture ne les repropose pas."""
+        return {
+            (r["case_id"], r["response"])
+            for r in self.query(
+                f"SELECT v.case_id, v.response FROM reviews v JOIN runs ru ON ru.id = ? AND {MEME_JEU}",
+                (run_id,),
+            )
+        }
+
+    def jeu_de_la_campagne(self, run_id: str) -> str:
+        return str((self.run(run_id) or {}).get("dataset") or "")
 
     def save_calibration(self, run_id: str, report: dict[str, Any]) -> str:
         cal_id = uuid.uuid4().hex[:12]

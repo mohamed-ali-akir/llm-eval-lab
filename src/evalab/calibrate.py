@@ -34,16 +34,19 @@ from evalab.store.db import Store
 
 
 def human_examples(
-    store: Store, cases: list[Case], k: int, exclude: set[str] | None = None
+    store: Store, cases: list[Case], k: int, exclude: set[str] | None = None, jeu: str | None = None
 ) -> list[JudgeExample]:
     """Jusqu'à k exemples relus par un humain, en variant les suites, pour le prompt du juge (few-shot).
 
     Les cas notés par la campagne en cours sont exclus : sinon le juge verrait la réponse attendue.
     """
     par_id = {c.id: c for c in cases}
+    # `jeu` (runs.dataset) : seules les relectures de ce jeu (ou d'avant la migration 7) servent d'exemples.
+    filtre, params = ("WHERE dataset IN ('', ?)", (jeu,)) if jeu is not None else ("", ())
     lignes = store.query(
         "SELECT case_id, response, metric, AVG(value) AS value, MAX(note) AS note FROM reviews"
-        " GROUP BY case_id, response, metric ORDER BY case_id"
+        f" {filtre} GROUP BY case_id, response, metric ORDER BY case_id",
+        params,
     )
     groupes: dict[tuple[str, str], dict[str, Any]] = {}
     for ligne in lignes:

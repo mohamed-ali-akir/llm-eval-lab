@@ -361,7 +361,7 @@ def _campagne(
     )
     suffixe = f" #{repetition + 1}/{repeat}" if repeat > 1 else ""
     run_id = store.create_run(
-        label=(label or f"{target}+{prompt}") + suffixe,
+        label=(label or (pseudo.texte(f"{target}+{prompt}") if pseudo else f"{target}+{prompt}")) + suffixe,
         provider=provider_name,
         model=model,
         prompt_id=prompt,
@@ -370,7 +370,7 @@ def _campagne(
         dataset_hash=dataset_store.dataset_hash(dossier_jeu),
         judge=None,
         git_sha=_git_sha(cfg),
-        config={**config, "cache": cache, "max_tokens": max_tokens},
+        config={**config, "cache": cache, "max_tokens": max_tokens, "version_cible": provider.version},
     )
     print(f"Campagne {run_id} : {len(cases)} cas sur {target} avec le prompt {prompt} ({system.version})")
 
@@ -421,7 +421,7 @@ def _campagne(
         dataset_dir=dossier_jeu,
         arret=plafond_atteint if max_cost is not None else None,
     )
-    _print_traces(store, run_id)
+    _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
     if plafond_atteint() and judge:
         store.finish_run(run_id, "interrupted")
@@ -489,6 +489,19 @@ def resume(
             cfg.pseudonymiseur(),
             cfg.dossier_mission,
         )
+        # Une campagne porte une seule version de prompt et de cible : la reprendre avec un prompt modifié
+        # (ou la description d'un chatbot http: changée) mélangerait deux mesures sous une seule étiquette.
+        ecarts = []
+        if system.version != str(run_row["prompt_version"]):
+            ecarts.append(f"le prompt {prompt_id} a changé ({run_row['prompt_version']} -> {system.version})")
+        avant = run_cfg.get("version_cible")
+        if avant and "replay" not in (avant, provider.version) and avant != provider.version:
+            ecarts.append(f"la cible {provider_name}:{model} a changé ({avant} -> {provider.version})")
+        if ecarts:
+            for e in ecarts:
+                print(f"ERREUR : {e} depuis la campagne {run_id}.")
+            print("Relance une nouvelle campagne (evalab run) : une reprise ne mélange pas deux versions.")
+            raise typer.Exit(2)
         store.finish_run(run_id, "running")
         print(
             f"Reprise de {run_id} : {len(remaining)} cas restant(s) sur {len(all_cases)} "
@@ -501,7 +514,7 @@ def resume(
         _arret_quota(store, run_id, outcomes)
         store.finish_run(run_id)
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, fewshot, dataset_dir=dossier_jeu)
-    _print_traces(store, run_id)
+    _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
     statuts = {
         r["status"]: r["n"]
@@ -554,7 +567,8 @@ def _make_judge(
     examples: list[JudgeExample] = []
     if fewshot and store:
         exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
-        examples = human_examples(store, cfg.charger_jeu(dataset_dir or cfg.dataset), fewshot, exclude)
+        dossier = dataset_dir or cfg.dataset
+        examples = human_examples(store, cfg.charger_jeu(dossier), fewshot, exclude, cfg.nom_de_jeu(dossier))
     return Judge(
         make_provider(
             provider_name,
@@ -797,15 +811,21 @@ def traces(
     run_ref: Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")] = "last",
 ) -> None:
     """Résumé d'observabilité d'une campagne : latences, tokens, coût, erreurs."""
-    store = Store(_cfg().db)
-    _print_traces(store, store.resolve_run(run_ref))
+    cfg = _cfg()
+    store = Store(cfg.db)
+    _print_traces(store, store.resolve_run(run_ref), cfg.raw)
 
 
-def _print_traces(store: Store, run_id: str) -> None:
+def _print_traces(store: Store, run_id: str, brut: dict[str, Any]) -> None:
+    table = estimation.table_tarifs(brut)
     for kind in ("target", "judge"):
         spans = store.query("SELECT * FROM spans WHERE run_id=? AND kind=?", (run_id, kind))
         if not spans:
             continue
+        par_modele: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for s in spans:
+            par_modele.setdefault((s["provider"], s["model"]), []).append(s)
+        cout = sum(estimation.cout_appels(p, m, groupe, table) for (p, m), groupe in par_modele.items())
         lat = [s["latency_ms"] for s in spans if not s["cached"] and s["status"] == "ok"]
         erreurs = sum(1 for s in spans if s["status"] == "error")
         cache = sum(1 for s in spans if s["cached"])
@@ -814,7 +834,7 @@ def _print_traces(store: Store, run_id: str) -> None:
         print(
             f"  [{kind}] {len(spans)} appels, {erreurs} erreurs, {cache} rejoués ; latence p50 {p50} ms, "
             f"p95 {p95} ms ; tokens {sum(s['input_tokens'] for s in spans)} entrée / "
-            f"{sum(s['output_tokens'] for s in spans)} sortie ; coût estimé ${sum(s['cost_usd'] for s in spans):.4f}"
+            f"{sum(s['output_tokens'] for s in spans)} sortie ; coût estimé ${cout:.4f}"
         )
 
 

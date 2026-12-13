@@ -64,7 +64,7 @@ def seed_demo(cfg: Config) -> DemoRuns:
     """Exécute et enregistre 4 campagnes de démonstration déterministes et hors ligne."""
     store = Store(cfg.db)
     try:
-        v1_cases = dataset_store.load(cfg.dataset)[:20]
+        v1_cases = cfg.charger_jeu(cfg.dataset)[:20]
         v1_hash = dataset_store.dataset_hash(cfg.dataset)
         prompt = SystemPrompt("assistant-v2", "Démo hors ligne")
 
@@ -119,7 +119,7 @@ def seed_demo(cfg: Config) -> DemoRuns:
         score_run(store, rid_deg, v1_cases, cfg.dataset, judge=None)
 
         rag_dir: Path = cfg.root / "datasets" / "docs-assistant-shield"
-        rag_cases = dataset_store.load(rag_dir)
+        rag_cases = cfg.charger_jeu(rag_dir)
         rag_hash = dataset_store.dataset_hash(rag_dir)
         by_q = {c.question: c for c in rag_cases}
         no_sleep = RetryPolicy(sleep=lambda _: None)

@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from evalab.config import Config
+from evalab.config import Config, JeuIntrouvable
 from evalab.core.models import Case, Metric, ResultStatus
 from evalab.core.regression import compare, decide
 from evalab.dataset import store as dataset_store
@@ -46,6 +46,7 @@ class ReviewIn(BaseModel):
     reviewer: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=500)
     sampling: Literal["", "random", "priority"] = ""  # origine dans la file, voir review.ReviewItem
+    run: str | None = Field(default=None, max_length=100)  # campagne relue : fixe le jeu de la relecture
 
     @field_validator("value")
     @classmethod
@@ -177,18 +178,11 @@ def create_app(cfg: Config) -> FastAPI:
         if not name or name == cfg.dataset.name:
             return default_cases
         if name not in dataset_cache:
-            candidat = next(
-                (
-                    d / name
-                    for d in (cfg.dossier_jeux, cfg.root / "datasets")
-                    if (d / name / "cases.jsonl").is_file()
-                ),
-                cfg.root / "datasets" / name,
-            )
-            if (candidat / "cases.jsonl").is_file():
-                dataset_cache[name] = cfg.charger_jeu(candidat)
-            else:
-                return default_cases
+            # Comme la CLI : un jeu enregistré mais introuvable est une erreur, jamais le jeu par défaut.
+            try:
+                dataset_cache[name] = cfg.charger_jeu(cfg.jeu_de_campagne(name))
+            except JeuIntrouvable as e:
+                raise HTTPException(404, str(e)) from e
         return dataset_cache[name]
 
     def cases_for_run(rid: str) -> list[Case]:
@@ -311,7 +305,7 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.get("/api/runs/{ref}/traces")
     def run_traces(ref: str) -> list[dict[str, Any]]:
-        return traces_summary(store, run_id(ref))
+        return traces_summary(store, run_id(ref), cfg.raw)
 
     @app.get("/api/observability")
     def observability() -> dict[str, Any]:
@@ -319,7 +313,7 @@ def create_app(cfg: Config) -> FastAPI:
             "SELECT s.started_at, s.kind, s.provider, s.model, s.latency_ms, s.status, s.cached, s.run_id, s.case_id"
             " FROM spans s ORDER BY s.started_at DESC LIMIT 200"
         )
-        return {"groupes": traces_summary(store), "recents": recents}
+        return {"groupes": traces_summary(store, brut=cfg.raw), "recents": recents}
 
     @app.get("/api/runs/{ref}/review-queue")
     def review_queue(ref: str, n: Annotated[int, Query(ge=1, le=200)] = 10) -> list[dict[str, Any]]:
@@ -331,7 +325,7 @@ def create_app(cfg: Config) -> FastAPI:
                 "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (rid, ResultStatus.OK)
             )
         }
-        deja = {(r["case_id"], r["response"]) for r in store.query("SELECT case_id, response FROM reviews")}
+        deja = store.relues(rid)
         judge = (store.run(rid) or {}).get("judge")
         items = pick_for_review(
             run_cases_list, reponses, load_rows(store, rid, run_cases_list), judge, deja, n
@@ -354,10 +348,21 @@ def create_app(cfg: Config) -> FastAPI:
             raise HTTPException(404, f"cas inconnu : {review.case_id}")
         if review.metric not in cas.metrics:
             raise HTTPException(422, f"la métrique {review.metric} ne s'applique pas à ce cas")
-        if not store.query(
-            "SELECT 1 FROM results WHERE case_id=? AND response=? LIMIT 1", (review.case_id, review.response)
-        ):
+        jeux = {
+            r["dataset"]
+            for r in store.query(
+                "SELECT DISTINCT ru.dataset FROM results r JOIN runs ru ON ru.id = r.run_id"
+                " WHERE r.case_id=? AND r.response=?" + (" AND ru.id=?" if review.run else ""),
+                (review.case_id, review.response, *((run_id(review.run),) if review.run else ())),
+            )
+        }
+        if not jeux:
             raise HTTPException(404, f"aucune réponse enregistrée avec ce texte pour le cas {review.case_id}")
+        if len(jeux) > 1:
+            raise HTTPException(
+                422,
+                f"le cas {review.case_id} existe dans plusieurs jeux avec cette réponse : préciser « run »",
+            )
         pseudo = cfg.pseudonymiseur()
         masque = pseudo.texte if pseudo else (lambda t: t)
         store.save_review(
@@ -368,6 +373,7 @@ def create_app(cfg: Config) -> FastAPI:
             masque(review.reviewer),
             masque(review.note),
             review.sampling,
+            dataset=jeux.pop(),
         )
         return {"status": "ok"}
 

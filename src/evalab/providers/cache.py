@@ -7,14 +7,15 @@
 """
 
 import json
+import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
-from evalab.providers.base import ChatProvider, ChatRequest, ChatResponse, ProviderError
+from evalab.providers.base import ChatProvider, ChatRequest, ChatResponse, ProviderError, cle_de
 
 
 def converse(provider: ChatProvider, base: ChatRequest, turns: list[str]) -> list[ChatResponse]:
@@ -42,6 +43,10 @@ def _tour_par_tour(provider: ChatProvider, base: ChatRequest, turns: list[str]) 
 # Date d'enregistrement de chaque entrée : une cassette reçoit des entrées pendant des mois, la date du
 # fichier ne dit donc rien de l'âge des réponses qu'elle contient (durée de conservation d'une mission).
 CHAMP_DATE = "enregistre"
+# Contenu de la clé de rejeu (requête pseudonymisée), enregistré en mission seulement.
+CHAMP_REQUETE = "requete"
+# Balise d'un texte placé dans la question au juge : nature, puis empreinte du texte encadré.
+_EMPREINTE_BALISE = re.compile(r"(<<<(?:FIN-)?[A-Z]+)-[0-9a-f]{16}(>>>)")
 
 
 def _maintenant() -> str:
@@ -119,12 +124,19 @@ class CachedProvider:
         self._datee = False  # entrées anciennes datées avant le premier ajout
         self._entries: dict[str, tuple[str, ChatResponse]] = {}  # clé -> (version du modèle, réponse)
         self._conversations: dict[str, tuple[str, list[ChatResponse]]] = {}  # une entrée par conversation
+        # En mission, chaque entrée garde le contenu de sa clé : si noms.txt s'allonge après l'enregistrement,
+        # la requête rejouée (déjà repseudonymisée) n'a plus la même clé ; on la retrouve en repseudonymisant
+        # le contenu enregistré (clé recalculée -> clé d'origine).
+        self._contenus: dict[str, dict[str, object]] = {}
+        self._recles: dict[str, str] | None = None
         if cassette.exists():
             for ligne in cassette.read_text(encoding="utf-8").splitlines():
                 if ligne.strip():
                     e = json.loads(ligne)
                     key, version = e.pop("key"), e.pop("version", "")
                     e.pop(CHAMP_DATE, None)
+                    if isinstance(contenu := e.pop(CHAMP_REQUETE, None), dict):
+                        self._contenus[key] = contenu
                     if "conversation" in e:
                         self._conversations[key] = (version, [ChatResponse(**t) for t in e["conversation"]])
                     else:
@@ -134,18 +146,46 @@ class CachedProvider:
     def version(self) -> str:
         return self._inner.version if self._inner else "replay"
 
+    def _cle(self, request: ChatRequest, connues: Collection[str], prefixe: str = "") -> str:
+        """Clé de la requête ; à défaut, clé d'origine d'une entrée dont la requête repseudonymisée est la même."""
+        key = prefixe + request.cache_key(self.name)
+        if key in connues or self.masque is None or not self._contenus:
+            return key
+        if self._recles is None:
+            self._recles = {
+                ("conv-" if k.startswith("conv-") else "") + cle_de(self._normalise(c, remasque=True)): k
+                for k, c in self._contenus.items()
+            }
+        return self._recles.get(prefixe + cle_de(self._normalise(request.contenu_cle(self.name))), key)
+
+    def _normalise(self, contenu: dict[str, object], remasque: bool = False) -> dict[str, object]:
+        """Contenu de clé comparable d'un enregistrement à l'autre : textes repseudonymisés (`remasque`) et
+        empreintes des balises du juge (« <<<REPONSE-<sha256>>> », calculées sur le texte encadré) retirées,
+        puisqu'elles changent avec lui."""
+
+        def texte(t: str) -> str:
+            return _EMPREINTE_BALISE.sub(r"\1\2", self._remasque(t) if remasque else t)
+
+        out = dict(contenu)
+        for champ in ("system", "user"):
+            if isinstance(out.get(champ), str):
+                out[champ] = texte(str(out[champ]))
+        if isinstance(historique := out.get("history"), list):
+            out["history"] = [[str(r), texte(str(t))] for r, t in historique]
+        return out
+
     def generate(self, request: ChatRequest) -> ChatResponse:
-        key = request.cache_key(self.name)
+        key = self._cle(request, self._entries)
         if key in self._entries and self._usable(self._entries[key][0]):
             hit = self._entries[key][1]
             return ChatResponse(
-                hit.text,
+                self._remasque(hit.text),
                 hit.input_tokens,
                 hit.output_tokens,
                 hit.cost_usd,
                 hit.latency_ms,
                 cached=True,
-                meta=dict(hit.meta),
+                meta={k: self._remasque(v) for k, v in hit.meta.items()},
                 truncated=hit.truncated,
             )
         if self._mode == CacheMode.REPLAY or self._inner is None:
@@ -155,16 +195,24 @@ class CachedProvider:
             )
         response = self._inner.generate(request)
         if self._mode != CacheMode.OFF:
-            self._store(key, response)
+            self._store(key, response, request.contenu_cle(self.name))
         return response
 
     def converse(self, base: ChatRequest, turns: list[str]) -> list[ChatResponse]:
         """Une conversation = une entrée de cassette, clé sur tous les messages utilisateur : le rejeu
         redonne exactement les mêmes réponses à chaque tour, sans dépendre d'une réponse intermédiaire."""
-        key = "conv-" + replace(base, user="\x1e".join(turns), history=()).cache_key(self.name)
+        cle_req = replace(base, user="\x1e".join(turns), history=())
+        key = self._cle(cle_req, self._conversations, prefixe="conv-")
         if key in self._conversations and self._usable(self._conversations[key][0]):
             return [
-                replace(r, cached=True, meta=dict(r.meta), attempts=1) for r in self._conversations[key][1]
+                replace(
+                    r,
+                    text=self._remasque(r.text),
+                    cached=True,
+                    meta={k: self._remasque(v) for k, v in r.meta.items()},
+                    attempts=1,
+                )
+                for r in self._conversations[key][1]
             ]
         if self._mode == CacheMode.REPLAY or self._inner is None:
             raise ProviderError(
@@ -179,10 +227,17 @@ class CachedProvider:
                 "version": version,
                 "conversation": [self._ligne(r) for r in reponses],
             }
+            if self.masque is not None:
+                entry[CHAMP_REQUETE] = cle_req.contenu_cle(self.name)
             with self._lock:
                 self._conversations[key] = (version, reponses)
                 self._ecrit(entry)
         return reponses
+
+    def _remasque(self, texte: str) -> str:
+        """Une réponse rejouée repasse par la pseudonymisation de la mission : un nom ajouté à noms.txt après
+        l'enregistrement ne revient pas en clair dans la base (sans effet sur les jetons déjà posés)."""
+        return self.masque(texte) if self.masque is not None and texte else texte
 
     @staticmethod
     def _ligne(r: ChatResponse) -> dict[str, object]:
@@ -220,7 +275,7 @@ class CachedProvider:
             and version == self._inner.version
         )
 
-    def _store(self, key: str, r: ChatResponse) -> None:
+    def _store(self, key: str, r: ChatResponse, contenu: dict[str, object]) -> None:
         entry: dict[str, object] = {
             "key": key,
             "version": self._inner.version if self._inner else "",
@@ -233,6 +288,8 @@ class CachedProvider:
         }
         if r.meta:
             entry["meta"] = r.meta
+        if self.masque is not None:
+            entry[CHAMP_REQUETE] = contenu
         with self._lock:
             self._entries[key] = (str(entry["version"]), r)
             self._ecrit(entry)
