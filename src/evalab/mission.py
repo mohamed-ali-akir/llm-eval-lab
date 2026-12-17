@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from evalab.core import jsonl
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.langue import LANGUE_DEFAUT, Langue, lire_langue
 from evalab.providers.cache import elaguer_cassette
@@ -267,6 +268,20 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     return BilanPurge(campagnes, relectures, fichiers)
 
 
+def effacer_traces(dossier: Path, run_ids: list[str]) -> tuple[int, int]:
+    """Après l'effacement de campagnes (purge --run, --before) : leurs rapports, puis les valeurs de la table
+    que plus aucune donnée de la mission ne cite. Rend (rapports effacés, 1 si la table a changé)."""
+    mission = Mission(dossier.name, dossier, CONSERVATION_DEFAUT, LANGUE_DEFAUT)
+    rapports = 0
+    for rapport in sorted(mission.rapports.glob("*")) if run_ids and mission.rapports.is_dir() else []:
+        if rapport.is_file() and any(
+            rid in rapport.read_text(encoding="utf-8", errors="replace") for rid in run_ids
+        ):
+            rapport.unlink()
+            rapports += 1
+    return rapports, _elaguer_table(mission)
+
+
 def _jeux_des_campagnes(mission: Mission) -> set[str]:
     """Noms des jeux de la mission utilisés par une campagne encore en base (après la purge des échues)."""
     if not mission.db.exists():
@@ -280,12 +295,14 @@ def _jeux_des_campagnes(mission: Mission) -> set[str]:
 
 def _elaguer_export(chemin: Path, limite: str) -> int:
     """Retire d'un export JSONL les lignes dont `created_at` précède la limite ; rend 1 si le fichier a changé."""
-    lignes = [ligne for ligne in chemin.read_text(encoding="utf-8").splitlines() if ligne.strip()]
-    gardees = [ligne for ligne in lignes if str(json.loads(ligne).get("created_at", limite)) >= limite]
-    if len(gardees) == len(lignes):
+    objets, illisibles = jsonl.objets_lisibles(chemin)
+    gardes = [o for o in objets if str(o.get("created_at", limite)) >= limite]
+    if len(gardes) == len(objets) and not illisibles:
         return 0
-    if gardees:
-        chemin.write_text("".join(ligne + "\n" for ligne in gardees), encoding="utf-8", newline="\n")
+    if gardes:
+        chemin.write_text(
+            "".join(json.dumps(o, ensure_ascii=False) + "\n" for o in gardes), encoding="utf-8", newline="\n"
+        )
     else:
         chemin.unlink()
     return 1

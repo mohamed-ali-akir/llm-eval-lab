@@ -121,7 +121,7 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
             if any((v or "").strip() for k, v in rangee.items() if k is not None):
                 brutes.append((lecteur.line_num, rangee))  # une ligne « ;;; » d'Excel n'est pas un cas
     elif suffixe == ".jsonl":
-        for numero, ligne in enumerate(texte.splitlines(), start=1):
+        for numero, ligne in enumerate(texte.split("\n"), start=1):  # voir evalab.core.jsonl
             if ligne.strip():
                 brutes.append((numero, ligne))
     else:

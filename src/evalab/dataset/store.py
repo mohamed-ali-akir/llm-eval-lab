@@ -5,6 +5,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from evalab.core import jsonl
 from evalab.core.models import Case
 from evalab.dataset.images import all_image_cases
 from evalab.dataset.textcases import all_text_cases
@@ -34,8 +35,7 @@ def build(dossier: Path, seed: int = GRAINE) -> list[Case]:
 
 
 def load(dossier: Path) -> list[Case]:
-    lignes = (dossier / "cases.jsonl").read_text(encoding="utf-8").splitlines()
-    return [Case.model_validate_json(ligne) for ligne in lignes if ligne.strip()]
+    return [Case.model_validate_json(ligne) for ligne in jsonl.lire(dossier / "cases.jsonl")]
 
 
 def dataset_hash(dossier: Path) -> str:

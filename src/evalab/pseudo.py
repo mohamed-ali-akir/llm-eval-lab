@@ -142,6 +142,10 @@ DETECTEURS = (
         cle_ancienne=lambda v: "+" + _chiffres(v).removeprefix("00"),
     ),
 )
+# Jetons que l'outil pose lui-même, et eux seuls : un texte du client « [DOSSIER-Martin] » n'en est pas un.
+JETON = re.compile(
+    r"(\[(?:" + "|".join(sorted({d.nature for d in DETECTEURS} | {"NOM"})) + r")-\d+\]|\[ID-[0-9a-f]{10}\])"
+)
 
 
 def _stat(chemin: Path | None) -> os.stat_result | None:
@@ -298,7 +302,7 @@ class Pseudonymiseur:
 
                 texte = d.motif.sub(remplace, texte)
             if self._noms is not None:
-                texte = self._noms.sub(lambda m: self._jeton("NOM", self._cle_nom(m.group(0))), texte)
+                texte = self._hors_jetons(texte)
         return texte
 
     @property
@@ -332,13 +336,20 @@ class Pseudonymiseur:
         gardés tels quels pour rester liés aux réponses en base) ne sortent ainsi jamais en clair."""
         if self._noms is None:
             return texte
-        noms = self._noms
         morceaux = re.split(r"(<style.*?</style>|<[^>]*>)", unicodedata.normalize("NFC", texte), flags=re.S)
         with self._verrou:
-            return "".join(
-                m if i % 2 else noms.sub(lambda t: self._jeton("NOM", self._cle_nom(t.group(0))), m)
-                for i, m in enumerate(morceaux)
-            )
+            return "".join(m if i % 2 else self._hors_jetons(m) for i, m in enumerate(morceaux))
+
+    def _hors_jetons(self, texte: str) -> str:
+        """Remplace les noms de noms.txt hors des jetons déjà posés (« Iban » ne touche pas « [IBAN-1] »).
+        L'appelant tient le verrou."""
+        noms = self._noms
+        assert noms is not None
+        morceaux = JETON.split(texte)
+        return "".join(
+            m if i % 2 else noms.sub(lambda t: self._jeton("NOM", self._cle_nom(t.group(0))), m)
+            for i, m in enumerate(morceaux)
+        )
 
     def texte(self, texte: str) -> str:
         """Comme l'appel, pour un texte non vide (type plus précis)."""

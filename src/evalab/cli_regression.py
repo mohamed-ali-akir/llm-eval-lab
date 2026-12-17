@@ -130,9 +130,13 @@ def _jeu_de_la_barriere(cfg: Config, suite: str | None) -> Config:
     """`--suite <nom>` : jeu de la mission (ou `datasets/<nom>`) à la place du jeu configuré."""
     if not suite:
         return cfg
-    for racine in (cfg.dossier_jeux, cfg.root / "datasets"):
-        if (racine / suite / "cases.jsonl").is_file():
-            return dataclasses.replace(cfg, dataset=racine / suite)
+    for dossier in (
+        cfg.dossier_jeux / suite,
+        cfg.dossier_jeux / cfg.nom_enregistre(suite),
+        cfg.root / "datasets" / suite,
+    ):
+        if (dossier / "cases.jsonl").is_file():
+            return dataclasses.replace(cfg, dataset=dossier)
     raise GateSetupError(f"suite « {suite} » introuvable dans {cfg.dossier_jeux} ni dans datasets/")
 
 

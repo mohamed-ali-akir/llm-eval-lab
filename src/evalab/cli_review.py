@@ -11,6 +11,7 @@ import typer
 from evalab import etalonnage, juge_injection
 from evalab.calibrate import calibrate, human_examples
 from evalab.config import Config, load_config
+from evalab.core import jsonl
 from evalab.core.models import ResultStatus, empreinte_cas
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
@@ -99,7 +100,23 @@ def labels_import() -> None:
     cfg = load_config()
     store = Store(cfg.db)
     chemin = cfg.dossier_exports / FICHIER_RELECTURES
-    lignes = [json.loads(ligne) for ligne in chemin.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+    if not chemin.is_file():
+        print(f"ERREUR : {chemin} absent : rien à importer (« evalab labels export » l'écrit).")
+        raise typer.Exit(2)
+    lignes, illisibles = jsonl.objets_lisibles(chemin)
+    if illisibles:
+        print(
+            f"ERREUR : {chemin} : {illisibles} ligne(s) illisible(s) (fichier coupé ?). Refais « evalab labels export »."
+        )
+        raise typer.Exit(2)
+    champs = ("case_id", "response", "metric", "value", "reviewer")
+    incompletes = [i for i, r in enumerate(lignes, start=1) if any(c not in r for c in champs)]
+    if incompletes:
+        print(
+            f"ERREUR : {chemin} : relecture(s) n° {', '.join(map(str, incompletes[:5]))} sans "
+            f"{' / '.join(champs)}. Refais « evalab labels export »."
+        )
+        raise typer.Exit(2)
     for r in lignes:
         store.save_review(
             r["case_id"],
