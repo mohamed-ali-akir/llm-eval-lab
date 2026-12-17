@@ -146,6 +146,15 @@ def score_run(
             store.save_score(run_id, r["case_id"], s.metric, s.value, s.source, s.rationale)
     if judge is None:
         return report
+    if not official:
+        officiel = store.query("SELECT judge FROM runs WHERE id=?", (run_id,))
+        if officiel and officiel[0]["judge"] == judge.id:
+            # Étalonner le juge de la campagne mesure ses notes officielles : les rejouer les écraserait.
+            officielles = store.query(
+                "SELECT DISTINCT case_id FROM scores WHERE run_id=? AND source=?", (run_id, judge.id)
+            )
+            report.judged = sum(n["case_id"] in par_id for n in officielles)
+            return report
     if official:
         store.set_judge(run_id, judge.id)
         # Reprise après un quota épuisé : les cas déjà notés par ce même juge (même modèle, même consigne)

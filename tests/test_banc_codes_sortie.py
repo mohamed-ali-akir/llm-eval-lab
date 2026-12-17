@@ -53,3 +53,54 @@ def test_faute_de_configuration_code_2(projet_acme: Path, faute: str, mission: b
     )
     assert res.exit_code == 2, res.output
     assert res.output.strip(), "code 2 sans message"
+
+
+# Fichiers déposés ou édités à la main (client, consultant) : une faute nommée en code 2, ou lus sans erreur.
+TOML_GATE_FAUTIFS = {
+    "virgule décimale": '[gate.thresholds]\nmax_p_value = "0,05"',
+    "per_suite en lettres": '[gate]\nper_suite = "dix"',
+    "baisse en pourcentage": '[gate.thresholds]\nmax_drop_points = "5 %"',
+    "suites critiques en texte": '[gate.thresholds]\ncritical_suites = "safety"',
+    "métrique inconnue": "[gate.thresholds]\nmax_drop_points_by_metric = { pertinence = 3 }",
+}
+
+
+@pytest.mark.parametrize("faute", list(TOML_GATE_FAUTIFS))
+def test_section_gate_mal_ecrite_code_2(projet_acme: Path, faute: str) -> None:
+    toml = projet_acme / "evalab.toml"
+    toml.write_text(
+        toml.read_text(encoding="utf-8") + "\n" + TOML_GATE_FAUTIFS[faute] + "\n", encoding="utf-8"
+    )
+    res = CliRunner().invoke(
+        app, ["gate", "--target", "mock:echo", "--judge", "mock:juge", "--prompt", "assistant-v1"]
+    )
+    assert res.exception is None or isinstance(res.exception, SystemExit), f"trace Python : {res.exception!r}"
+    assert res.exit_code == 2, res.output
+    assert "gate" in res.output
+
+
+FICHIERS_DE_MISSION: dict[str, tuple[str, bytes, int]] = {
+    # nom : (fichier de la mission, contenu, code attendu de « dataset stats »)
+    "mission.toml faux": ("mission.toml", b"[gemini]\npaid_tier = True\n", 2),
+    "conservation nulle": ("mission.toml", b"conservation_jours = 0\n", 2),
+    "noms.txt UTF-16": ("noms.txt", "Lefèvre\r\n".encode("utf-16"), 0),
+    "noms.txt ANSI": ("noms.txt", "Lefèvre\r\n".encode("cp1252"), 0),
+    "noms.txt illisible": ("noms.txt", b"\x81\x8d\x8f\x90\x9d\n", 2),
+    "cassette tronquée": ("cassettes/mock.jsonl", b'{"cle": "a", "reponse": "x"}\n{"cle": "b", "rep', 0),
+}
+
+
+@pytest.mark.parametrize("cas", list(FICHIERS_DE_MISSION))
+def test_fichier_de_mission_abime(projet_acme: Path, tmp_path: Path, cas: str) -> None:
+    chemin, contenu, attendu = FICHIERS_DE_MISSION[cas]
+    fichier = tmp_path / "missions" / "acme" / chemin
+    fichier.parent.mkdir(parents=True, exist_ok=True)
+    fichier.write_bytes(contenu)
+    res = CliRunner().invoke(app, ["--mission", "acme", "dataset", "stats"])
+    activer_mission(None)
+    assert res.exception is None or isinstance(res.exception, SystemExit), f"trace Python : {res.exception!r}"
+    assert res.exit_code == attendu, res.output
+    assert "\\x" not in res.output  # aucun octet du fichier recopié
+    purge = CliRunner().invoke(app, ["mission", "purge", "acme", "--yes"])
+    assert purge.exit_code == 0, purge.output
+    assert not (tmp_path / "missions" / "acme").exists()
