@@ -14,6 +14,8 @@ from evalab.core.stats import percentile
 from evalab.scorer import load_rows
 from evalab.store.db import Store
 
+SANS_NOTE = "sans note"
+
 
 @dataclass(frozen=True)
 class CasRepete:
@@ -25,8 +27,10 @@ class CasRepete:
 
     @property
     def accord(self) -> float:
-        """Part des répétitions qui donnent le verdict le plus fréquent (1 = stable)."""
-        return Counter(self.signatures).most_common(1)[0][1] / len(self.signatures)
+        """Part des répétitions qui donnent le verdict le plus fréquent (1 = stable). Une répétition qui a
+        répondu sans être notée (juge en échec, notation inachevée) n'a pas de verdict : elle ne compte pas."""
+        verdicts = [s for s in self.signatures if s != SANS_NOTE] or list(self.signatures)
+        return Counter(verdicts).most_common(1)[0][1] / len(verdicts)
 
     @property
     def stable(self) -> bool:
@@ -55,9 +59,8 @@ def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
         for r in store.query("SELECT case_id, status FROM results WHERE run_id=?", (run_id,)):
             cas = r["case_id"]
             valeurs = sorted(notes.get(cas, []))
-            if not valeurs and r["status"] == "ok":
-                continue  # répondu mais pas noté : aucun verdict à comparer
-            signature = ", ".join(f"{m}={v:g}" for m, v in valeurs) or f"statut={r['status']}"
+            statut = SANS_NOTE if r["status"] == "ok" else f"statut={r['status']}"
+            signature = ", ".join(f"{m}={v:g}" for m, v in valeurs) or statut
             signatures.setdefault(cas, []).append(signature)
             exactitude.setdefault(cas, []).append(dict(valeurs).get("accuracy"))
             toutes.setdefault(cas, []).append(dict(valeurs))

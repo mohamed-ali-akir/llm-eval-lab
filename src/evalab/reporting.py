@@ -145,7 +145,7 @@ def case_detail(store: Store, run_id: str, case: Case) -> dict[str, Any]:
     result = {**result_rows[0], "meta": _parse_meta(result_rows[0].get("meta"))} if result_rows else None
     reponse = result["response"] if result else None
     return {
-        "case": case.model_dump(),
+        "case": {**case.model_dump(), "question": case.question_notee},
         "result": result,
         "scores": store.query(
             "SELECT metric, value, source, rationale FROM scores WHERE run_id=? AND case_id=? ORDER BY metric, source",

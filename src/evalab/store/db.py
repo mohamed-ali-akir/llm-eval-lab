@@ -315,7 +315,7 @@ class Store:
         """Copie une sauvegarde dans `dest` par l'API SQLite (cohérente), après contrôle d'intégrité.
 
         Refuse d'écraser une base qui contient des campagnes, sauf `force`."""
-        src = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)
+        src = sqlite3.connect(f"{source.absolute().as_uri()}?mode=ro", uri=True)  # lecteur réseau : pas d'UNC
         try:
             try:
                 integrite = src.execute("PRAGMA integrity_check").fetchone()[0]
