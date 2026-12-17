@@ -127,7 +127,7 @@ DETECTEURS = (
     Detecteur(
         "TEL",
         re.compile(
-            rf"(?<![\w+])(?:(?:\(\+33\)|\(0033\)|(?:\+|00)33){SEP}?(?:\(0\){SEP}?)?|0)[1-9](?:{SEP}?\d{{2}}){{4}}(?!\d)"
+            rf"(?<![\d+])(?:(?:\(\+33\)|\(0033\)|(?:\+|00)33){SEP}?(?:\(0\){SEP}?)?|0)[1-9](?:{SEP}?\d{{2}}){{4}}(?!\d)"
         ),
         lambda _: True,
         lambda v: "0" + _chiffres(v)[-9:],
@@ -135,7 +135,7 @@ DETECTEURS = (
     Detecteur(
         "TEL",
         re.compile(
-            rf"(?<![\w+])(?:\+|00)[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?(?:{SEP}?\d){{6,13}}(?!\d)"
+            rf"(?<![\d+])(?:\+|00)[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?(?:{SEP}?\d){{6,13}}(?!\d)"
         ),
         lambda _: True,
         lambda v: "+" + _chiffres(v.replace("(0)", "")).removeprefix("00"),  # « +44 (0)20 » = « +44 20 »
@@ -208,7 +208,10 @@ class Pseudonymiseur:
             self._jetons = json.loads(table.read_text(encoding="utf-8"))
         propres = sorted({n.strip() for n in (noms or []) if len(n.strip()) >= 2}, key=len, reverse=True)
         self._noms = (
-            re.compile(r"(?<!\w)(?:" + "|".join(motif_nom(n) for n in propres) + r")(?!\w)", re.IGNORECASE)
+            re.compile(
+                r"(?<![^\W\d_])(?:" + "|".join(motif_nom(n) for n in propres) + r")(?![^\W\d_])",
+                re.IGNORECASE,
+            )
             if propres
             else None
         )

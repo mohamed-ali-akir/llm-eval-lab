@@ -18,7 +18,7 @@ from pathlib import Path
 from evalab.core import jsonl
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.langue import LANGUE_DEFAUT, Langue, lire_langue
-from evalab.providers.cache import elaguer_cassette
+from evalab.providers.cache import elaguer_cassette, oublier_reponses
 from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE, ecrire_table, verrou_table
 from evalab.store.db import Store
 
@@ -278,7 +278,11 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
 
 
 def effacer_traces(
-    dossier: Path, run_ids: list[str], relectures: bool = False, avant: str | None = None
+    dossier: Path,
+    run_ids: list[str],
+    relectures: bool = False,
+    avant: str | None = None,
+    reponses: set[str] | None = None,
 ) -> tuple[int, int]:
     """Après l'effacement de campagnes (purge --run, --before) ou de relectures (--reviews) : ces campagnes
     dans les sauvegardes, leurs rapports, les relectures exportées, puis les valeurs de la table que plus
@@ -301,6 +305,11 @@ def effacer_traces(
                 _elaguer_export(export, avant)
             else:
                 export.unlink()
+    # Les cassettes rejoueraient les réponses effacées et retiendraient leurs jetons dans la table.
+    for cassette in (
+        sorted(mission.cassettes.glob("*.jsonl")) if reponses and mission.cassettes.is_dir() else []
+    ):
+        oublier_reponses(cassette, reponses or set())
     rapports = 0
     for rapport in sorted(mission.rapports.glob("*")) if run_ids and mission.rapports.is_dir() else []:
         if rapport.is_file() and any(

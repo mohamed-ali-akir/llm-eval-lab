@@ -107,17 +107,20 @@ def test_B_bandeau_inachevee_sur_campagne_avec_erreur_cible(tmp_path: Path) -> N
     assert "Campagne inachevée" not in html, "faux bandeau : campagne done, 1 erreur de cible"
 
 
-def test_C_score_ne_rend_pas_le_statut_done(projet: Path) -> None:
+def test_C_score_ne_rend_pas_le_statut_done(projet: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Notation arrêtée (--max-cost) : le message dit « evalab score … --judge » ; après, audit-report
     refuse toujours (statut resté interrupted)."""
+    from evalab.providers import testing
+
+    monkeypatch.setitem(testing.COMPORTEMENTS, "juge", lambda r: '{"raisonnement": "ok", "accuracy": 1}')
     cli = CliRunner()
-    res = cli.invoke(app, ["run", "mock:echo", "--judge", "mock:echo", "-c", "1"])
+    res = cli.invoke(app, ["run", "mock:echo", "--judge", "mock:juge", "-c", "1"])
     assert res.exit_code in (0, 1), res.output
     store = Store(projet / "data" / "evalab.db")
     rid = store.query("SELECT id FROM runs")[0]["id"]
     store.finish_run(rid, "interrupted")  # état laissé par l'arrêt pendant la notation (cli.py:433)
     store.close()
-    res = cli.invoke(app, ["score", rid, "--judge", "mock:echo", "--max-errors", "1"])
+    res = cli.invoke(app, ["score", rid, "--judge", "mock:juge", "--max-errors", "1"])
     assert res.exit_code == 0, res.output
     store = Store(projet / "data" / "evalab.db")
     statut = store.run(rid)["status"]

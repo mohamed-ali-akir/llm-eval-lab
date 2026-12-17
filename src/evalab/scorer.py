@@ -45,6 +45,7 @@ class ScoringReport:
     sautes: int = 0  # cas non notés : plafond de coût atteint
     quota: int = 0  # cas non notés : quota du juge épuisé (la notation s'arrête, code 3)
     deja: int = 0  # cas déjà notés par ce juge (reprise) : pas rappelés
+    juge_garde: bool = False  # autre juge qui n'a pas tout noté : le juge officiel reste le précédent
 
 
 def ask_judge(
@@ -155,8 +156,12 @@ def score_run(
             )
             report.judged = sum(n["case_id"] in par_id for n in officielles)
             return report
+    changement_de_juge = False
     if official:
-        store.set_judge(run_id, judge.id)
+        actuel = store.query("SELECT judge FROM runs WHERE id=?", (run_id,))
+        changement_de_juge = bool(actuel and actuel[0]["judge"] and actuel[0]["judge"] != judge.id)
+        if not changement_de_juge:
+            store.set_judge(run_id, judge.id)
         # Reprise après un quota épuisé : les cas déjà notés par ce même juge (même modèle, même consigne)
         # ne sont pas repayés, sinon chaque reprise retombe sur le quota avant d'atteindre les derniers.
         notes = {
@@ -206,6 +211,9 @@ def score_run(
                 report.judge_errors += not ok
             if on_progress:
                 on_progress(i, len(resultats))
+    if changement_de_juge and not (report.judge_errors or report.quota or report.sautes):
+        store.set_judge(run_id, judge.id)  # tous les cas notés : le nouveau juge prend la place de l'ancien
+    report.juge_garde = changement_de_juge and bool(report.judge_errors or report.quota or report.sautes)
     return report
 
 

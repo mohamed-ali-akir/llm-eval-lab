@@ -164,7 +164,10 @@ def test_purge_run_en_mission_efface_rapports_et_table(projet_acme: Path, tmp_pa
     importe(
         tmp_path,
         "clients",
-        [{"id": "c1", "question": "Écrire à marie.curie@exemple.fr ?", "reference": "Oui"}],
+        [
+            {"id": "c1", "question": "Écrire à marie.curie@exemple.fr ?", "reference": "Oui"}
+            | {"metrics": ["accuracy"]}
+        ],
     )
     assert _invoque("--mission", "acme", "run", "mock:echo", "-d", "clients", "--judge", "mock:juge")[0] in (
         0,
