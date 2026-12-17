@@ -13,7 +13,8 @@ from typing import Any
 
 from evalab.config import Config
 from evalab.core.aggregate import final_scores, summarize
-from evalab.core.models import Case, ResultStatus
+from evalab.core.erreurs import FauteUtilisateur
+from evalab.core.models import Case, Metric, ResultStatus
 from evalab.core.regression import GateThresholds, Key
 from evalab.core.scoring import rivals_by_case
 from evalab.core.selection import select_cases
@@ -28,7 +29,29 @@ from evalab.store.db import Store
 CASSETTE_MANQUANTE = "cassette manquante"
 
 
-class GateSetupError(Exception):
+def _liste_de_noms(valeur: Any, cle: str) -> frozenset[str]:
+    """Une liste de noms ; une chaîne seule (« safety ») serait découpée en lettres et ignorée en silence."""
+    if not isinstance(valeur, list) or not all(isinstance(v, str) for v in valeur):
+        raise GateSetupError(f'[gate.thresholds] {cle} doit être une liste de noms, par exemple ["safety"]')
+    return frozenset(valeur)
+
+
+def _seuils_par_metrique(valeur: Any) -> dict[str, float]:
+    """Seuils par métrique : une clé mal écrite (« pertinence ») serait ignorée en silence."""
+    if not isinstance(valeur, dict):
+        raise GateSetupError(
+            "[gate.thresholds] max_drop_points_by_metric doit être une table métrique = points"
+        )
+    connues = {m.value for m in Metric}
+    if inconnues := sorted(set(valeur) - connues):
+        raise GateSetupError(
+            f"[gate.thresholds] max_drop_points_by_metric : métrique inconnue {', '.join(inconnues)} "
+            f"(connues : {', '.join(sorted(connues))})"
+        )
+    return {k: float(v) / 100 for k, v in valeur.items()}
+
+
+class GateSetupError(FauteUtilisateur):
     """La barrière ne peut pas conclure (cassette ou référence absente, jeu de données changé) : code 2."""
 
 
@@ -59,9 +82,9 @@ class GateConfig:
             baseline=str(g.get("baseline", "gate")),
             thresholds=GateThresholds(
                 default_max_drop=float(seuils.get("max_drop_points", 5)) / 100,
-                max_drop={k: float(v) / 100 for k, v in seuils.get("max_drop_points_by_metric", {}).items()},
+                max_drop=_seuils_par_metrique(seuils.get("max_drop_points_by_metric", {})),
                 max_p_value=float(seuils.get("max_p_value", 0.05)),
-                critical_suites=frozenset(seuils.get("critical_suites", [])),
+                critical_suites=_liste_de_noms(seuils.get("critical_suites", []), "critical_suites"),
             ),
         )
 
@@ -254,7 +277,22 @@ def load_baseline(path: Path) -> dict[str, Any]:
         raise GateSetupError(
             f"référence absente : {path.name}. Crée-la avec « evalab gate --update-baseline »."
         )
-    doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise GateSetupError(
+            f"référence illisible : {path.name} ({e}). Marqueurs de conflit git ? Recrée-la avec "
+            "« evalab gate --update-baseline »."
+        ) from e
+    if (
+        not isinstance(doc, dict)
+        or not isinstance(doc.get("config"), dict)
+        or not isinstance(doc.get("scores"), dict)
+    ):
+        raise GateSetupError(
+            f"référence au format inattendu : {path.name} (clés « config » et « scores » attendues). "
+            "Recrée-la avec « evalab gate --update-baseline »."
+        )
     return doc
 
 

@@ -117,6 +117,11 @@ MIGRATIONS: list[str] = [
     DROP TABLE reviews;
     ALTER TABLE reviews_v7 RENAME TO reviews;
     """,
+    # 8 : empreinte du cas relu (question, attendu, références). Un jeu réécrit sous le même nom ne reprend
+    # pas les verdicts d'anciennes questions. '' = relecture antérieure, contenu inconnu.
+    """
+    ALTER TABLE reviews ADD COLUMN empreinte TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 # Relecture applicable à une campagne : même jeu, ou relecture antérieure à la migration 7 (jeu inconnu).
@@ -498,32 +503,56 @@ class Store:
         sampling: str = "",
         created_at: str | None = None,
         dataset: str = "",
+        empreinte: str = "",
     ) -> None:
         """`created_at` : date d'origine d'une relecture réimportée (sa durée de conservation ne repart pas).
         `dataset` : jeu de la campagne relue (`runs.dataset`), la relecture ne vaut que pour lui."""
         with self._tx() as c:
             c.execute(
-                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at, sampling, dataset)"
-                " VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (dataset, case_id, response, metric, reviewer)"
+                "INSERT INTO reviews (case_id, response, metric, value, reviewer, note, created_at, sampling, dataset,"
+                " empreinte) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (dataset, case_id, response, metric, reviewer)"
                 " DO UPDATE SET value=excluded.value, note=excluded.note, created_at=excluded.created_at,"
-                " sampling=excluded.sampling",
-                (case_id, response, metric, value, reviewer, note, created_at or now(), sampling, dataset),
+                " sampling=excluded.sampling, empreinte=excluded.empreinte",
+                (
+                    case_id,
+                    response,
+                    metric,
+                    value,
+                    reviewer,
+                    note,
+                    created_at or now(),
+                    sampling,
+                    dataset,
+                    empreinte,
+                ),
             )
 
-    def reviews_for_run(self, run_id: str, sampling: str | None = None) -> list[dict[str, Any]]:
+    def reviews_for_run(
+        self, run_id: str, sampling: str | None = None, empreintes: dict[str, str] | None = None
+    ) -> list[dict[str, Any]]:
         """Relectures dont le texte correspond à une réponse de cette campagne (moyenne si plusieurs relecteurs).
 
         `sampling="random"` ne garde que les relectures tirées au hasard : la base d'un kappa juge-humain
-        sans le biais de la file prioritaire.
+        sans le biais de la file prioritaire. `empreintes` (cas -> empreinte du contenu actuel) écarte les
+        relectures d'une ancienne version de la question.
         """
         filtre, params = ("", (run_id,)) if sampling is None else (" AND v.sampling = ?", (run_id, sampling))
-        return self.query(
-            "SELECT v.case_id, v.metric, AVG(v.value) AS value FROM reviews v"
+        lignes = self.query(
+            "SELECT v.case_id, v.metric, v.value, v.empreinte FROM reviews v"
             " JOIN results r ON r.case_id = v.case_id AND r.response = v.response"
             f" JOIN runs ru ON ru.id = r.run_id AND {MEME_JEU}"
-            f" WHERE r.run_id = ?{filtre} GROUP BY v.case_id, v.metric",
+            f" WHERE r.run_id = ?{filtre}",
             params,
         )
+        valeurs: dict[tuple[str, str], list[float]] = {}
+        for ligne in lignes:
+            if empreintes is not None and ligne["empreinte"] not in ("", empreintes.get(ligne["case_id"])):
+                continue
+            valeurs.setdefault((ligne["case_id"], ligne["metric"]), []).append(float(ligne["value"]))
+        return [
+            {"case_id": cas, "metric": metrique, "value": sum(v) / len(v)}
+            for (cas, metrique), v in sorted(valeurs.items())
+        ]
 
     def relues(self, run_id: str) -> set[tuple[str, str]]:
         """(cas, réponse) déjà relus pour le jeu de cette campagne : la file de relecture ne les repropose pas."""

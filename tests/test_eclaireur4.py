@@ -101,13 +101,17 @@ def test_import_csv_excel_francais(projet_acme: Path, tmp_path: Path) -> None:
 
 def test_nom_du_jeu_pseudonymise_dans_le_rapport(projet_acme: Path, tmp_path: Path) -> None:
     """`--name dupont-faq` avec « Dupont » dans noms.txt : le nom du jeu apparaissait en clair dans le
-    périmètre et l'annexe du livrable."""
+    périmètre et l'annexe du livrable. Depuis l'éclaireur 6, le jeu est aussi rangé sous son nom
+    pseudonymisé (dossier, base) et reste appelé par le client sous son nom."""
     (tmp_path / "missions" / "acme" / "noms.txt").write_text("Dupont\n", encoding="utf-8")
     _importe(tmp_path, "dupont-faq", [{**CAS[0], "id": "c1"}])
     _campagne("dupont-faq")
     code, html = _rapport(tmp_path)
     assert code == 0, html
     assert "dupont" not in html.lower()
+    mission = tmp_path / "missions" / "acme"
+    assert not any("dupont" in p.name.lower() for p in (mission / "jeux").iterdir())
+    assert b"dupont" not in (mission / "evalab.db").read_bytes().lower()
 
 
 def test_rapport_de_contre_audit_reprend_l_alerte_de_puissance() -> None:

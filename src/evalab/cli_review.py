@@ -11,7 +11,7 @@ import typer
 from evalab import etalonnage, juge_injection
 from evalab.calibrate import calibrate, human_examples
 from evalab.config import Config, load_config
-from evalab.core.models import ResultStatus
+from evalab.core.models import ResultStatus, empreinte_cas
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.review import ask_labels, pick_for_review
@@ -65,6 +65,7 @@ def review(
                 note,
                 item.sampling,
                 dataset=store.jeu_de_la_campagne(run_id),
+                empreinte=empreinte_cas(item.case),
             )
     print(
         f"Relectures enregistrées. Pense à `evalab labels export` pour les versionner dans {FICHIER_RELECTURES}."
@@ -79,7 +80,8 @@ def labels_export() -> None:
     """Écrit toutes les relectures dans data/reviews.jsonl (à commiter)."""
     cfg = load_config()
     rows = Store(cfg.db).query(
-        "SELECT dataset, case_id, response, metric, value, reviewer, note, created_at, sampling FROM reviews"
+        "SELECT dataset, case_id, response, metric, value, reviewer, note, created_at, sampling, empreinte"
+        " FROM reviews"
         " ORDER BY dataset, case_id, metric"
     )
     chemin = cfg.dossier_exports / FICHIER_RELECTURES
@@ -108,6 +110,7 @@ def labels_import() -> None:
             r.get("sampling", ""),
             r.get("created_at"),
             str(r.get("dataset") or ""),
+            str(r.get("empreinte") or ""),
         )
     print(f"{len(lignes)} relectures importées")
 

@@ -11,7 +11,7 @@ from typing import Any
 from evalab.core.aggregate import ScoreRow
 from evalab.core.judge import TEXTES, JudgeExample, JudgeParseError, judge_id, judge_prompt, parse_verdict
 from evalab.core.langue import LANGUE_DEFAUT, Langue
-from evalab.core.models import Case, ResultStatus, Score
+from evalab.core.models import Case, ResultStatus, Score, empreinte_cas
 from evalab.core.scoring import SOURCE, SOURCE_RULE, exact_scores, rivals_by_case
 from evalab.providers.base import ChatProvider, ChatRequest
 from evalab.providers.retry import QuotaEpuise
@@ -208,6 +208,6 @@ def load_rows(store: Store, run_id: str, cases: list[Case]) -> list[ScoreRow]:
     ]
     rows += [
         ScoreRow(r["case_id"], r["metric"], r["value"], "human", suites.get(r["case_id"], ""))
-        for r in store.reviews_for_run(run_id)
+        for r in store.reviews_for_run(run_id, empreintes={c.id: empreinte_cas(c) for c in cases})
     ]
     return rows

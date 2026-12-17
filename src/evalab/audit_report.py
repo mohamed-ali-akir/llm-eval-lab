@@ -411,8 +411,8 @@ def rapport_audit(
         statuts[ligne["status"]] += 1
     echecs = [
         Echec(
-            ligne["case_id"],
-            ligne["suite"],
+            masque(ligne["case_id"]),
+            masque(ligne["suite"]),
             _tronque(masque(ligne["question"])),
             _tronque(masque(ligne["response"])),
             sorted(

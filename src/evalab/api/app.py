@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from evalab.config import Config, JeuIntrouvable
-from evalab.core.models import Case, Metric, ResultStatus
+from evalab.core.models import Case, Metric, ResultStatus, empreinte_cas
 from evalab.core.regression import compare, decide
 from evalab.dataset import store as dataset_store
 from evalab.regression import (
@@ -365,6 +365,7 @@ def create_app(cfg: Config) -> FastAPI:
             masque(review.note),
             review.sampling,
             dataset=jeu,
+            empreinte=empreinte_cas(cas),
         )
         return {"status": "ok"}
 

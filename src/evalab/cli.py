@@ -177,7 +177,7 @@ def dataset_import(
     cfg = _cfg()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
         raise typer.BadParameter("lettres, chiffres, « _ », « - » et « . » seulement", param_hint="--name")
-    dossier = cfg.dossier_jeux / name
+    dossier = cfg.dossier_jeux / cfg.nom_enregistre(name)
     if dossier.resolve() == cfg.dataset.resolve():
         raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
     try:
@@ -418,7 +418,6 @@ def _campagne(
         )
         store.close()
         raise typer.Exit(1)
-    store.finish_run(run_id)
     judge_errors = _score(
         cfg,
         store,
@@ -431,6 +430,8 @@ def _campagne(
     )
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
+    if not (plafond_atteint() and judge):
+        store.finish_run(run_id)
     if plafond_atteint() and judge:
         store.finish_run(run_id, "interrupted")
         print(
@@ -484,8 +485,9 @@ def resume(
     done_ids = store.completed_case_ids(run_id)
     remaining = [c for c in all_cases if c.id not in done_ids]
     if not remaining:
-        print(f"Campagne {run_id} déjà complète ({len(all_cases)} cas).")
-        store.finish_run(run_id)
+        print(f"Campagne {run_id} : la cible a joué tous les cas ({len(all_cases)}).")
+        if run_row["status"] != "done":
+            store.finish_run(run_id, "running")
     else:
         provider_name = str(run_row["provider"])
         model = str(run_row["model"])
@@ -523,8 +525,8 @@ def resume(
                 store, run_id, remaining, provider, model, system, dossier_jeu, concurrency, None, max_tokens
             )
         _arret_quota(store, run_id, outcomes)
-        store.finish_run(run_id)
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, fewshot, dataset_dir=dossier_jeu)
+    store.finish_run(run_id)
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
     statuts = {
@@ -614,7 +616,14 @@ def _score(
     cases = cfg.charger_jeu(dossier)
     judge = _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier) if judge_spec else None
     print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
-    rep = score_run(store, run_id, cases, dossier, judge, concurrency, arret=arret)
+    try:
+        rep = score_run(store, run_id, cases, dossier, judge, concurrency, arret=arret)
+    except KeyboardInterrupt:
+        # Notation coupée : une campagne en cours ne doit pas passer pour finie (un second juge sur une
+        # campagne déjà finie ne change pas son statut).
+        if (store.run(run_id) or {}).get("status") == "running":
+            store.finish_run(run_id, "interrupted")
+        raise
     if judge:
         deja = f", {rep.deja} déjà notés" if rep.deja else ""
         print(f"  juge : {rep.judged} cas notés{deja}, {rep.judge_errors} erreurs")
@@ -680,9 +689,16 @@ def score(
     dossier = _run_dataset_dir(cfg, store, run_id, dataset)
     _check_dataset(cfg, store, run_id, force, dossier)
     erreurs = _score(cfg, store, run_id, judge, cache, concurrency, fewshot, dossier)
-    # Notation arrêtée par --max-cost puis finie ici : la campagne est complète si la cible a tout joué.
-    if (store.run(run_id) or {}).get("status") == "interrupted" and _cible_complete(
-        cfg, store, run_id, dossier
+    # Notation arrêtée (--max-cost, quota) puis finie ici par le juge de la campagne : elle est complète si la
+    # cible a tout joué. Un autre juge (ou aucun) ne finit pas la mesure de la campagne.
+    ligne = store.run(run_id) or {}
+    officiel = spec_du_juge(str(ligne.get("judge") or "")) or json.loads(ligne.get("config") or "{}").get(
+        "juge_demande"
+    )
+    if (
+        ligne.get("status") == "interrupted"
+        and (not officiel or judge == officiel)
+        and _cible_complete(cfg, store, run_id, dossier)
     ):
         store.finish_run(run_id)
     _print_report(cfg, store, run_id, dossier)

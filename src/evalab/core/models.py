@@ -1,8 +1,10 @@
 """Types du domaine : cas de test, métriques, cibles et résultats."""
 
+import hashlib
+import json
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class Metric(StrEnum):
@@ -31,6 +33,7 @@ class Case(BaseModel):
     suite: str
     question: str
     expected: Expected
+    _empreinte: str = PrivateAttr(default="")  # empreinte du cas tel qu'enregistré (voir empreinte_cas)
     metrics: list[Metric]
     reference: str | None = None
     aliases: list[str] = Field(default_factory=list)
@@ -79,3 +82,12 @@ class Score(BaseModel):
     value: float  # 0..1
     source: str  # "exact" ou "judge:<modele>"
     rationale: str = ""
+
+
+def empreinte_cas(case: Case) -> str:
+    """Empreinte de ce qu'une relecture humaine a jugé : question, tours, contexte, attendu et références.
+    Un jeu réécrit sous le même nom (mêmes identifiants, autres questions) ne reprend pas les verdicts."""
+    if case._empreinte:
+        return case._empreinte  # cas lu en mission : empreinte du cas tel qu'enregistré
+    contenu = [case.question, case.turns, case.context, str(case.expected), case.reference, case.aliases]
+    return hashlib.sha256(json.dumps(contenu, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]

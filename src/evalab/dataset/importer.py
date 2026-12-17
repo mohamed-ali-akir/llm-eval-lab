@@ -46,7 +46,10 @@ def _liste(texte: str) -> list[str]:
 
 
 def _depuis_csv(ligne: dict[str, str | None], nom: str, index: int) -> dict[str, Any]:
-    val = {k: (v or "").strip() for k, v in ligne.items() if k is not None}
+    # Excel exporte sa plage utilisée : des colonnes sans nom (« question;reference;; ») restent vides.
+    if any((v or "").strip() for k, v in ligne.items() if k is None or not k.strip()):
+        raise ValueError("valeur dans une colonne sans nom d'en-tête")
+    val = {k: (v or "").strip() for k, v in ligne.items() if k is not None and k.strip()}
     inconnues = set(val) - set(COLONNES)
     if inconnues:
         raise ValueError(f"colonnes inconnues : {', '.join(sorted(inconnues))}")
@@ -120,7 +123,8 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
         if not lecteur.fieldnames or "question" not in lecteur.fieldnames:
             raise ImportInvalide("ligne 1 : en-tête CSV sans colonne « question »")
         for rangee in lecteur:
-            brutes.append((lecteur.line_num, rangee))
+            if any((v or "").strip() for k, v in rangee.items() if k is not None):
+                brutes.append((lecteur.line_num, rangee))  # une ligne « ;;; » d'Excel n'est pas un cas
     elif suffixe == ".jsonl":
         for numero, ligne in enumerate(texte.splitlines(), start=1):
             if ligne.strip():
