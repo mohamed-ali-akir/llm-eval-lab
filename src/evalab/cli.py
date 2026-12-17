@@ -985,11 +985,10 @@ def purge(
     if reviews:
         nr = store.purge_reviews(before)
         print(f"{nr} relecture(s) humaine(s) supprimée(s).")
-    if cfg.dossier_mission is not None and (effacees or reviews):
+    if cfg.dossier_mission is not None and (effacees or reviews or before):
         # En mission, l'effacement va jusqu'au bout : base compactée (pas de reste dans les pages libres),
         # rapports de ces campagnes, valeurs de la table que plus rien ne cite.
         store.vacuum()
-        store.close()
         gardees = {
             str(r["response"]) for r in store.query("SELECT response FROM results WHERE response IS NOT NULL")
         }

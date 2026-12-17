@@ -335,13 +335,16 @@ class Pseudonymiseur:
                 cle.write_bytes(secrets.token_bytes(32))
             return cle.read_bytes()
 
-    def livrable(self, texte: str) -> str:
+    def livrable(self, texte: str, balisage: bool = True) -> str:
         """Dernier filtre d'un livrable (rapport HTML, Markdown) : les noms de noms.txt seulement, pour ne rien
         abîmer du balisage. Un identifiant ou une suite enregistrés avant l'ajout d'un nom à la liste (et
         gardés tels quels pour rester liés aux réponses en base) ne sortent ainsi jamais en clair."""
         if self._noms is None:
             return texte
-        morceaux = re.split(r"(<style.*?</style>|<[^>]*>)", unicodedata.normalize("NFC", texte), flags=re.S)
+        texte = unicodedata.normalize("NFC", texte)
+        # « délai < 48 h … Menu > Compte » n'est pas une balise : sinon tout l'entre-deux sortait en clair.
+        motif = r"(<style.*?</style>|<!--.*?-->|<[A-Za-z/!][^<>]*>)" if balisage else r"(?!)"
+        morceaux = re.split(motif, texte, flags=re.S)
         with self._verrou:
             return "".join(m if i % 2 else self._hors_jetons(m) for i, m in enumerate(morceaux))
 

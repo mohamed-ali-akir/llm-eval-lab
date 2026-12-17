@@ -47,8 +47,12 @@ def _liste(texte: str) -> list[str]:
 
 
 def _depuis_csv(ligne: dict[str, str | None], nom: str, index: int) -> dict[str, Any]:
+    # Plus de valeurs que de colonnes : csv les range, en liste, sous la clé None.
+    surplus = ligne.get(None)  # type: ignore[call-overload]
+    if isinstance(surplus, list) and any((v or "").strip() for v in surplus):
+        raise ValueError("plus de valeurs que de colonnes d'en-tête (une virgule hors guillemets ?)")
     # Excel exporte sa plage utilisée : des colonnes sans nom (« question;reference;; ») restent vides.
-    if any((v or "").strip() for k, v in ligne.items() if k is None or not k.strip()):
+    if any((v or "").strip() for k, v in ligne.items() if k is not None and not k.strip()):
         raise ValueError("valeur dans une colonne sans nom d'en-tête")
     val = {k: (v or "").strip() for k, v in ligne.items() if k is not None and k.strip()}
     inconnues = set(val) - set(COLONNES)
@@ -143,6 +147,8 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
                 doc.setdefault("id", f"{nom}-{index:03d}")
             else:
                 doc = _depuis_csv(brute, nom, index)
+            if doc.get("turns") and not isinstance(doc["turns"], list):
+                raise ValueError("turns : une liste de messages est attendue")
             if doc.get("turns") and not doc.get("question"):
                 doc["question"] = doc["turns"][-1]  # une conversation se lit par son dernier message
             case = Case.model_validate(_completer(doc))
