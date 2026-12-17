@@ -232,7 +232,9 @@ def run(
         str | None, typer.Option("--dataset", "-d", help="Jeu de données (nom dans datasets/ ou chemin).")
     ] = None,
     suite: Suites = None,
-    per_suite: Annotated[int | None, typer.Option(help="Au plus N cas par suite (tirage fixe).")] = None,
+    per_suite: Annotated[
+        int | None, typer.Option(min=1, help="Au plus N cas par suite (tirage fixe).")
+    ] = None,
     concurrency: Annotated[int, typer.Option("--concurrency", "-c", min=1)] = 2,
     cache: Annotated[
         CacheMode, typer.Option(help="off (défaut : toujours rappeler la cible), auto, record ou replay.")
@@ -272,7 +274,7 @@ def run(
     pseudo = cfg.pseudonymiseur()
     if pseudo is not None:
         # Le jeu importé en mission a ses suites pseudonymisées : le filtre et le libellé suivent.
-        suite = [pseudo.texte(s) for s in suite] if suite else suite
+        suite = [*suite, *(pseudo.texte(s) for s in suite)] if suite else suite
         label = pseudo.texte(label) if label else label
     cases = select_cases(cfg.charger_jeu(dossier_jeu), suite, per_suite)
     _verifier_avant_appel(cfg, [*cibles, *([judge] if judge else [])])
@@ -446,6 +448,8 @@ def _campagne(
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
     if not (plafond_atteint() and judge):
         store.finish_run(run_id)
+    if judge_errors and not plafond_atteint():
+        print(f"{judge_errors} cas sans note du juge : evalab score {run_id} --judge {judge} les note.")
     if plafond_atteint() and judge:
         store.finish_run(run_id, "interrupted")
         print(
@@ -641,6 +645,8 @@ def _score(
     if judge:
         deja = f", {rep.deja} déjà notés" if rep.deja else ""
         print(f"  juge : {rep.judged} cas notés{deja}, {rep.judge_errors} erreurs")
+    if judge and rep.juge_garde:
+        print(f"  ATTENTION : {judge.id} n'a pas noté tous les cas : le juge officiel reste le précédent.")
     if rep.sautes:
         print(f"  {rep.sautes} cas non notés : plafond de coût atteint (--max-cost)")
     if rep.quota:
@@ -948,18 +954,31 @@ def purge(
     store = Store(cfg.db)
     supprimees = 0
     effacees: list[str] = []
+    reponses_effacees: set[str] = set()
+
+    def reponses_de(ids: list[str]) -> set[str]:
+        return {
+            str(r["response"])
+            for rid_ in ids
+            for r in store.query("SELECT response FROM results WHERE run_id=?", (rid_,))
+            if r["response"]
+        }
+
     if run_ref:
         try:
             rid = store.resolve_run(run_ref)
         except KeyError as e:
             print(f"ERREUR : {e}")
             raise typer.Exit(2) from e
+        reponses_effacees |= reponses_de([rid])
         if store.purge_run(rid):
             supprimees += 1
             effacees.append(rid)
             print(f"Campagne supprimée : {rid}")
     if before:
-        effacees += [str(r["id"]) for r in store.query("SELECT id FROM runs WHERE created_at < ?", (before,))]
+        anciennes = [str(r["id"]) for r in store.query("SELECT id FROM runs WHERE created_at < ?", (before,))]
+        reponses_effacees |= reponses_de(anciennes)
+        effacees += anciennes
         n = store.purge_before(before)
         supprimees += n
         print(f"{n} campagne(s) antérieure(s) à {before} supprimée(s).")
@@ -971,7 +990,18 @@ def purge(
         # rapports de ces campagnes, valeurs de la table que plus rien ne cite.
         store.vacuum()
         store.close()
-        rapports, table = effacer_traces(cfg.dossier_mission, effacees, relectures=reviews, avant=before)
+        gardees = {
+            str(r["response"]) for r in store.query("SELECT response FROM results WHERE response IS NOT NULL")
+        }
+        store.close()
+        rapports, table = effacer_traces(
+            cfg.dossier_mission,
+            effacees,
+            relectures=reviews,
+            avant=before,
+            reponses=reponses_effacees,
+            gardees=gardees,
+        )
         print(f"Mission : {rapports} rapport(s) effacé(s), table de correspondance élaguée ({table}).")
     elif vacuum:
         store.vacuum()

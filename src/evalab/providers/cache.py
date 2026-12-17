@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from evalab.core import jsonl
 from evalab.providers.base import ChatProvider, ChatRequest, ChatResponse, ProviderError, cle_de
@@ -115,6 +116,34 @@ def elaguer_cassette(cassette: Path, limite: datetime) -> bool:
     return True
 
 
+def oublier_reponses(cassette: Path, reponses: set[str], conservees: set[str] | None = None) -> bool:
+    """Retire les entrées qui portent une de ces réponses (cible : texte identique) ou qui la notent (juge :
+    la réponse encadrée, seule sur ses lignes, dans la requête). Une réponse qu'une campagne conservée porte
+    aussi (`conservees`) reste : son rejeu hors ligne en a besoin. Rend True si le fichier a changé."""
+    reponses = {r for r in reponses if r.strip()} - (conservees or set())
+    if not reponses or not cassette.is_file():
+        return False
+
+    def cite(e: dict[str, Any]) -> bool:
+        textes = [str(e.get("text", ""))]
+        textes += [str(t.get("text", "")) for t in e.get("conversation", []) or [] if isinstance(t, dict)]
+        if any(t in reponses for t in textes):
+            return True
+        requete = e.get(CHAMP_REQUETE)
+        user = str(requete.get("user", "")) if isinstance(requete, dict) else ""
+        return any(f"\n{r}\n" in user for r in reponses)
+
+    lignes = _lignes(cassette)
+    gardees = [ligne for ligne in lignes if not cite(json.loads(ligne))]
+    if len(gardees) == len(lignes):
+        return False
+    if gardees:
+        _reecrit(cassette, gardees)
+    else:
+        cassette.unlink()
+    return True
+
+
 class CacheMode(StrEnum):
     AUTO = "auto"
     RECORD = "record"
@@ -170,7 +199,9 @@ class CachedProvider:
                 ("conv-" if k.startswith("conv-") else "") + cle_de(self._normalise(c, remasque=True)): k
                 for k, c in self._contenus.items()
             }
-        return self._recles.get(prefixe + cle_de(self._normalise(request.contenu_cle(self.name))), key)
+        return self._recles.get(
+            prefixe + cle_de(self._normalise(request.contenu_cle(self.name), remasque=True)), key
+        )
 
     def _normalise(self, contenu: dict[str, object], remasque: bool = False) -> dict[str, object]:
         """Contenu de clé comparable d'un enregistrement à l'autre : textes repseudonymisés (`remasque`) et
@@ -242,7 +273,7 @@ class CachedProvider:
                 "conversation": [self._ligne(r) for r in reponses],
             }
             if self.masque is not None:
-                entry[CHAMP_REQUETE] = cle_req.contenu_cle(self.name)
+                entry[CHAMP_REQUETE] = self._normalise(cle_req.contenu_cle(self.name), remasque=True)
             with self._lock:
                 self._conversations[key] = (version, reponses)
                 self._ecrit(entry)
@@ -303,7 +334,8 @@ class CachedProvider:
         if r.meta:
             entry["meta"] = r.meta
         if self.masque is not None:
-            entry[CHAMP_REQUETE] = contenu
+            # Le prompt système n'a pas été pseudonymisé à l'import : la cassette ne garde que des jetons.
+            entry[CHAMP_REQUETE] = self._normalise(contenu, remasque=True)
         with self._lock:
             self._entries[key] = (str(entry["version"]), r)
             self._ecrit(entry)

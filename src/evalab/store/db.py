@@ -660,5 +660,5 @@ class Store:
         if not rows:
             raise CampagneIntrouvable(f"campagne introuvable : {ref}")
         if len(rows) > 1 and ref != "last":
-            raise KeyError(f"préfixe ambigu : {ref}")
+            raise CampagneIntrouvable(f"préfixe ambigu : {ref} (donne plus de caractères de l'identifiant)")
         return str(rows[0]["id"])
