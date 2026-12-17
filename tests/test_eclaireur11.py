@@ -149,19 +149,21 @@ def test_juge_non_officiel_ne_cache_pas_les_cas_sans_note(
     assert "1 cas sans note du juge" in (projet_acme / "r.html").read_text(encoding="utf-8")
 
 
-def test_relecture_refusee_quand_le_jeu_a_change(projet_acme: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Après changement du jeu, `review` montrait la nouvelle question à côté de l'ancienne réponse et
-    rattachait le verdict humain à la nouvelle question ; le tableau de bord aussi."""
+def test_relecture_ecarte_les_cas_changes(projet_acme: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Après changement d'une question, `review` la montrait à côté de l'ancienne réponse et rattachait le
+    verdict humain à la nouvelle question ; le tableau de bord aussi. Les cas changés sont écartés, un cas
+    ajouté n'empêche rien."""
     from evalab.api.app import create_app
 
     _jeu(projet_acme, 2)
     _juge(monkeypatch)
     assert _invoque("run", "mock:echo", "--judge", "mock:juge", "--prompt", "assistant-v1")[0] == 0
-    _jeu(projet_acme, 2, question="Nouvelle question {i} ?")
+    _jeu(projet_acme, 3, question="Nouvelle question {i} ?")
     code, sortie = _invoque("review", "last", "-n", "1")
-    assert code == 2, sortie
+    assert code == 0, sortie
+    assert "2 cas ont changé" in sortie and "Rien à relire" in sortie, sortie
     client = TestClient(create_app(load_config(projet_acme)), base_url="http://localhost")
-    assert client.get("/api/review-queue/last").status_code in (404, 409)
+    assert client.get("/api/runs/last/review-queue").json() == []
     reponse = client.post(
         "/api/reviews",
         json={"case_id": "c0", "response": "Q0 ?", "metric": "relevance", "value": 1, "reviewer": "x"},

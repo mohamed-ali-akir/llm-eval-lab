@@ -356,13 +356,16 @@ def create_app(cfg: Config) -> FastAPI:
     def review_queue(ref: str, n: Annotated[int, Query(ge=1, le=200)] = 10) -> list[dict[str, Any]]:
         rid = run_id(ref)
         ligne_run = store.run(rid) or {}
-        exiger_jeu_inchange(ligne_run.get("dataset"), {ligne_run.get("dataset_hash")})
         run_cases_list = cases_for_run(rid)
+        changes = store.cas_changes(rid, {c.id: empreinte_cas(c) for c in run_cases_list})
+        if changes is None:
+            exiger_jeu_inchange(ligne_run.get("dataset"), {ligne_run.get("dataset_hash")})
         reponses = {
             r["case_id"]: r["response"]
             for r in store.query(
                 "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (rid, ResultStatus.OK)
             )
+            if r["case_id"] not in (changes or set())
         }
         deja = store.relues(rid)
         judge = (store.run(rid) or {}).get("judge")
@@ -393,13 +396,13 @@ def create_app(cfg: Config) -> FastAPI:
             ]
             if not exactes:
                 for r in lignes:
-                    if pseudo.livrable(r["case_id"]) == review.case_id and (
-                        pseudo.livrable(r["response"] or "") == review.response
+                    if pseudo.livrable(r["case_id"], balisage=False) == review.case_id and (
+                        pseudo.livrable(r["response"] or "", balisage=False) == review.response
                     ):
                         review.case_id, review.response = r["case_id"], r["response"]
                         break
         campagnes = store.query(
-            "SELECT DISTINCT ru.dataset, ru.dataset_hash FROM results r JOIN runs ru ON ru.id = r.run_id"
+            "SELECT DISTINCT ru.dataset, ru.dataset_hash, r.empreinte FROM results r JOIN runs ru ON ru.id = r.run_id"
             " WHERE r.case_id=? AND r.response=?" + (" AND ru.id=?" if review.run else ""),
             (review.case_id, review.response, *((run_id(review.run),) if review.run else ())),
         )
@@ -412,10 +415,16 @@ def create_app(cfg: Config) -> FastAPI:
                 f"le cas {review.case_id} existe dans plusieurs jeux avec cette réponse : préciser « run »",
             )
         jeu = next(iter(jeux))
-        exiger_jeu_inchange(jeu, {r["dataset_hash"] for r in campagnes})
         cas = next((c for c in cases_for_dataset(jeu) if c.id == review.case_id), None)
         if cas is None:
             raise HTTPException(404, f"cas inconnu dans le jeu {jeu} : {review.case_id}")
+        jouees = {r["empreinte"] for r in campagnes}
+        if "" in jouees:  # campagne antérieure aux empreintes par cas : le jeu entier doit être le même
+            exiger_jeu_inchange(jeu, {r["dataset_hash"] for r in campagnes})
+        elif empreinte_cas(cas) not in jouees:
+            raise HTTPException(
+                409, f"le cas {review.case_id} a changé depuis cette réponse : un verdict n'y vaudrait rien"
+            )
         if review.metric not in cas.metrics:
             raise HTTPException(422, f"la métrique {review.metric} ne s'applique pas à ce cas")
         pseudo_relecture = cfg.pseudonymiseur()

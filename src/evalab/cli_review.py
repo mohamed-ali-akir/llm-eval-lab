@@ -41,20 +41,26 @@ def review(
     run_id = store.resolve_run(run_ref)
     run = store.run(run_id) or {}
     dossier = cfg.jeu_de_la_campagne(run.get("dataset"), run.get("dataset_hash"))
-    if run.get("dataset_hash") and dataset_hash(dossier) != run.get("dataset_hash"):
+    cases = cfg.charger_jeu(dossier)
+    changes = store.cas_changes(run_id, {c.id: empreinte_cas(c) for c in cases})
+    if changes is None and run.get("dataset_hash") and dataset_hash(dossier) != run.get("dataset_hash"):
         print(
             f"ERREUR : {run_id} a tourné sur le jeu {run.get('dataset_hash')}, le jeu actuel est "
             f"{dataset_hash(dossier)} : ses réponses ne répondent plus aux questions actuelles. Relis une campagne "
             "lancée sur ce jeu."
         )
         raise typer.Exit(2)
-    cases = cfg.charger_jeu(dossier)
     reponses = {
         r["case_id"]: r["response"]
         for r in store.query(
             "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
         )
+        if r["case_id"] not in (changes or set())
     }
+    if changes:
+        print(
+            f"{len(changes)} cas ont changé depuis cette campagne : leurs réponses sont écartées de la relecture."
+        )
     deja = store.relues(run_id)
     judge = (store.run(run_id) or {}).get("judge")
     items = pick_for_review(cases, reponses, load_rows(store, run_id, cases), judge, deja, n)
