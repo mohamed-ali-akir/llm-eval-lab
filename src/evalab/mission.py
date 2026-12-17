@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.langue import LANGUE_DEFAUT, Langue, lire_langue
 from evalab.providers.cache import elaguer_cassette
 from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE, ecrire_table, verrou_table
@@ -25,7 +26,7 @@ CONSERVATION_DEFAUT = 90
 _NOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
-class MissionError(Exception):
+class MissionError(FauteUtilisateur):
     """Mission invalide, introuvable ou refusée."""
 
 
@@ -150,6 +151,21 @@ def charger_mission(nom: str, parent: Path | None = None) -> Mission:
 def purger_mission(nom: str, parent: Path | None = None) -> Path:
     """Efface tout le dossier de la mission. Refuse un dossier sans marqueur."""
     mission = charger_mission(nom, parent)
+    marqueur = mission.dossier / MARQUEUR
+    conf = mission.dossier / "mission.toml"
+    fichiers = sorted(
+        (f for f in mission.dossier.rglob("*") if f.is_file() and f not in (marqueur, conf)),
+        key=lambda f: -len(f.relative_to(mission.dossier).parts),
+    ) + [f for f in (conf,) if f.is_file()]
+    try:
+        for f in fichiers:
+            f.unlink()
+    except OSError as e:
+        raise MissionError(
+            f"effacement interrompu : {Path(e.filename or '').name} est verrouillé (tableau de bord « evalab "
+            f"serve » ouvert ?). Ferme-le puis relance « evalab mission purge {nom} --yes »."
+        ) from e
+    marqueur.unlink()
     shutil.rmtree(mission.dossier)
     return mission.dossier
 

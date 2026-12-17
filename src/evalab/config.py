@@ -46,8 +46,8 @@ class Config:
         pseudo = self.pseudonymiseur()
         if pseudo is None:
             return cases
-        # Un jeu importé dans la mission a ses identifiants pseudonymisés une fois pour toutes (ils ne bougent
-        # plus quand noms.txt grandit) ; un jeu lu ailleurs (-d hors mission) ne l'a jamais été.
+        # Un jeu importé dans la mission garde ses identifiants lisibles (déjà pseudonymisés à l'import) ; un
+        # jeu lu ailleurs (-d hors mission) ne l'a jamais été : ses identifiants deviennent des jetons.
         importe = dossier.resolve().parent == self.dossier_jeux.resolve()
         return pseudonymiser_cas(cases, pseudo, identifiants="fige" if importe else "jeton")
 
@@ -63,8 +63,21 @@ class Config:
             dossier.resolve() == (racine / dossier.name).resolve()
             for racine in (self.dossier_jeux, self.root / "datasets")
         ):
-            return dossier.name
-        return str(dossier.resolve())
+            nom = dossier.name
+        else:
+            nom = str(dossier.resolve())
+        if (pseudo := self.pseudonymiseur()) is not None and pseudo.texte(nom) != nom:
+            raise JeuIntrouvable(
+                f"le nom du jeu « {pseudo.texte(nom)} » contient une donnée du client (noms.txt) : il serait "
+                "enregistré en clair dans la base. Renomme le dossier du jeu avec un nom neutre."
+            )
+        return nom
+
+    def nom_enregistre(self, nom: str) -> str:
+        """Nom sous lequel un jeu est rangé : en mission, pseudonymisé (un « --name dupont-faq » devient le
+        dossier « [NOM-1]-faq ») ; le client peut continuer à l'appeler par son nom."""
+        pseudo = self.pseudonymiseur()
+        return pseudo.texte(nom) if pseudo is not None else nom
 
     def jeu_de_la_campagne(self, nom: object) -> Path:
         """Comme `jeu_de_campagne`, pour la ligne de commande : un jeu introuvable arrête en code 2."""
@@ -79,7 +92,12 @@ class Config:
         n'en a pas enregistré. Un jeu enregistré mais introuvable est une erreur, jamais un autre jeu."""
         if not isinstance(nom, str) or not nom:
             return self.dataset
-        for candidat in (self.dossier_jeux / nom, self.root / "datasets" / nom, Path(nom)):
+        for candidat in (
+            self.dossier_jeux / nom,
+            self.dossier_jeux / self.nom_enregistre(nom),
+            self.root / "datasets" / nom,
+            Path(nom),
+        ):
             if (candidat / "cases.jsonl").is_file():
                 return candidat
         if nom == self.dataset.name:
@@ -157,7 +175,11 @@ def resolve_dataset(cfg: Config, dataset: str | None) -> Path:
     """Résout un nom de jeu (jeux de la mission, puis `datasets/<nom>` du projet) ou un chemin."""
     if not dataset:
         return cfg.dataset
-    candidats = [cfg.dossier_jeux / dataset, cfg.root / "datasets" / dataset]
+    candidats = [
+        cfg.dossier_jeux / dataset,
+        cfg.dossier_jeux / cfg.nom_enregistre(dataset),
+        cfg.root / "datasets" / dataset,
+    ]
     for par_nom in candidats:
         if (par_nom / "cases.jsonl").is_file():
             return par_nom

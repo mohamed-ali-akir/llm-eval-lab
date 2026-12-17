@@ -1,6 +1,5 @@
 """Failles trouvées par le juge au passage 3, figées à l'envers : chaque test échoue si la faille revient."""
 
-import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -24,7 +23,7 @@ from evalab.providers.base import ChatRequest
 from evalab.providers.http_client import CibleHttp, HttpProvider
 from evalab.providers.retry import RetryPolicy
 from evalab.providers.testing import MockProvider
-from evalab.pseudo import FICHIER_TABLE, Pseudonymiseur
+from evalab.pseudo import FICHIER_TABLE, Pseudonymiseur, pour_mission
 from evalab.runner import execute
 from evalab.scorer import Judge, load_rows, score_run
 from evalab.store.db import Store
@@ -74,7 +73,7 @@ def test_backup_en_mission_reste_dans_l_espace_du_client(
 
 def _id(mission: Path, identifiant: str) -> str:
     """Jeton stable d'un identifiant de cas d'un jeu du projet lu en mission."""
-    return str(json.loads((mission / "pseudonymes.json").read_text(encoding="utf-8"))[f"ID:{identifiant}"])
+    return pour_mission(mission).identifiant(identifiant)
 
 
 def test_commentaire_de_relecture_pseudonymise_en_mission(

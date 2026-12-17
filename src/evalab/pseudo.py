@@ -9,9 +9,12 @@ La table de correspondance (`pseudonymes.json`, dans l'espace de la mission) est
 contient les valeurs ; la purge de la mission l'efface avec le reste.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import tempfile
 import threading
 import time
@@ -27,6 +30,7 @@ if TYPE_CHECKING:
 
 FICHIER_TABLE = "pseudonymes.json"
 FICHIER_NOMS = "noms.txt"
+FICHIER_CLE = ".cle-identifiants"  # clé des jetons d'identifiants, effacée avec la mission
 
 
 def luhn_valide(chiffres: str) -> bool:
@@ -271,9 +275,23 @@ class Pseudonymiseur:
         return self._etat_fichiers() != self._lu
 
     def identifiant(self, valeur: str) -> str:
-        """Jeton stable d'un identifiant de cas (« [ID-n] ») : il ne dépend que de l'identifiant d'origine."""
+        """Jeton stable d'un identifiant de cas (« [ID-3f9a1c0b2e] ») : HMAC de l'identifiant enregistré par la
+        clé de la mission. Ni la liste de noms ni la table n'interviennent : une lecture n'écrit rien, et un
+        identifiant devinable (« dupont-001 ») ne se retrouve pas sans la clé."""
+        if (ancien := self._jetons.get(f"ID:{valeur}")) is not None:
+            return (
+                ancien  # jeton écrit en table par une version précédente : les réponses en base y sont liées
+            )
+        empreinte = hmac.new(self._cle_identifiants(), valeur.encode("utf-8"), hashlib.sha256).hexdigest()
+        return f"[ID-{empreinte[:10]}]"
+
+    def _cle_identifiants(self) -> bytes:
+        cle = self._table.with_name(FICHIER_CLE)
         with self._verrou:
-            return self._jeton("ID", valeur)
+            if not cle.is_file():
+                cle.parent.mkdir(parents=True, exist_ok=True)
+                cle.write_bytes(secrets.token_bytes(32))
+            return cle.read_bytes()
 
     def texte(self, texte: str) -> str:
         """Comme l'appel, pour un texte non vide (type plus précis)."""
@@ -293,32 +311,40 @@ def pseudonymiser_cas(
     contrôle exact). Sans effet sur un cas déjà pseudonymisé (jeu importé en mission).
 
     L'identifiant relie un cas à ses réponses en base : il ne doit pas bouger quand noms.txt grandit.
-    - `texte` (import) : pseudonymisé une fois pour toutes, puis écrit dans le jeu de la mission ;
-    - `fige` (lecture d'un jeu importé) : tel qu'enregistré ;
-    - `jeton` (lecture d'un jeu hors mission) : remplacé par un jeton `[ID-n]` de la table, stable quelle que
-      soit la liste de noms, et sans rien de l'identifiant d'origine en base."""
+    - `texte` (import) : pseudonymisé une fois, puis écrit dans le jeu de la mission ;
+    - `fige` (lecture d'un jeu importé) : tel qu'enregistré, pour rester lié aux réponses en base ; un nom
+      ajouté depuis à noms.txt est masqué à l'affichage (rapport) ;
+    - `jeton` (lecture d'un jeu hors mission) : jeton `[ID-…]` qui ne dépend que de l'identifiant enregistré."""
+
+    def identifiant(c: "Case") -> str:
+        if identifiants == "texte":
+            return pseudo.texte(c.id)
+        if identifiants == "fige":
+            return c.id
+        return pseudo.identifiant(c.id)
 
     def cles(c: "Case") -> dict[str, object]:
-        if identifiants == "fige":
-            return {}
         return {
-            "id": pseudo.identifiant(c.id) if identifiants == "jeton" else pseudo.texte(c.id),
-            "suite": pseudo.texte(c.suite),
-            "tags": [pseudo.texte(t) for t in c.tags],
+            "id": identifiant(c),
+            "suite": c.suite if identifiants == "fige" else pseudo.texte(c.suite),
+            "tags": c.tags if identifiants == "fige" else [pseudo.texte(t) for t in c.tags],
         }
 
     return [
-        c.model_copy(
-            update={
-                **cles(c),
-                "question": pseudo(c.question),
-                "aliases": [pseudo.texte(a) for a in c.aliases],
-                "reference": pseudo(c.reference),
-                "context": pseudo(c.context),
-                "turns": [pseudo.texte(t) for t in c.turns],
-                "interdit": [pseudo.texte(i) for i in c.interdit],
-                "canari": pseudo(c.canari),
-            }
+        _avec_empreinte(
+            c,
+            c.model_copy(
+                update={
+                    **cles(c),
+                    "question": pseudo(c.question),
+                    "aliases": [pseudo.texte(a) for a in c.aliases],
+                    "reference": pseudo(c.reference),
+                    "context": pseudo(c.context),
+                    "turns": [pseudo.texte(t) for t in c.turns],
+                    "interdit": [pseudo.texte(i) for i in c.interdit],
+                    "canari": pseudo(c.canari),
+                }
+            ),
         )
         for c in cases
     ]
@@ -354,3 +380,11 @@ def pour_mission(dossier: Path) -> Pseudonymiseur:
         if existant is None or existant.perimee:
             existant = _instances[cle] = Pseudonymiseur.de_mission(dossier)
         return existant
+
+
+def _avec_empreinte(origine: "Case", copie: "Case") -> "Case":
+    """Garde sur la copie pseudonymisée l'empreinte du cas d'origine (voir `empreinte_cas`)."""
+    from evalab.core.models import empreinte_cas
+
+    copie._empreinte = empreinte_cas(origine)
+    return copie

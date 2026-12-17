@@ -24,7 +24,7 @@ from evalab.core.calibration import (
     verbose_variant,
 )
 from evalab.core.judge import TEXTES, JudgeExample, pairwise_prompt, parse_pairwise
-from evalab.core.models import Case, Metric, ResultStatus, Score
+from evalab.core.models import Case, Metric, ResultStatus, Score, empreinte_cas
 from evalab.core.scoring import SOURCE, exact_answer
 from evalab.core.stats import wilson_ci
 from evalab.providers.base import ChatRequest
@@ -44,14 +44,16 @@ def human_examples(
     # `jeu` (runs.dataset) : seules les relectures de ce jeu (ou d'avant la migration 7) servent d'exemples.
     filtre, params = ("WHERE dataset IN ('', ?)", (jeu,)) if jeu is not None else ("", ())
     lignes = store.query(
-        "SELECT case_id, response, metric, AVG(value) AS value, MAX(note) AS note FROM reviews"
-        f" {filtre} GROUP BY case_id, response, metric ORDER BY case_id",
+        "SELECT case_id, response, metric, AVG(value) AS value, MAX(note) AS note, MAX(empreinte) AS empreinte"
+        f" FROM reviews {filtre} GROUP BY case_id, response, metric ORDER BY case_id",
         params,
     )
     groupes: dict[tuple[str, str], dict[str, Any]] = {}
     for ligne in lignes:
         if ligne["case_id"] not in par_id or (exclude and ligne["case_id"] in exclude):
             continue
+        if ligne["empreinte"] not in ("", empreinte_cas(par_id[ligne["case_id"]])):
+            continue  # verdict d'une ancienne version de la question : pas un exemple pour celle-ci
         g = groupes.setdefault((ligne["case_id"], ligne["response"]), {"verdict": {}, "note": ""})
         metric = Metric(ligne["metric"])
         valeur = ligne["value"]
@@ -232,7 +234,10 @@ def calibrate(
         aveugle = replace(judge, blind=True)
         notation_aveugle = score_run(store, run_id, cases, dataset_dir, aveugle, concurrency, official=False)
         rows = load_rows(store, run_id, cases)
-        aleatoires = {(r["case_id"], r["metric"]) for r in store.reviews_for_run(run_id, "random")}
+        aleatoires = {
+            (r["case_id"], r["metric"])
+            for r in store.reviews_for_run(run_id, "random", {c.id: empreinte_cas(c) for c in cases})
+        }
         rapport["juges"][judge.id] = {
             "notes": notation.judged,
             "erreurs": notation.judge_errors,
@@ -255,6 +260,6 @@ def calibrate(
             "vs_regles": _accord(_paires(rows, judge.id, "regle", None)),
             "biais": bias_tests(store, run_id, judge, cases, rows, perturb) if perturb else {},
         }
-    rapport["humain"] = len(store.reviews_for_run(run_id))
+    rapport["humain"] = len(store.reviews_for_run(run_id, empreintes={c.id: empreinte_cas(c) for c in cases}))
     rapport["id"] = store.save_calibration(run_id, rapport)
     return rapport
