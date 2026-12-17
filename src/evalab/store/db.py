@@ -224,6 +224,34 @@ def _lignes_par_table(conn: sqlite3.Connection) -> dict[str, int]:
     return {t: n for t, n in comptes.items() if n}
 
 
+def base_abimee(e: sqlite3.DatabaseError) -> bool:
+    """Vraie corruption (SQLITE_CORRUPT, SQLITE_NOTADB), et non disque plein ou verrou."""
+    texte = str(e).lower()
+    return "not a database" in texte or "malformed" in texte
+
+
+def _remplacer_base_illisible(src: sqlite3.Connection, dest: Path) -> None:
+    """La base en place ne se lit plus : la sauvegarde est copiée à côté, puis prend sa place. Si la copie
+    échoue (disque plein, droits), l'ancienne base reste là, intacte."""
+    neuve = dest.with_name(dest.name + ".restauration")
+    neuve.unlink(missing_ok=True)
+    cible = sqlite3.connect(neuve)
+    try:
+        src.backup(cible)
+    finally:
+        cible.close()
+    try:
+        os.replace(neuve, dest)
+    except PermissionError as e:
+        neuve.unlink(missing_ok=True)
+        raise ValueError(
+            f"{dest.name} est ouverte par un autre processus (evalab serve ?) : ferme-le, puis relance"
+        ) from e
+    # Le journal de l'ancienne base ne doit pas être rejoué sur la nouvelle.
+    for f in (dest.with_name(dest.name + "-wal"), dest.with_name(dest.name + "-shm")):
+        f.unlink(missing_ok=True)
+
+
 class Store:
     """Une connexion par fil d'exécution ; les écritures passent par un verrou (SQLite n'a qu'un écrivain)."""
 
@@ -310,15 +338,16 @@ class Store:
                         f"{dest.name} contient déjà des données ({detail}) (ajoute --force)"
                     )
             dest.parent.mkdir(parents=True, exist_ok=True)
-            if force:
-                # La base remplacée peut être illisible (c'est souvent pourquoi on restaure) : on repart à neuf.
-                for f in (dest, dest.with_name(dest.name + "-wal"), dest.with_name(dest.name + "-shm")):
-                    f.unlink(missing_ok=True)
-            cible = sqlite3.connect(dest)
             try:
-                src.backup(cible)
-            finally:
-                cible.close()
+                cible = sqlite3.connect(dest)
+                try:
+                    src.backup(cible)
+                finally:
+                    cible.close()
+            except sqlite3.DatabaseError as e:
+                if not (force and base_abimee(e)):
+                    raise  # disque plein, verrou : la base en place est saine, elle reste telle quelle
+                _remplacer_base_illisible(src, dest)
         finally:
             src.close()
 

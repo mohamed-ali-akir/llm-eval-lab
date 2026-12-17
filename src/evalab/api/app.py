@@ -552,13 +552,20 @@ def create_app(cfg: Config) -> FastAPI:
                         "la campagne n'est pas notée par le juge de la référence : passe force=true pour comparer quand même.",
                     )
         cmp = compare(notes[0], notes[1], {c.id: c.suite for c in cases_compare})
-        if a == "reference" and cmp.missing and not force:
-            # Comme `evalab gate` (code 2) : une note absente n'est ni une régression ni un progrès.
-            raise HTTPException(
-                409,
-                f"mesure incomplète : {len(cmp.missing)} note(s) de la référence absente(s) de la campagne "
-                "(erreur du juge ou cas non joués) ; relance-la, ou passe force=true pour comparer quand même.",
-            )
+        if a == "reference" and cmp.missing and not force and runs_meta:
+            # Comme `evalab gate` (code 2) : une note absente d'un cas joué (erreur du juge) n'est ni une
+            # régression ni un progrès. Un cas non joué (campagne partielle) reste listé dans la décision.
+            joues = {
+                str(r["case_id"])
+                for r in store.query("SELECT case_id FROM results WHERE run_id=?", (runs_meta[0]["id"],))
+            }
+            sans_note = [k for k in cmp.missing if k[0] in joues]
+            if sans_note:
+                raise HTTPException(
+                    409,
+                    f"mesure incomplète : {len(sans_note)} note(s) absente(s) sur des cas joués (erreur du juge) ; "
+                    "relance la notation (evalab score), ou passe force=true pour comparer quand même.",
+                )
         decision = decide(cmp, gate.thresholds) if a == "reference" else None
         return {
             "a": etiquettes[0],

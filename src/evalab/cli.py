@@ -34,7 +34,7 @@ from evalab.providers.http_client import charger_cibles
 from evalab.pseudo import Pseudonymiseur, pseudonymiser_cas
 from evalab.runner import PLAFOND_ATTEINT, QUOTA_EPUISE, Outcome, execute
 from evalab.scorer import Judge, load_rows, score_run
-from evalab.store.db import Store
+from evalab.store.db import Store, base_abimee
 
 
 class _Racine(TyperGroup):
@@ -48,11 +48,15 @@ class _Racine(TyperGroup):
             print(f"ERREUR : {str(e).rstrip('.')}.")
             raise typer.Exit(2) from e
         except sqlite3.DatabaseError as e:
-            # Arrêt brutal, disque plein : la base ne se lit plus. Une sauvegarde la remplace.
-            print(
-                f"ERREUR : base SQLite illisible ({e}). Restaure une sauvegarde : « evalab restore <fichier> --force » "
-                "(avec --mission <nom> pour celle d'une mission)."
-            )
+            if base_abimee(e):
+                # Arrêt brutal pendant une écriture : la base ne se lit plus. Une sauvegarde la remplace.
+                print(
+                    f"ERREUR : base SQLite illisible ({e}). Restaure une sauvegarde : « evalab restore <fichier> "
+                    "--force » (avec --mission <nom> pour celle d'une mission)."
+                )
+            else:
+                # Disque plein, base verrouillée… : la base est saine, une restauration perdrait des campagnes.
+                print(f"ERREUR : SQLite : {e}. Libère de la place ou ferme l'autre processus, puis relance.")
             raise typer.Exit(2) from e
 
 

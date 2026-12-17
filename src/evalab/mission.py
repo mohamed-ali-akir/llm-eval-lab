@@ -77,6 +77,9 @@ class BilanPurge:
     campagnes: int
     relectures: int
     fichiers: int
+    base_illisible: sqlite3.DatabaseError | None = (
+        None  # base de la mission à restaurer, purge des campagnes reportée
+    )
 
 
 def dossier_missions() -> Path:
@@ -200,19 +203,23 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     limite = maintenant - timedelta(days=mission.conservation_jours)
     campagnes = relectures = 0
     purgees: list[str] = []
+    base_illisible: sqlite3.DatabaseError | None = None
     if mission.db.exists():
-        store = Store(mission.db)
         try:
-            purgees = [
-                str(r["id"])
-                for r in store.query("SELECT id FROM runs WHERE created_at < ?", (limite.isoformat(),))
-            ]
-            campagnes = store.purge_before(limite.isoformat())
-            relectures = store.purge_reviews(limite.isoformat())
-            if campagnes or relectures:
-                store.vacuum()
-        finally:
-            store.close()
+            store = Store(mission.db)
+            try:
+                purgees = [
+                    str(r["id"])
+                    for r in store.query("SELECT id FROM runs WHERE created_at < ?", (limite.isoformat(),))
+                ]
+                campagnes = store.purge_before(limite.isoformat())
+                relectures = store.purge_reviews(limite.isoformat())
+                if campagnes or relectures:
+                    store.vacuum()
+            finally:
+                store.close()
+        except sqlite3.DatabaseError as e:
+            base_illisible = e  # le reste de la purge (fichiers, noms, table) ne dépend pas d'elle
     fichiers = 0
     # Noms du client : données personnelles en clair, même durée de conservation. Effacée, la liste laisse
     # une marque : la mission refuse ensuite de tourner sans elle (les noms partiraient en clair).
@@ -231,10 +238,13 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # est élaguée : seules restent les valeurs dont le jeton figure encore dans une donnée de la mission.
     table = mission.dossier / FICHIER_TABLE
     table_echue = table.is_file() and table.stat().st_mtime < limite.timestamp()
-    jeux_utilises = _jeux_des_campagnes(mission)
+    # Base illisible : on ne sait pas quels jeux ses campagnes utilisent, ils restent tous jusqu'à sa restauration.
+    jeux_utilises = None if base_illisible is not None else _jeux_des_campagnes(mission)
     for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
-            if sous == mission.jeux and f.relative_to(sous).parts[0] in jeux_utilises:
+            if sous == mission.jeux and (
+                jeux_utilises is None or f.relative_to(sous).parts[0] in jeux_utilises
+            ):
                 continue  # jeu d'une campagne conservée : il part avec elle, pas avant
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
                 f.unlink()
@@ -262,9 +272,9 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # Sonde 3 : la table de correspondance est réécrite à chaque nouveau jeton, sa date ne dit donc rien
     # de l'âge des valeurs. Après une purge, seules restent les valeurs dont le jeton figure encore dans
     # une donnée de la mission.
-    if campagnes or relectures or fichiers or table_echue:
-        fichiers += _elaguer_table(mission)
-    return BilanPurge(campagnes, relectures, fichiers)
+    if base_illisible is None and (campagnes or relectures or fichiers or table_echue):
+        fichiers += _elaguer_table(mission)  # base illisible : on ne sait pas quels jetons elle cite encore
+    return BilanPurge(campagnes, relectures, fichiers, base_illisible=base_illisible)
 
 
 def effacer_traces(

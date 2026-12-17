@@ -1,6 +1,5 @@
 """Commandes `evalab mission …` et activation de l'option globale `--mission`."""
 
-import sqlite3
 import sys
 from datetime import UTC, datetime
 from typing import Annotated
@@ -10,7 +9,6 @@ import typer
 from evalab.config import EspaceMission, activer_mission
 from evalab.mission import (
     CONSERVATION_DEFAUT,
-    BilanPurge,
     MissionError,
     charger_mission,
     dossier_missions,
@@ -33,12 +31,14 @@ def activer(nom: str | None) -> None:
     except MissionError as e:
         print(f"ERREUR : {e}")
         raise typer.Exit(2) from e
-    try:
-        bilan = purger_echues(mission, datetime.now(UTC))
-    except sqlite3.DatabaseError as e:
-        # Base abîmée : la commande continue (restore doit pouvoir la remplacer) ; la purge se fera ensuite.
-        print(f"ATTENTION : base de la mission illisible ({e}) : purge à échéance reportée.", file=sys.stderr)
-        bilan = BilanPurge(0, 0, 0)
+    bilan = purger_echues(mission, datetime.now(UTC))
+    if bilan.base_illisible is not None:
+        # La commande continue (restore doit pouvoir la remplacer) ; ses campagnes échues partiront ensuite.
+        print(
+            f"ATTENTION : base de la mission illisible ({bilan.base_illisible}) : effacement des campagnes "
+            "échues reporté.",
+            file=sys.stderr,
+        )
     if bilan.campagnes or bilan.relectures or bilan.fichiers:
         print(
             f"Conservation ({mission.conservation_jours} j) : {bilan.campagnes} campagne(s), "
