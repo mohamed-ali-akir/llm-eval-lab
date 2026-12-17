@@ -116,11 +116,11 @@ def elaguer_cassette(cassette: Path, limite: datetime) -> bool:
     return True
 
 
-def oublier_reponses(cassette: Path, reponses: set[str]) -> bool:
-    """Retire les entrées qui portent une de ces réponses (cible) ou qui la notent (juge : la réponse est dans
-    la requête). Une entrée partagée avec une campagne conservée part aussi : ce n'est qu'un cache. Rend True
-    si le fichier a changé."""
-    reponses = {r for r in reponses if r.strip()}
+def oublier_reponses(cassette: Path, reponses: set[str], conservees: set[str] | None = None) -> bool:
+    """Retire les entrées qui portent une de ces réponses (cible : texte identique) ou qui la notent (juge :
+    la réponse encadrée, seule sur ses lignes, dans la requête). Une réponse qu'une campagne conservée porte
+    aussi (`conservees`) reste : son rejeu hors ligne en a besoin. Rend True si le fichier a changé."""
+    reponses = {r for r in reponses if r.strip()} - (conservees or set())
     if not reponses or not cassette.is_file():
         return False
 
@@ -131,7 +131,7 @@ def oublier_reponses(cassette: Path, reponses: set[str]) -> bool:
             return True
         requete = e.get(CHAMP_REQUETE)
         user = str(requete.get("user", "")) if isinstance(requete, dict) else ""
-        return any(r in user for r in reponses)
+        return any(f"\n{r}\n" in user for r in reponses)
 
     lignes = _lignes(cassette)
     gardees = [ligne for ligne in lignes if not cite(json.loads(ligne))]

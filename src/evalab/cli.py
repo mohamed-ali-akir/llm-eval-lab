@@ -274,7 +274,7 @@ def run(
     pseudo = cfg.pseudonymiseur()
     if pseudo is not None:
         # Le jeu importé en mission a ses suites pseudonymisées : le filtre et le libellé suivent.
-        suite = [pseudo.texte(s) for s in suite] if suite else suite
+        suite = [*suite, *(pseudo.texte(s) for s in suite)] if suite else suite
         label = pseudo.texte(label) if label else label
     cases = select_cases(cfg.charger_jeu(dossier_jeu), suite, per_suite)
     _verifier_avant_appel(cfg, [*cibles, *([judge] if judge else [])])
@@ -990,8 +990,17 @@ def purge(
         # rapports de ces campagnes, valeurs de la table que plus rien ne cite.
         store.vacuum()
         store.close()
+        gardees = {
+            str(r["response"]) for r in store.query("SELECT response FROM results WHERE response IS NOT NULL")
+        }
+        store.close()
         rapports, table = effacer_traces(
-            cfg.dossier_mission, effacees, relectures=reviews, avant=before, reponses=reponses_effacees
+            cfg.dossier_mission,
+            effacees,
+            relectures=reviews,
+            avant=before,
+            reponses=reponses_effacees,
+            gardees=gardees,
         )
         print(f"Mission : {rapports} rapport(s) effacé(s), table de correspondance élaguée ({table}).")
     elif vacuum:

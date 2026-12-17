@@ -283,6 +283,7 @@ def effacer_traces(
     relectures: bool = False,
     avant: str | None = None,
     reponses: set[str] | None = None,
+    gardees: set[str] | None = None,
 ) -> tuple[int, int]:
     """Après l'effacement de campagnes (purge --run, --before) ou de relectures (--reviews) : ces campagnes
     dans les sauvegardes, leurs rapports, les relectures exportées, puis les valeurs de la table que plus
@@ -309,7 +310,7 @@ def effacer_traces(
     for cassette in (
         sorted(mission.cassettes.glob("*.jsonl")) if reponses and mission.cassettes.is_dir() else []
     ):
-        oublier_reponses(cassette, reponses or set())
+        oublier_reponses(cassette, reponses or set(), gardees)
     rapports = 0
     for rapport in sorted(mission.rapports.glob("*")) if run_ids and mission.rapports.is_dir() else []:
         if rapport.is_file() and any(

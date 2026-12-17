@@ -70,7 +70,11 @@ class Config:
             nom = dossier.name
         else:
             nom = str(dossier.resolve())
-        if (pseudo := self.pseudonymiseur()) is not None and pseudo.texte(nom) != nom:
+        deja_range = (
+            self.dossier_jeux is not None
+            and (self.dossier_jeux / dossier.name).resolve() == dossier.resolve()
+        )
+        if (pseudo := self.pseudonymiseur()) is not None and pseudo.texte(nom) != nom and not deja_range:
             raise JeuIntrouvable(
                 f"le nom du jeu « {pseudo.texte(nom)} » contient une donnée du client (noms.txt) : il serait "
                 "enregistré en clair dans la base. Renomme le dossier du jeu avec un nom neutre."

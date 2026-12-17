@@ -40,7 +40,7 @@ def test_nom_et_telephone_colles_a_un_tiret_bas(projet_acme: Path, tmp_path: Pat
         "faq_dupont",
         [
             {"id": "dupont_001", "question": "Délai ?", "reference": "2 jours", "metrics": ["accuracy"]},
-            {"id": "rappel_0612345678", "question": "Dupont2 rappelle ?", "reference": "Oui"}
+            {"id": "rappel_0612345678", "question": "Dupont_jr rappelle ?", "reference": "Oui"}
             | {"metrics": ["accuracy"]},
         ],
     )

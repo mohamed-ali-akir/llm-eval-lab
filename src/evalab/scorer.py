@@ -211,9 +211,9 @@ def score_run(
                 report.judge_errors += not ok
             if on_progress:
                 on_progress(i, len(resultats))
-    if changement_de_juge and not (report.judge_errors or report.quota or report.sautes):
-        store.set_judge(run_id, judge.id)  # tous les cas notés : le nouveau juge prend la place de l'ancien
-    report.juge_garde = changement_de_juge and bool(report.judge_errors or report.quota or report.sautes)
+    if changement_de_juge and not report.judge_errors:
+        store.set_judge(run_id, judge.id)  # notés ou à reprendre (quota) : le nouveau juge prend la place
+    report.juge_garde = changement_de_juge and bool(report.judge_errors)
     return report
 
 

@@ -209,7 +209,7 @@ class Pseudonymiseur:
         propres = sorted({n.strip() for n in (noms or []) if len(n.strip()) >= 2}, key=len, reverse=True)
         self._noms = (
             re.compile(
-                r"(?<![^\W\d_])(?:" + "|".join(motif_nom(n) for n in propres) + r")(?![^\W\d_])",
+                r"(?<![^\W_])(?:" + "|".join(motif_nom(n) for n in propres) + r")(?![^\W_])",
                 re.IGNORECASE,
             )
             if propres
