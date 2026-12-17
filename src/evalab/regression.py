@@ -220,7 +220,7 @@ def run_suite(
             "configuration n'a jamais été enregistrée. Réenregistre en local avec --cache record "
             "(ou --cache auto), puis committe le dossier cassettes/."
         )
-    rows = load_rows(store, run_id, cases)
+    rows = load_rows(store, run_id, cases, humains=False)
     finales = final_scores(rows, judge.id)
     resume = {
         m.value: {"mean": s.mean, "low": s.low, "high": s.high, "n": s.n}
@@ -298,6 +298,9 @@ def load_baseline(path: Path) -> dict[str, Any]:
         not isinstance(doc, dict)
         or not isinstance(doc.get("config"), dict)
         or not isinstance(doc.get("scores"), dict)
+        or not isinstance(doc.get("dataset"), dict)
+        or not isinstance(doc["dataset"].get("hash"), str)
+        or not isinstance(doc.get("cases"), list)
     ):
         raise GateSetupError(
             f"référence au format inattendu : {path.name} (clés « config » et « scores » attendues). "
@@ -344,8 +347,9 @@ def check_compatible(doc: dict[str, Any], run: SuiteRun) -> None:
         )
 
 
-def run_scores(store: Store, run_id: str, cases: list[Case]) -> dict[Key, float]:
-    """Notes finales d'une campagne enregistrée, avec le juge qui était officiel pour elle."""
+def run_scores(store: Store, run_id: str, cases: list[Case], humains: bool = True) -> dict[Key, float]:
+    """Notes finales d'une campagne enregistrée, avec le juge qui était officiel pour elle (`humains=False`
+    pour la comparer à une référence de barrière, qui n'en contient pas)."""
     run = store.run(run_id) or {}
-    finales = final_scores(load_rows(store, run_id, cases), run.get("judge"))
+    finales = final_scores(load_rows(store, run_id, cases, humains), run.get("judge"))
     return {k: r.value for k, r in finales.items()}

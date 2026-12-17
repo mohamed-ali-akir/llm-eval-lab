@@ -506,7 +506,7 @@ def create_app(cfg: Config) -> FastAPI:
                 c_run = cases_for_run(rid)
                 if ref == a:
                     cases_compare = c_run
-                notes.append(run_scores(store, rid, c_run))
+                notes.append(run_scores(store, rid, c_run, humains=a != "reference"))
                 etiquettes.append(f"{r_meta.get('label') or rid} [{rid}]")
         if len(runs_meta) == 2:
             warnings = _incompatibilites(runs_meta[0], runs_meta[1])
@@ -519,6 +519,16 @@ def create_app(cfg: Config) -> FastAPI:
                 )
         elif ref_doc is not None and len(runs_meta) == 1:
             cand = runs_meta[0]
+            erreurs = store.query(
+                "SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status=?",
+                (cand["id"], ResultStatus.ERROR),  # comme `evalab gate` : un cas ignoré n'est pas une erreur
+            )[0]["n"]
+            if erreurs:
+                # Comme `evalab gate` (code 2) : des cas sans réponse ne sont ni une régression ni un progrès.
+                raise HTTPException(
+                    409,
+                    f"mesure incomplète : {erreurs} cas en erreur dans la campagne ; relance-la avant de comparer.",
+                )
             if cand.get("dataset_hash") and cand.get("dataset_hash") != ref_doc["dataset"]["hash"]:
                 warnings.append(
                     f"jeux de données différents ({ref_doc['dataset']['hash']} contre {cand.get('dataset_hash')})"

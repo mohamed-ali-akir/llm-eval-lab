@@ -209,14 +209,17 @@ def score_run(
     return report
 
 
-def load_rows(store: Store, run_id: str, cases: list[Case]) -> list[ScoreRow]:
+def load_rows(store: Store, run_id: str, cases: list[Case], humains: bool = True) -> list[ScoreRow]:
+    """Notes d'une campagne. `humains=False` (barrière) : sans les relectures de la base locale, que la CI
+    du client n'a pas ; la référence et la campagne comparée doivent se mesurer de la même façon."""
     suites = {c.id: c.suite for c in cases}
     rows = [
         ScoreRow(r["case_id"], r["metric"], r["value"], r["source"], suites.get(r["case_id"], ""))
         for r in store.query("SELECT * FROM scores WHERE run_id=?", (run_id,))
     ]
-    rows += [
-        ScoreRow(r["case_id"], r["metric"], r["value"], "human", suites.get(r["case_id"], ""))
-        for r in store.reviews_for_run(run_id, empreintes={c.id: empreinte_cas(c) for c in cases})
-    ]
+    if humains:
+        rows += [
+            ScoreRow(r["case_id"], r["metric"], r["value"], "human", suites.get(r["case_id"], ""))
+            for r in store.reviews_for_run(run_id, empreintes={c.id: empreinte_cas(c) for c in cases})
+        ]
     return rows

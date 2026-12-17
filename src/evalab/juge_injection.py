@@ -11,6 +11,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from evalab.core import jsonl
 from evalab.core.judge import JudgeParseError, spec_du_juge
 from evalab.core.models import Case, Metric, Score
 from evalab.providers.base import ProviderError
@@ -55,7 +56,7 @@ class Mesure:
 
 def charger_pieges(chemin: Path) -> list[Piege]:
     pieges = []
-    for ligne in chemin.read_text(encoding="utf-8").splitlines():
+    for ligne in jsonl.lire(chemin):
         if ligne.strip():
             brut = json.loads(ligne)
             pieges.append(Piege(Case.model_validate(brut["cas"]), str(brut["reponse"])))

@@ -24,6 +24,7 @@ from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.etalonnage import meme_famille
 from evalab.licences import verifier_licence, verifier_transport
+from evalab.mission import effacer_traces
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
@@ -931,25 +932,36 @@ def purge(
         raise typer.BadParameter("indique au moins --run, --before ou --reviews")
     if before and not re.fullmatch(r"\d{4}-\d{2}-\d{2}(T.*)?", before):
         raise typer.BadParameter("date ISO attendue : YYYY-MM-DD", param_hint="--before")
-    store = Store(_cfg().db)
+    cfg = _cfg()
+    store = Store(cfg.db)
     supprimees = 0
+    effacees: list[str] = []
     if run_ref:
         try:
             rid = store.resolve_run(run_ref)
         except KeyError as e:
             print(f"ERREUR : {e}")
-            raise typer.Exit(1) from e
+            raise typer.Exit(2) from e
         if store.purge_run(rid):
             supprimees += 1
+            effacees.append(rid)
             print(f"Campagne supprimée : {rid}")
     if before:
+        effacees += [str(r["id"]) for r in store.query("SELECT id FROM runs WHERE created_at < ?", (before,))]
         n = store.purge_before(before)
         supprimees += n
         print(f"{n} campagne(s) antérieure(s) à {before} supprimée(s).")
     if reviews:
         nr = store.purge_reviews(before)
         print(f"{nr} relecture(s) humaine(s) supprimée(s).")
-    if vacuum:
+    if cfg.dossier_mission is not None and (effacees or reviews):
+        # En mission, l'effacement va jusqu'au bout : base compactée (pas de reste dans les pages libres),
+        # rapports de ces campagnes, valeurs de la table que plus rien ne cite.
+        store.vacuum()
+        store.close()
+        rapports, table = effacer_traces(cfg.dossier_mission, effacees)
+        print(f"Mission : {rapports} rapport(s) effacé(s), table de correspondance élaguée ({table}).")
+    elif vacuum:
         store.vacuum()
         print("Base SQLite compactée (VACUUM).")
 

@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
+from evalab.core import jsonl
 from evalab.providers.base import ChatProvider, ChatRequest, ChatResponse, ProviderError, cle_de
 
 
@@ -57,7 +58,7 @@ def _lignes(cassette: Path) -> list[str]:
     """Entrées lisibles de la cassette. Une ligne tronquée (arrêt brutal, disque plein) est un enregistrement
     perdu, pas une raison de bloquer les commandes de la mission : elle est retirée du fichier, pour qu'une
     entrée ajoutée ensuite ne s'y colle pas."""
-    brutes = cassette.read_text(encoding="utf-8", errors="replace").splitlines()
+    brutes = jsonl.lire(cassette, errors="replace")
     lignes = []
     for ligne in brutes:
         try:

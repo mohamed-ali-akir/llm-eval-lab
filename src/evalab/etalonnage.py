@@ -14,6 +14,7 @@ import re
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
+from evalab.core import jsonl
 from evalab.core.calibration import agreement, binarize
 from evalab.core.judge import JudgeParseError, spec_du_juge
 from evalab.core.models import Case, Metric
@@ -73,7 +74,7 @@ class Etalonnage:
 
 def charger(chemin: Path) -> list[Entree]:
     entrees = []
-    for ligne in chemin.read_text(encoding="utf-8").splitlines():
+    for ligne in jsonl.lire(chemin):
         if ligne.strip():
             brut = json.loads(ligne)
             entrees.append(
