@@ -111,7 +111,7 @@ def rapport_avant_apres(
         )
     for titre, bascules in (
         ("Cas corrigés (raté → réussi)", cmp.improvements),
-        ("Cas dégradés (réussi → raté)", cmp.regressions),
+        ("Cas dégradés (réussi → raté, ou note en baisse)", [*cmp.regressions, *cmp.baisses]),
     ):
         lignes += ["", f"## {titre} : {len(bascules)}", ""]
         if bascules:

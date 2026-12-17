@@ -55,6 +55,14 @@ class Case(BaseModel):
     def tours_a_noter(self) -> list[int]:
         return sorted(set(self.tours_notes)) if self.tours_notes else [len(self.turns)]
 
+    @property
+    def question_notee(self) -> str:
+        """Question à laquelle répond la réponse notée : le ou les tours notés d'une conversation."""
+        tours = [t for t in self.tours_a_noter() if 1 <= t <= len(self.turns)]
+        if not tours or tours == [len(self.turns)]:
+            return self.question
+        return " / ".join(self.turns[t - 1] for t in tours)
+
     def accepted_answers(self) -> list[str]:
         return [a for a in [self.reference, *self.aliases] if a]
 

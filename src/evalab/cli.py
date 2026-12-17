@@ -273,10 +273,11 @@ def run(
     system = load_prompt(cfg.prompts, prompt)
     pseudo = cfg.pseudonymiseur()
     if pseudo is not None:
-        # Le jeu importé en mission a ses suites pseudonymisées : le filtre et le libellé suivent.
-        suite = [*suite, *(pseudo.texte(s) for s in suite)] if suite else suite
+        # Le jeu importé en mission a ses suites pseudonymisées : le filtre enregistré et le libellé suivent.
+        suite = sorted({pseudo.texte(s) for s in suite}) if suite else suite
         label = pseudo.texte(label) if label else label
-    cases = select_cases(cfg.charger_jeu(dossier_jeu), suite, per_suite)
+    jeu = cfg.charger_jeu(dossier_jeu)
+    cases = select_cases(jeu, _suites_du_jeu(cfg, jeu, suite), per_suite)
     _verifier_avant_appel(cfg, [*cibles, *([judge] if judge else [])])
     for spec in cibles:
         commune = meme_famille(spec, judge)
@@ -499,7 +500,8 @@ def resume(
     suites = run_cfg.get("suites")
     per_suite = run_cfg.get("per_suite")
     max_tokens = int(run_cfg.get("max_tokens") or DEFAULT_MAX_TOKENS)
-    all_cases = select_cases(cfg.charger_jeu(dossier_jeu), suites, per_suite)
+    jeu = cfg.charger_jeu(dossier_jeu)
+    all_cases = select_cases(jeu, _suites_du_jeu(cfg, jeu, suites), per_suite)
     done_ids = store.completed_case_ids(run_id)
     remaining = [c for c in all_cases if c.id not in done_ids]
     if not remaining:
@@ -663,8 +665,19 @@ def _score(
 def _cible_complete(cfg: Config, store: Store, run_id: str, dossier: Path) -> bool:
     """La cible a répondu (ou été ignorée) sur tous les cas prévus de la campagne."""
     run_cfg = json.loads((store.run(run_id) or {}).get("config") or "{}")
-    prevus = select_cases(cfg.charger_jeu(dossier), run_cfg.get("suites"), run_cfg.get("per_suite"))
+    jeu = cfg.charger_jeu(dossier)
+    prevus = select_cases(jeu, _suites_du_jeu(cfg, jeu, run_cfg.get("suites")), run_cfg.get("per_suite"))
     return {c.id for c in prevus} <= store.completed_case_ids(run_id)
+
+
+def _suites_du_jeu(cfg: Config, jeu: list[Case], suites: list[str] | None) -> list[str] | None:
+    """Suites du jeu que désigne le filtre (enregistré pseudonymisé) : une suite importée avant l'ajout d'un
+    nom à noms.txt (« dupont ») répond aussi à son nom pseudonymisé (« [NOM-1] »)."""
+    pseudo = cfg.pseudonymiseur()
+    if not suites or pseudo is None:
+        return suites
+    voulues = {pseudo.texte(s) for s in suites}
+    return sorted(voulues | {c.suite for c in jeu if pseudo.texte(c.suite) in voulues})
 
 
 def _check_dataset(

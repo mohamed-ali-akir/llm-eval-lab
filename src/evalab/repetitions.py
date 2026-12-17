@@ -55,6 +55,8 @@ def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
         for r in store.query("SELECT case_id, status FROM results WHERE run_id=?", (run_id,)):
             cas = r["case_id"]
             valeurs = sorted(notes.get(cas, []))
+            if not valeurs and r["status"] == "ok":
+                continue  # répondu mais pas noté : aucun verdict à comparer
             signature = ", ".join(f"{m}={v:g}" for m, v in valeurs) or f"statut={r['status']}"
             signatures.setdefault(cas, []).append(signature)
             exactitude.setdefault(cas, []).append(dict(valeurs).get("accuracy"))

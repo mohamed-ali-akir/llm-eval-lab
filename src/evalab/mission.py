@@ -243,7 +243,7 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
             if sous == mission.jeux and (
-                jeux_utilises is None or f.relative_to(sous).parts[0] in jeux_utilises
+                jeux_utilises is None or _cle_jeu(f.relative_to(sous).parts[0]) in jeux_utilises
             ):
                 continue  # jeu d'une campagne conservée : il part avec elle, pas avant
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
@@ -329,9 +329,16 @@ def _jeux_des_campagnes(mission: Mission) -> set[str]:
         return set()
     store = Store(mission.db)
     try:
-        return {Path(str(r["dataset"])).name for r in store.query("SELECT DISTINCT dataset FROM runs")}
+        return {
+            _cle_jeu(Path(str(r["dataset"])).name) for r in store.query("SELECT DISTINCT dataset FROM runs")
+        }
     finally:
         store.close()
+
+
+def _cle_jeu(nom: str) -> str:
+    """Nom de dossier tel que Windows et macOS le comparent : sans casse, sans point ni espace final."""
+    return nom.casefold().rstrip(". ")
 
 
 def _elaguer_export(chemin: Path, limite: str) -> int:

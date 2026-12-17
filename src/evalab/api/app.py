@@ -331,7 +331,7 @@ def create_app(cfg: Config) -> FastAPI:
         rid = run_id(ref)
         return case_rows(store, rid, cases_for_run(rid))
 
-    @app.get("/api/runs/{ref}/cases/{case_id}")
+    @app.get("/api/runs/{ref}/cases/{case_id:path}")
     def run_case(ref: str, case_id: str) -> dict[str, Any]:
         rid = run_id(ref)
         cases = cases_for_run(rid)

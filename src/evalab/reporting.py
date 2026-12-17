@@ -128,7 +128,7 @@ def case_rows(store: Store, run_id: str, cases: list[Case]) -> list[dict[str, An
             {
                 "case_id": case.id,
                 "suite": case.suite,
-                "question": case.question,
+                "question": case.question_notee,
                 "image": case.image,
                 "status": r["status"],
                 "response": r["response"] or r["error"] or "",

@@ -31,6 +31,11 @@ from evalab.core.texte import lire as lire_fichier_client
 if TYPE_CHECKING:
     from evalab.core.models import Case
 
+
+class TableVerrouillee(FauteUtilisateur, TimeoutError):
+    """Une autre commande tient le verrou de la table de pseudonymisation trop longtemps."""
+
+
 FICHIER_TABLE = "pseudonymes.json"
 FICHIER_NOMS = "noms.txt"
 
@@ -178,8 +183,9 @@ def verrou_table(table: Path, attente: float = 10.0) -> Iterator[None]:
                 verrou.unlink(missing_ok=True)
                 continue
             if time.monotonic() > fin:
-                raise TimeoutError(
-                    f"table de pseudonymisation verrouillée par un autre processus : {verrou}"
+                raise TableVerrouillee(
+                    f"table de pseudonymisation verrouillée par une autre commande evalab ({verrou.name}) : "
+                    "attends qu'elle finisse, puis relance"
                 ) from None
             time.sleep(0.02)
     try:
