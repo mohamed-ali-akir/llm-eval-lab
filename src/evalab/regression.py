@@ -73,6 +73,16 @@ class GateConfig:
     def from_raw(cls, raw: dict[str, Any]) -> "GateConfig":
         g = raw.get("gate", {})
         seuils = g.get("thresholds", {})
+        try:
+            return cls._depuis(g, seuils)
+        except (TypeError, ValueError) as e:
+            raise GateSetupError(
+                f"evalab.toml, section [gate] : valeur invalide ({e}). Nombres attendus, avec un point décimal "
+                "(max_p_value = 0.05, max_drop_points = 5, per_suite = 10)."
+            ) from e
+
+    @classmethod
+    def _depuis(cls, g: dict[str, Any], seuils: dict[str, Any]) -> "GateConfig":
         return cls(
             target=str(g.get("target", "ollama:qwen3.5:4b")),
             prompt=str(g.get("prompt", "assistant-v2")),

@@ -145,10 +145,10 @@ def print_decision(decision: GateDecision) -> None:
         typer.echo(f"  - {r}")
 
 
-def _afficher_puissance(gate: GateConfig, run: SuiteRun, chemin: Path) -> str | None:
+def _afficher_puissance(gate: GateConfig, run: SuiteRun, chemin: Path, relire: bool = True) -> str | None:
     """Puissance simulée de cette barrière (taux de la référence, ou de cette campagne sans référence)."""
     suites = {c.id: c.suite for c in run.cases}
-    notes = baseline_scores(load_baseline(chemin)) if chemin.exists() else run.scores
+    notes = baseline_scores(load_baseline(chemin)) if relire and chemin.exists() else run.scores
     p = puissance.simuler(
         puissance.taux_par_suite(notes, suites),
         Counter(suites.values()),
@@ -185,7 +185,11 @@ def register(app: typer.Typer) -> None:
         ids = [store.resolve_run(ref) for ref in (run_a, run_b)]
         runs = [store.run(rid) or {} for rid in ids]
         nom_jeu = runs[0].get("dataset")
-        dossier = resolve_dataset(cfg, dataset) if dataset else cfg.jeu_de_la_campagne(nom_jeu)
+        dossier = (
+            resolve_dataset(cfg, dataset)
+            if dataset
+            else cfg.jeu_de_la_campagne(nom_jeu, runs[0].get("dataset_hash"))
+        )
         cases = cfg.charger_jeu(dossier)
         suites = {c.id: c.suite for c in cases}
         notes = [run_scores(store, rid, cases) for rid in ids]
@@ -263,7 +267,7 @@ def register(app: typer.Typer) -> None:
                 f"Campagne {run.run_id} : {len(run.cases)} cas, {run.target_errors} erreurs de la cible, "
                 f"{run.judge_errors} erreurs du juge"
             )
-            alerte = _afficher_puissance(gate, run, chemin)
+            alerte = _afficher_puissance(gate, run, chemin, relire=not update_baseline)
             if update_baseline:
                 write_baseline(chemin, baseline_document(gate, run, cfg.dataset.name))
                 affiche = chemin.relative_to(cfg.root) if chemin.is_relative_to(cfg.root) else chemin
@@ -287,15 +291,17 @@ def register(app: typer.Typer) -> None:
             if cfg.dossier_mission is not None:
                 rapport = cfg.dossier_mission / "rapports" / rapport.name
             rapport.parent.mkdir(parents=True, exist_ok=True)
+            pseudo = cfg.pseudonymiseur()
+            contenu = rapport_avant_apres(
+                cmp,
+                decision,
+                libelle_ref,
+                f"{gate.target} + {gate.prompt}",
+                pseudo.texte(cfg.dataset.name) if pseudo else cfg.dataset.name,
+                alerte,
+            )
             rapport.write_text(
-                rapport_avant_apres(
-                    cmp,
-                    decision,
-                    libelle_ref,
-                    f"{gate.target} + {gate.prompt}",
-                    pseudo.texte(cfg.dataset.name) if (pseudo := cfg.pseudonymiseur()) else cfg.dataset.name,
-                    alerte,
-                ),
+                pseudo.livrable(contenu) if pseudo else contenu,
                 encoding="utf-8",
                 newline="\n",
             )

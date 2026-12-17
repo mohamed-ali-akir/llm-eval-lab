@@ -138,7 +138,8 @@ def _run_dataset_dir(cfg: Config, store: Store, run_id: str, dataset: str | None
     """Résout le dossier du jeu de données d'une campagne (option explicite, sinon nom enregistré, sinon config)."""
     if dataset:
         return _dataset_dir(cfg, dataset)
-    return cfg.jeu_de_la_campagne((store.run(run_id) or {}).get("dataset"))
+    run = store.run(run_id) or {}
+    return cfg.jeu_de_la_campagne(run.get("dataset"), run.get("dataset_hash"))
 
 
 @dataset_app.command("stats")
@@ -761,6 +762,8 @@ def audit_report(
         # En mission, le rapport reste dans l'espace du client, comme toutes ses données.
         out = cfg.dossier_mission / "rapports" / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
+    if pseudo is not None:
+        html_rapport = pseudo.livrable(html_rapport)
     out.write_text(html_rapport, encoding="utf-8", newline="\n")
     print(f"Rapport d'audit écrit : {out.as_posix()}")
 

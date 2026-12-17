@@ -25,11 +25,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from evalab.core.erreurs import FauteUtilisateur
+from evalab.core.texte import lire as lire_fichier_client
+
 if TYPE_CHECKING:
     from evalab.core.models import Case
 
 FICHIER_TABLE = "pseudonymes.json"
 FICHIER_NOMS = "noms.txt"
+
+
+class NomsIllisibles(FauteUtilisateur):
+    """La liste de noms du client ne se lit pas : rien ne doit partir sans elle."""
+
+
 FICHIER_CLE = ".cle-identifiants"  # clé des jetons d'identifiants, effacée avec la mission
 
 
@@ -80,6 +89,8 @@ class Detecteur:
     motif: re.Pattern[str]
     valide: Callable[[str], bool]
     cle: Callable[[str], str]  # forme normalisée : même valeur écrite autrement -> même jeton
+    # Forme normalisée d'une version précédente : si elle est déjà en table, elle garde son jeton.
+    cle_ancienne: Callable[[str], str] | None = None
     # Le motif peut avaler un mot qui suit (« … 189 ou ») : on essaie alors les débuts plus courts,
     # coupés aux séparateurs, et le reste redevient du texte ordinaire.
     raccourcir: bool = False
@@ -127,7 +138,8 @@ DETECTEURS = (
             rf"(?<![\w+])(?:\+|00)[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?(?:{SEP}?\d){{6,13}}(?!\d)"
         ),
         lambda _: True,
-        lambda v: "+" + _chiffres(v).removeprefix("00"),
+        lambda v: "+" + _chiffres(v.replace("(0)", "")).removeprefix("00"),  # « +44 (0)20 » = « +44 20 »
+        cle_ancienne=lambda v: "+" + _chiffres(v).removeprefix("00"),
     ),
 )
 
@@ -207,9 +219,15 @@ class Pseudonymiseur:
     @classmethod
     def de_mission(cls, dossier: Path) -> "Pseudonymiseur":
         fichier_noms = dossier / FICHIER_NOMS
-        # utf-8-sig : un fichier écrit par le Bloc-notes ou PowerShell 5 commence par un BOM, qui collerait au
-        # premier nom et l'empêcherait d'être reconnu.
-        noms = fichier_noms.read_text(encoding="utf-8-sig").splitlines() if fichier_noms.is_file() else []
+        # Bloc-notes, PowerShell 5 (UTF-16), « ANSI » : le BOM ne doit pas coller au premier nom.
+        noms: list[str] = []
+        if fichier_noms.is_file():
+            texte = lire_fichier_client(fichier_noms)
+            if texte is None:
+                raise NomsIllisibles(
+                    f"{fichier_noms} : encodage illisible. Enregistre la liste de noms en UTF-8 (un nom par ligne)."
+                )
+            noms = texte.splitlines()
         return cls(dossier / FICHIER_TABLE, noms, fichier_noms)
 
     def _jeton(self, nature: str, cle: str) -> str:
@@ -238,6 +256,15 @@ class Pseudonymiseur:
                 self._enregistre()
         return self._jetons[entree]
 
+    def _cle_nom(self, trouve: str) -> str:
+        """« N’Diaye », « n'diaye » et « Jean Dupont » (espace insécable) : une seule clé, donc un seul jeton.
+        Une clé brute déjà en table (version précédente) reste celle de son jeton."""
+        brute = trouve.casefold()
+        if f"NOM:{brute}" in self._jetons:
+            return brute
+        cle = "".join("'" if c in _APOSTROPHES else " " if c in _ESPACES or c.isspace() else c for c in brute)
+        return re.sub(" +", " ", cle)
+
     def _enregistre(self) -> None:
         ecrire_table(self._table, self._jetons)
         # Seul l'état de la table change : une liste de noms modifiée doit encore rendre l'instance périmée.
@@ -255,7 +282,13 @@ class Pseudonymiseur:
                 def remplace(m: re.Match[str], d: Detecteur = d) -> str:
                     valeur = m.group(0)
                     if d.valide(valeur):
-                        return self._jeton(d.nature, d.cle(valeur))
+                        cle = d.cle(valeur)
+                        if (
+                            d.cle_ancienne is not None
+                            and f"{d.nature}:{d.cle_ancienne(valeur)}" in self._jetons
+                        ):
+                            cle = d.cle_ancienne(valeur)
+                        return self._jeton(d.nature, cle)
                     if d.raccourcir:
                         coupes = [c.start() for c in re.finditer(SEP, valeur)]
                         for fin in reversed(coupes):
@@ -265,7 +298,7 @@ class Pseudonymiseur:
 
                 texte = d.motif.sub(remplace, texte)
             if self._noms is not None:
-                texte = self._noms.sub(lambda m: self._jeton("NOM", m.group(0).casefold()), texte)
+                texte = self._noms.sub(lambda m: self._jeton("NOM", self._cle_nom(m.group(0))), texte)
         return texte
 
     @property
@@ -292,6 +325,20 @@ class Pseudonymiseur:
                 cle.parent.mkdir(parents=True, exist_ok=True)
                 cle.write_bytes(secrets.token_bytes(32))
             return cle.read_bytes()
+
+    def livrable(self, texte: str) -> str:
+        """Dernier filtre d'un livrable (rapport HTML, Markdown) : les noms de noms.txt seulement, pour ne rien
+        abîmer du balisage. Un identifiant ou une suite enregistrés avant l'ajout d'un nom à la liste (et
+        gardés tels quels pour rester liés aux réponses en base) ne sortent ainsi jamais en clair."""
+        if self._noms is None:
+            return texte
+        noms = self._noms
+        morceaux = re.split(r"(<style.*?</style>|<[^>]*>)", unicodedata.normalize("NFC", texte), flags=re.S)
+        with self._verrou:
+            return "".join(
+                m if i % 2 else noms.sub(lambda t: self._jeton("NOM", self._cle_nom(t.group(0))), m)
+                for i, m in enumerate(morceaux)
+            )
 
     def texte(self, texte: str) -> str:
         """Comme l'appel, pour un texte non vide (type plus précis)."""

@@ -174,21 +174,30 @@ def create_app(cfg: Config) -> FastAPI:
     default_cases: list[Case] = cfg.charger_jeu(cfg.dataset)
     dataset_cache: dict[str, list[Case]] = {cfg.dataset.name: default_cases}
 
-    def cases_for_dataset(name: str | None) -> list[Case]:
+    def cases_for_dataset(name: str | None, empreinte: object = None) -> list[Case]:
         if not name or name == cfg.dataset.name:
             return default_cases
-        if name not in dataset_cache:
+        cle = f"{name}@{empreinte}" if isinstance(empreinte, str) else name
+        if cle not in dataset_cache:
             # Comme la CLI : un jeu enregistré mais introuvable est une erreur, jamais le jeu par défaut.
             try:
-                dataset_cache[name] = cfg.charger_jeu(cfg.jeu_de_campagne(name))
+                dataset_cache[cle] = cfg.charger_jeu(cfg.jeu_de_campagne(name, empreinte))
             except JeuIntrouvable as e:
                 raise HTTPException(404, str(e)) from e
-        return dataset_cache[name]
+        return dataset_cache[cle]
 
     def cases_for_run(rid: str) -> list[Case]:
         run_row = store.run(rid) or {}
         ds = run_row.get("dataset")
-        return cases_for_dataset(ds if isinstance(ds, str) else None)
+        return cases_for_dataset(ds if isinstance(ds, str) else None, run_row.get("dataset_hash"))
+
+    pseudo = cfg.pseudonymiseur()
+
+    def id_enregistre(case_id: str, cases: list[Case]) -> str:
+        """Identifiant tel qu'en base d'un identifiant reçu tel qu'affiché (noms du client masqués)."""
+        if pseudo is None or any(c.id == case_id for c in cases):
+            return case_id
+        return next((c.id for c in cases if pseudo.livrable(c.id) == case_id), case_id)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -205,6 +214,27 @@ def create_app(cfg: Config) -> FastAPI:
     except ValueError:
         limite_debit = RATE_LIMIT_DEFAUT
     rate_limiter = SlidingWindowRateLimiter(max_per_minute=limite_debit)
+
+    if pseudo is not None:
+
+        @app.middleware("http")
+        async def masquer_les_noms(
+            request: Request, call_next: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            # Dernier filtre, comme pour les rapports : un identifiant ou une suite enregistrés avant l'ajout
+            # d'un nom à noms.txt ne sortent jamais en clair du tableau de bord.
+            reponse = await call_next(request)
+            if not request.url.path.startswith("/api/") or "json" not in reponse.headers.get(
+                "content-type", ""
+            ):
+                return reponse
+            corps = b"".join([morceau async for morceau in reponse.body_iterator])  # type: ignore[attr-defined]
+            en_tetes = {k: v for k, v in reponse.headers.items() if k.lower() != "content-length"}
+            return Response(
+                pseudo.livrable(corps.decode("utf-8")).encode("utf-8"),
+                status_code=reponse.status_code,
+                headers=en_tetes,
+            )
 
     # Ordre LIFO Starlette (le dernier ajouté s'exécute en premier) :
     # en_tetes_securite/rate-limit -> TrustedHost -> BodySizeLimit -> exiger_jeton -> route.
@@ -288,7 +318,8 @@ def create_app(cfg: Config) -> FastAPI:
     @app.get("/api/runs/{ref}/cases/{case_id}")
     def run_case(ref: str, case_id: str) -> dict[str, Any]:
         rid = run_id(ref)
-        cas = {c.id: c for c in cases_for_run(rid)}.get(case_id)
+        cases = cases_for_run(rid)
+        cas = {c.id: c for c in cases}.get(id_enregistre(case_id, cases))
         if cas is None:
             raise HTTPException(404, f"cas inconnu : {case_id}")
         return case_detail(store, rid, cas)
@@ -333,6 +364,22 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/reviews", status_code=201)
     def add_review(review: ReviewIn) -> dict[str, str]:
+        if pseudo is not None:
+            # Le tableau de bord renvoie l'identifiant et la réponse tels qu'affichés (noms masqués).
+            lignes = store.query(
+                "SELECT DISTINCT case_id, response FROM results" + (" WHERE run_id=?" if review.run else ""),
+                (run_id(review.run),) if review.run else (),
+            )
+            exactes = [
+                r for r in lignes if (r["case_id"], r["response"]) == (review.case_id, review.response)
+            ]
+            if not exactes:
+                for r in lignes:
+                    if pseudo.livrable(r["case_id"]) == review.case_id and (
+                        pseudo.livrable(r["response"] or "") == review.response
+                    ):
+                        review.case_id, review.response = r["case_id"], r["response"]
+                        break
         jeux = {
             r["dataset"]
             for r in store.query(
@@ -354,8 +401,8 @@ def create_app(cfg: Config) -> FastAPI:
             raise HTTPException(404, f"cas inconnu dans le jeu {jeu} : {review.case_id}")
         if review.metric not in cas.metrics:
             raise HTTPException(422, f"la métrique {review.metric} ne s'applique pas à ce cas")
-        pseudo = cfg.pseudonymiseur()
-        masque = pseudo.texte if pseudo else (lambda t: t)
+        pseudo_relecture = cfg.pseudonymiseur()
+        masque = pseudo_relecture.texte if pseudo_relecture else (lambda t: t)
         store.save_review(
             review.case_id,
             review.response,

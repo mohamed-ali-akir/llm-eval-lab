@@ -37,7 +37,8 @@ def review(
     cfg = load_config()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    cases = cfg.charger_jeu(cfg.jeu_de_la_campagne((store.run(run_id) or {}).get("dataset")))
+    run = store.run(run_id) or {}
+    cases = cfg.charger_jeu(cfg.jeu_de_la_campagne(run.get("dataset"), run.get("dataset_hash")))
     reponses = {
         r["case_id"]: r["response"]
         for r in store.query(
@@ -136,7 +137,8 @@ def calibrate_cmd(
     cfg = load_config()
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
-    dossier = cfg.jeu_de_la_campagne((store.run(run_id) or {}).get("dataset"))
+    run = store.run(run_id) or {}
+    dossier = cfg.jeu_de_la_campagne(run.get("dataset"), run.get("dataset_hash"))
     cases = cfg.charger_jeu(dossier)
     exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
     exemples = human_examples(store, cases, fewshot, exclude, cfg.nom_de_jeu(dossier)) if fewshot else []

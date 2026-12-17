@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.models import Case, Expected, Metric
+from evalab.core.texte import lire as lire_fichier_client
 from evalab.dataset.store import dataset_hash
 
 COLONNES = (
@@ -87,17 +88,11 @@ def _completer(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def lire_texte(fichier: Path) -> str:
-    """UTF-8 (avec ou sans BOM), sinon Windows-1252 : un CSV enregistré par Excel en français. Jamais de
-    trace Python qui recopierait les octets du fichier client."""
-    brut = fichier.read_bytes()
-    try:
-        return brut.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        pass
-    try:
-        return brut.decode("cp1252")
-    except UnicodeDecodeError:
-        raise ImportInvalide("encodage illisible : enregistrer le fichier en UTF-8") from None
+    """Voir `evalab.core.texte` : UTF-8, UTF-16 avec BOM ou Windows-1252 (CSV d'Excel en français)."""
+    texte = lire_fichier_client(fichier)
+    if texte is None:
+        raise ImportInvalide("encodage illisible : enregistrer le fichier en UTF-8")
+    return texte
 
 
 UNE_COLONNE = "\x1f"  # séparateur absent des textes : la ligne entière est la seule colonne

@@ -22,6 +22,7 @@ from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE, ecrire_table, verrou_tabl
 from evalab.store.db import Store
 
 MARQUEUR = ".evalab-mission"
+CONSERVATION_MAX = 36500  # au-delà, la date limite sort du calendrier (OverflowError)
 CONSERVATION_DEFAUT = 90
 _NOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
@@ -105,8 +106,8 @@ def init_mission(
     langue: str = LANGUE_DEFAUT,
 ) -> Mission:
     _verifier_nom(nom)
-    if conservation_jours < 1:
-        raise MissionError("la durée de conservation doit être d'au moins 1 jour")
+    if not 1 <= conservation_jours <= CONSERVATION_MAX:
+        raise MissionError(f"la durée de conservation va de 1 à {CONSERVATION_MAX} jours")
     try:
         langue_ok = lire_langue(langue)
     except ValueError as e:
@@ -140,17 +141,30 @@ def charger_mission(nom: str, parent: Path | None = None) -> Mission:
         raise MissionError(f"mission introuvable : {dossier} (lancer « evalab mission init {nom} »)")
     if depot_git_englobant(dossier) is not None:
         raise MissionError(f"refus : la mission {dossier} se trouve dans un dépôt git")
-    conf = tomllib.loads((dossier / "mission.toml").read_text(encoding="utf-8"))
     try:
+        conf = tomllib.loads((dossier / "mission.toml").read_text(encoding="utf-8"))
         langue = lire_langue(conf.get("langue", LANGUE_DEFAUT))
-    except ValueError as e:
-        raise MissionError(f"mission.toml : {e}") from e
-    return Mission(nom, dossier, int(conf.get("conservation_jours", CONSERVATION_DEFAUT)), langue)
+        jours = int(conf.get("conservation_jours", CONSERVATION_DEFAUT))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, TypeError, ValueError) as e:
+        raise MissionError(
+            f"{dossier / 'mission.toml'} illisible ({e}). Corrige-le (en TOML, « true » s'écrit en minuscules) ; "
+            f"« evalab mission purge {nom} --yes » efface la mission même dans cet état."
+        ) from e
+    if not 1 <= jours <= CONSERVATION_MAX:
+        raise MissionError(f"mission.toml : conservation_jours = {jours} (de 1 à {CONSERVATION_MAX} jours)")
+    return Mission(nom, dossier, jours, langue)
 
 
 def purger_mission(nom: str, parent: Path | None = None) -> Path:
-    """Efface tout le dossier de la mission. Refuse un dossier sans marqueur."""
-    mission = charger_mission(nom, parent)
+    """Efface tout le dossier de la mission. Refuse un dossier sans marqueur ; un mission.toml illisible ne
+    l'empêche pas (l'effacement est un droit du client)."""
+    _verifier_nom(nom)
+    dossier = (parent or dossier_missions()).resolve() / nom
+    if not (dossier / MARQUEUR).is_file():
+        raise MissionError(f"mission introuvable : {dossier}")
+    if depot_git_englobant(dossier) is not None:
+        raise MissionError(f"refus : la mission {dossier} se trouve dans un dépôt git")
+    mission = Mission(nom, dossier, CONSERVATION_DEFAUT, LANGUE_DEFAUT)
     marqueur = mission.dossier / MARQUEUR
     conf = mission.dossier / "mission.toml"
     fichiers = sorted(

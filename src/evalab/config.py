@@ -79,27 +79,40 @@ class Config:
         pseudo = self.pseudonymiseur()
         return pseudo.texte(nom) if pseudo is not None else nom
 
-    def jeu_de_la_campagne(self, nom: object) -> Path:
+    def jeu_de_la_campagne(self, nom: object, empreinte: object = None) -> Path:
         """Comme `jeu_de_campagne`, pour la ligne de commande : un jeu introuvable arrête en code 2."""
         try:
-            return self.jeu_de_campagne(nom)
+            return self.jeu_de_campagne(nom, empreinte)
         except JeuIntrouvable as e:
             sys.stderr.write(f"ERREUR : {e}\n")
             raise SystemExit(2) from e
 
-    def jeu_de_campagne(self, nom: object) -> Path:
+    def jeu_de_campagne(self, nom: object, empreinte: object = None) -> Path:
         """Dossier du jeu enregistré par une campagne (voir `nom_de_jeu`) ; le jeu configuré si la campagne
-        n'en a pas enregistré. Un jeu enregistré mais introuvable est une erreur, jamais un autre jeu."""
+        n'en a pas enregistré. Un jeu enregistré mais introuvable est une erreur, jamais un autre jeu.
+
+        Deux jeux du même nom (un jeu du projet, un jeu importé ensuite dans la mission) : celui dont le contenu
+        a l'empreinte enregistrée par la campagne (`dataset_hash`) est le sien."""
         if not isinstance(nom, str) or not nom:
             return self.dataset
-        for candidat in (
-            self.dossier_jeux / nom,
-            self.dossier_jeux / self.nom_enregistre(nom),
-            self.root / "datasets" / nom,
-            Path(nom),
-        ):
-            if (candidat / "cases.jsonl").is_file():
-                return candidat
+        candidats = [
+            c
+            for c in (
+                self.dossier_jeux / nom,
+                self.dossier_jeux / self.nom_enregistre(nom),
+                self.root / "datasets" / nom,
+                Path(nom),
+            )
+            if (c / "cases.jsonl").is_file()
+        ]
+        if len(candidats) > 1 and isinstance(empreinte, str) and empreinte:
+            from evalab.dataset.store import dataset_hash
+
+            for candidat in candidats:
+                if dataset_hash(candidat) == empreinte:
+                    return candidat
+        if candidats:
+            return candidats[0]
         if nom == self.dataset.name:
             return self.dataset
         raise JeuIntrouvable(

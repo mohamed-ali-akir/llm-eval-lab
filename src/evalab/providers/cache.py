@@ -54,7 +54,20 @@ def _maintenant() -> str:
 
 
 def _lignes(cassette: Path) -> list[str]:
-    return [ligne for ligne in cassette.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+    """Entrées lisibles de la cassette. Une ligne tronquée (arrêt brutal, disque plein) est un enregistrement
+    perdu, pas une raison de bloquer les commandes de la mission : elle est retirée du fichier, pour qu'une
+    entrée ajoutée ensuite ne s'y colle pas."""
+    brutes = cassette.read_text(encoding="utf-8", errors="replace").splitlines()
+    lignes = []
+    for ligne in brutes:
+        try:
+            if isinstance(json.loads(ligne), dict):
+                lignes.append(ligne)
+        except json.JSONDecodeError:
+            continue
+    if len(lignes) != sum(1 for ligne in brutes if ligne.strip()):
+        _reecrit(cassette, lignes)
+    return lignes
 
 
 def _reecrit(cassette: Path, lignes: list[str]) -> None:
@@ -130,7 +143,7 @@ class CachedProvider:
         self._contenus: dict[str, dict[str, object]] = {}
         self._recles: dict[str, str] | None = None
         if cassette.exists():
-            for ligne in cassette.read_text(encoding="utf-8").splitlines():
+            for ligne in _lignes(cassette):
                 if ligne.strip():
                     e = json.loads(ligne)
                     key, version = e.pop("key"), e.pop("version", "")
