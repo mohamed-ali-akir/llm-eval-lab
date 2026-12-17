@@ -175,13 +175,16 @@ def create_app(cfg: Config) -> FastAPI:
     dataset_cache: dict[str, list[Case]] = {cfg.dataset.name: default_cases}
 
     def cases_for_dataset(name: str | None, empreinte: object = None) -> list[Case]:
-        if not name or name == cfg.dataset.name:
+        if not name:
             return default_cases
         cle = f"{name}@{empreinte}" if isinstance(empreinte, str) else name
         if cle not in dataset_cache:
             # Comme la CLI : un jeu enregistré mais introuvable est une erreur, jamais le jeu par défaut.
             try:
-                dataset_cache[cle] = cfg.charger_jeu(cfg.jeu_de_campagne(name, empreinte))
+                dossier = cfg.jeu_de_campagne(name, empreinte)
+                dataset_cache[cle] = (
+                    default_cases if dossier.resolve() == cfg.dataset.resolve() else cfg.charger_jeu(dossier)
+                )
             except JeuIntrouvable as e:
                 raise HTTPException(404, str(e)) from e
         return dataset_cache[cle]
@@ -436,7 +439,7 @@ def create_app(cfg: Config) -> FastAPI:
         )
         return [{**ligne, "report": json.loads(ligne["report"])} for ligne in lignes]
 
-    gate = GateConfig.from_raw(cfg.raw)
+    gate = GateConfig.from_raw(cfg.raw).pour_mission(cfg.pseudonymiseur())
 
     def _jeu_de_reference(nom: str) -> Path:
         """Jeu de la référence : celui de la mission (ou datasets/<nom>), sinon le jeu configuré."""
@@ -549,6 +552,20 @@ def create_app(cfg: Config) -> FastAPI:
                         "la campagne n'est pas notée par le juge de la référence : passe force=true pour comparer quand même.",
                     )
         cmp = compare(notes[0], notes[1], {c.id: c.suite for c in cases_compare})
+        if a == "reference" and cmp.missing and not force and runs_meta:
+            # Comme `evalab gate` (code 2) : une note absente d'un cas joué (erreur du juge) n'est ni une
+            # régression ni un progrès. Un cas non joué (campagne partielle) reste listé dans la décision.
+            joues = {
+                str(r["case_id"])
+                for r in store.query("SELECT case_id FROM results WHERE run_id=?", (runs_meta[0]["id"],))
+            }
+            sans_note = [k for k in cmp.missing if k[0] in joues]
+            if sans_note:
+                raise HTTPException(
+                    409,
+                    f"mesure incomplète : {len(sans_note)} note(s) absente(s) sur des cas joués (erreur du juge) ; "
+                    "relance la notation (evalab score), ou passe force=true pour comparer quand même.",
+                )
         decision = decide(cmp, gate.thresholds) if a == "reference" else None
         return {
             "a": etiquettes[0],

@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -33,7 +34,7 @@ from evalab.providers.http_client import charger_cibles
 from evalab.pseudo import Pseudonymiseur, pseudonymiser_cas
 from evalab.runner import PLAFOND_ATTEINT, QUOTA_EPUISE, Outcome, execute
 from evalab.scorer import Judge, load_rows, score_run
-from evalab.store.db import Store
+from evalab.store.db import Store, base_abimee
 
 
 class _Racine(TyperGroup):
@@ -45,6 +46,17 @@ class _Racine(TyperGroup):
             return super().invoke(ctx)
         except FauteUtilisateur as e:
             print(f"ERREUR : {str(e).rstrip('.')}.")
+            raise typer.Exit(2) from e
+        except sqlite3.DatabaseError as e:
+            if base_abimee(e):
+                # Arrêt brutal pendant une écriture : la base ne se lit plus. Une sauvegarde la remplace.
+                print(
+                    f"ERREUR : base SQLite illisible ({e}). Restaure une sauvegarde : « evalab restore <fichier> "
+                    "--force » (avec --mission <nom> pour celle d'une mission)."
+                )
+            else:
+                # Disque plein, base verrouillée… : la base est saine, une restauration perdrait des campagnes.
+                print(f"ERREUR : SQLite : {e}. Libère de la place ou ferme l'autre processus, puis relance.")
             raise typer.Exit(2) from e
 
 
@@ -221,7 +233,7 @@ def run(
     ] = None,
     suite: Suites = None,
     per_suite: Annotated[int | None, typer.Option(help="Au plus N cas par suite (tirage fixe).")] = None,
-    concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
+    concurrency: Annotated[int, typer.Option("--concurrency", "-c", min=1)] = 2,
     cache: Annotated[
         CacheMode, typer.Option(help="off (défaut : toujours rappeler la cible), auto, record ou replay.")
     ] = CacheMode.OFF,
@@ -449,7 +461,7 @@ def _campagne(
 @app.command()
 def resume(
     run_ref: Annotated[str, typer.Argument(help="Identifiant, préfixe ou « last ».")] = "last",
-    concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
+    concurrency: Annotated[int, typer.Option("--concurrency", "-c", min=1)] = 2,
     cache: Annotated[CacheMode, typer.Option(help="off (défaut), auto, record ou replay.")] = CacheMode.OFF,
     judge: Annotated[
         str | None,
@@ -676,7 +688,7 @@ def score(
         str | None, typer.Option("--dataset", "-d", help="Jeu de données (auto-détecté si omis).")
     ] = None,
     cache: Cache = CacheMode.AUTO,
-    concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 4,
+    concurrency: Annotated[int, typer.Option("--concurrency", "-c", min=1)] = 4,
     fewshot: Annotated[int, typer.Option(help="Montrer au juge N exemples relus par un humain.")] = 0,
     force: Annotated[bool, typer.Option(help="Noter même si le jeu de données a changé.")] = False,
     max_errors: Annotated[
@@ -959,7 +971,7 @@ def purge(
         # rapports de ces campagnes, valeurs de la table que plus rien ne cite.
         store.vacuum()
         store.close()
-        rapports, table = effacer_traces(cfg.dossier_mission, effacees)
+        rapports, table = effacer_traces(cfg.dossier_mission, effacees, relectures=reviews, avant=before)
         print(f"Mission : {rapports} rapport(s) effacé(s), table de correspondance élaguée ({table}).")
     elif vacuum:
         store.vacuum()

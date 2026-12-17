@@ -1,5 +1,6 @@
 """Commandes `evalab mission …` et activation de l'option globale `--mission`."""
 
+import sys
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -31,6 +32,13 @@ def activer(nom: str | None) -> None:
         print(f"ERREUR : {e}")
         raise typer.Exit(2) from e
     bilan = purger_echues(mission, datetime.now(UTC))
+    if bilan.base_illisible is not None:
+        # La commande continue (restore doit pouvoir la remplacer) ; ses campagnes échues partiront ensuite.
+        print(
+            f"ATTENTION : base de la mission illisible ({bilan.base_illisible}) : effacement des campagnes "
+            "échues reporté.",
+            file=sys.stderr,
+        )
     if bilan.campagnes or bilan.relectures or bilan.fichiers:
         print(
             f"Conservation ({mission.conservation_jours} j) : {bilan.campagnes} campagne(s), "

@@ -25,6 +25,10 @@ FAUTES: dict[str, list[str]] = {
     "show campagne inconnue": ["show", "20990101-000000-ffffff"],
     "traces campagne inconnue": ["traces", "20990101-000000-ffffff"],
     "compare campagne inconnue": ["compare", "20990101-000000-ffffff", "20990101-000000-eeeeee"],
+    "run concurrence nulle": ["run", "mock:echo", "-c", "0"],
+    "score concurrence nulle": ["score", "last", "--judge", "mock:juge", "-c", "0"],
+    "resume concurrence nulle": ["resume", "last", "-c", "0"],
+    "gate concurrence nulle": ["gate", "--target", "mock:echo", "--judge", "mock:juge", "-c", "0"],
     "import fichier absent": ["dataset", "import", "absent.jsonl", "--name", "x"],
     "import format inconnu": ["dataset", "import", "evalab.toml", "--name", "x"],
     "gate prompt absent": ["gate", "--target", "mock:echo", "--judge", "mock:juge", "--prompt", "absent"],
@@ -62,6 +66,8 @@ TOML_GATE_FAUTIFS = {
     "baisse en pourcentage": '[gate.thresholds]\nmax_drop_points = "5 %"',
     "suites critiques en texte": '[gate.thresholds]\ncritical_suites = "safety"',
     "métrique inconnue": "[gate.thresholds]\nmax_drop_points_by_metric = { pertinence = 3 }",
+    "seuil sous [gate]": '[gate]\ncritical_suites = ["safety"]',
+    "clé de seuil inconnue": "[gate.thresholds]\nmax_drop = 5",
 }
 
 

@@ -227,7 +227,7 @@ def register(app: typer.Typer) -> None:
         judge: Annotated[
             str | None, typer.Option("--judge", "-j", help="Juge (défaut : section gate de evalab.toml).")
         ] = None,
-        concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
+        concurrency: Annotated[int, typer.Option("--concurrency", "-c", min=1)] = 2,
         suite: Annotated[
             str | None,
             typer.Option(help="Jeu de questions de la mission (défaut : jeu configuré dans evalab.toml)."),
@@ -250,7 +250,11 @@ def register(app: typer.Typer) -> None:
         Contre-audit : après correction, le client rejoue la même suite sur son chatbot (`--target
         http:<nom> --suite <jeu> --reference <nom>`) et obtient la liste des cas qui basculent."""
         cfg = load_config()
-        gate = GateConfig.from_raw(cfg.raw).with_overrides(target, prompt, judge)
+        gate = (
+            GateConfig.from_raw(cfg.raw)
+            .with_overrides(target, prompt, judge)
+            .pour_mission(cfg.pseudonymiseur())
+        )
         if reference:
             gate = dataclasses.replace(gate, baseline=reference)
         store = Store(cfg.db)

@@ -4,12 +4,13 @@ La logique de comparaison et de décision est dans evalab.core.regression (pure)
 configuration, on lance la cible et le juge (à travers le cache), et on lit ou écrit la référence.
 """
 
+import dataclasses
 import json
 import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from evalab.config import Config
 from evalab.core.aggregate import final_scores, summarize
@@ -51,6 +52,14 @@ def _seuils_par_metrique(valeur: Any) -> dict[str, float]:
     return {k: float(v) / 100 for k, v in valeur.items()}
 
 
+if TYPE_CHECKING:
+    from evalab.pseudo import Pseudonymiseur
+
+
+CLES_GATE = frozenset({"target", "prompt", "judge", "per_suite", "seed", "baseline", "thresholds"})
+CLES_SEUILS = frozenset({"max_drop_points", "max_drop_points_by_metric", "max_p_value", "critical_suites"})
+
+
 class GateSetupError(FauteUtilisateur):
     """La barrière ne peut pas conclure (cassette ou référence absente, jeu de données changé) : code 2."""
 
@@ -73,6 +82,18 @@ class GateConfig:
     def from_raw(cls, raw: dict[str, Any]) -> "GateConfig":
         g = raw.get("gate", {})
         seuils = g.get("thresholds", {})
+        # Une clé mal placée (critical_suites sous [gate] au lieu de [gate.thresholds]) serait ignorée en
+        # silence : la suite critique ne serait plus protégée.
+        for section, valeurs, connues in (
+            ("[gate]", g, CLES_GATE),
+            ("[gate.thresholds]", seuils, CLES_SEUILS),
+        ):
+            inconnues = sorted(set(valeurs) - connues) if isinstance(valeurs, dict) else []
+            if inconnues:
+                raise GateSetupError(
+                    f"evalab.toml, section {section} : clé(s) inconnue(s) {', '.join(inconnues)} "
+                    f"(connues : {', '.join(sorted(connues))})."
+                )
         try:
             return cls._depuis(g, seuils)
         except (TypeError, ValueError) as e:
@@ -96,6 +117,18 @@ class GateConfig:
                 max_p_value=float(seuils.get("max_p_value", 0.05)),
                 critical_suites=_liste_de_noms(seuils.get("critical_suites", []), "critical_suites"),
             ),
+        )
+
+    def pour_mission(self, pseudo: "Pseudonymiseur | None") -> "GateConfig":
+        """En mission, les suites importées portent leurs noms pseudonymisés (« [NOM-1]-paiement ») : une suite
+        critique écrite en clair dans evalab.toml doit les protéger quand même."""
+        if pseudo is None or not self.thresholds.critical_suites:
+            return self
+        suites = frozenset(self.thresholds.critical_suites) | {
+            pseudo.texte(s) for s in self.thresholds.critical_suites
+        }
+        return dataclasses.replace(
+            self, thresholds=dataclasses.replace(self.thresholds, critical_suites=suites)
         )
 
     def with_overrides(
