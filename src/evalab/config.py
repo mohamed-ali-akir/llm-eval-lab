@@ -43,7 +43,12 @@ class Config:
         """Cas d'un jeu ; en mission, pseudonymisés comme les réponses (jeu du projet passé par -d compris)."""
         cases = dataset_store.load(dossier)
         pseudo = self.pseudonymiseur()
-        return pseudonymiser_cas(cases, pseudo, identifiants=False) if pseudo is not None else cases
+        if pseudo is None:
+            return cases
+        # Un jeu importé dans la mission a ses identifiants pseudonymisés une fois pour toutes (ils ne bougent
+        # plus quand noms.txt grandit) ; un jeu lu ailleurs (-d hors mission) ne l'a jamais été.
+        importe = dossier.resolve().parent == self.dossier_jeux.resolve()
+        return pseudonymiser_cas(cases, pseudo, identifiants=not importe)
 
     @property
     def cibles_http(self) -> Path:

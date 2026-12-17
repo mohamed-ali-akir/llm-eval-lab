@@ -370,7 +370,13 @@ def _campagne(
         dataset_hash=dataset_store.dataset_hash(dossier_jeu),
         judge=None,
         git_sha=_git_sha(cfg),
-        config={**config, "cache": cache, "max_tokens": max_tokens, "version_cible": provider.version},
+        config={
+            **config,
+            "cache": cache,
+            "max_tokens": max_tokens,
+            "version_cible": provider.version,
+            "juge_demande": judge,
+        },
     )
     print(f"Campagne {run_id} : {len(cases)} cas sur {target} avec le prompt {prompt} ({system.version})")
 
@@ -460,7 +466,10 @@ def resume(
     # épuisé : code 3) ; ses notes gardent le même identifiant que celles d'avant l'arrêt.
     juge_campagne = str(run_row.get("judge") or "")
     fewshot = exemples_du_juge(juge_campagne) if not judge else 0
-    judge = judge or spec_du_juge(juge_campagne) or None
+    # Arrêtée pendant la phase de la cible (quota, --max-cost), la campagne n'a pas encore de juge en base :
+    # celui demandé au lancement finit la même mesure.
+    juge_demande = json.loads(run_row.get("config") or "{}").get("juge_demande")
+    judge = judge or spec_du_juge(juge_campagne) or juge_demande or None
     _juge_exige_en_mission(cfg, judge)
     dossier_jeu = _run_dataset_dir(cfg, store, run_id)
     _check_dataset(cfg, store, run_id, force, dossier_jeu)
@@ -681,6 +690,10 @@ def audit_report(
     force: Annotated[
         bool, typer.Option("--force", help="Écrire le rapport même si le jeu a changé depuis la campagne.")
     ] = False,
+    partiel: Annotated[
+        bool,
+        typer.Option("--partiel", help="Écrire le rapport d'une campagne inachevée (il le signale en tête)."),
+    ] = False,
 ) -> None:
     """Rapport d'audit livrable : un fichier HTML autonome, imprimable en PDF."""
     from evalab import etalonnage
@@ -694,6 +707,13 @@ def audit_report(
     # Le livrable cite les questions du jeu : réimporté depuis (mêmes identifiants, autres questions), il
     # citerait des questions jamais posées à cette campagne.
     _check_dataset(cfg, store, run_id, force, dossier)
+    statut = (store.run(run_id) or {}).get("status")
+    if statut != "done" and not partiel:
+        print(
+            f"ERREUR : la campagne {run_id} est inachevée ({statut}) : des questions n'ont pas été posées ou "
+            f"notées. Finis-la (evalab resume {run_id}) ou passe --partiel pour un rapport qui le signale."
+        )
+        raise typer.Exit(2)
     pseudo = cfg.pseudonymiseur()
     html_rapport = rapport_audit(
         store,

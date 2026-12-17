@@ -15,6 +15,7 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -187,7 +188,7 @@ class Pseudonymiseur:
             self._jetons = json.loads(table.read_text(encoding="utf-8"))
         propres = sorted({n.strip() for n in (noms or []) if len(n.strip()) >= 2}, key=len, reverse=True)
         self._noms = (
-            re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in propres) + r")(?!\w)", re.IGNORECASE)
+            re.compile(r"(?<!\w)(?:" + "|".join(motif_nom(n) for n in propres) + r")(?!\w)", re.IGNORECASE)
             if propres
             else None
         )
@@ -241,6 +242,9 @@ class Pseudonymiseur:
     def __call__(self, texte: str | None) -> str | None:
         if not texte:
             return texte
+        # Un texte généré peut être décomposé (« e » + accent combinant) : sous sa forme composée, il se
+        # compare aux noms de la liste et aux motifs.
+        texte = unicodedata.normalize("NFC", texte)
         with self._verrou:
             for d in DETECTEURS:
 
@@ -308,6 +312,24 @@ def pseudonymiser_cas(cases: "list[Case]", pseudo: Pseudonymiseur, identifiants:
 
 _instances: dict[Path, Pseudonymiseur] = {}
 _verrou_instances = threading.Lock()
+
+
+_APOSTROPHES = "'\u2019\u02bc\u2018`\u00b4"
+_ESPACES = " \u00a0\u202f\u2009\t"
+
+
+def motif_nom(nom: str) -> str:
+    """Motif d'un nom de noms.txt tolérant les écritures d'un texte généré : apostrophe typographique
+    (« N’Diaye »), espace insécable ou fine (« Jean Dupont »), espaces multiples ; casse ignorée."""
+    morceaux = []
+    for car in unicodedata.normalize("NFC", nom):
+        if car in _APOSTROPHES:
+            morceaux.append("[" + re.escape(_APOSTROPHES) + "]")
+        elif car in _ESPACES:
+            morceaux.append(r"[\s\u00a0\u202f\u2009]+")
+        else:
+            morceaux.append(re.escape(car))
+    return "".join(morceaux)
 
 
 def pour_mission(dossier: Path) -> Pseudonymiseur:

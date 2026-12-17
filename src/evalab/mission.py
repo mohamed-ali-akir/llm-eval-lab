@@ -154,13 +154,29 @@ def purger_mission(nom: str, parent: Path | None = None) -> Path:
     return mission.dossier
 
 
+MARQUE_NOMS_ECHUS = "noms.txt.echu"
+
+
+def noms_echus(mission: Mission) -> str | None:
+    """Date d'effacement de noms.txt si la liste a été purgée et pas redéposée, sinon None."""
+    marque = mission.dossier / MARQUE_NOMS_ECHUS
+    if marque.is_file() and not (mission.dossier / FICHIER_NOMS).is_file():
+        return marque.read_text(encoding="utf-8").strip()
+    return None
+
+
 def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     """Efface campagnes, relectures et fichiers plus anciens que la durée de conservation."""
     limite = maintenant - timedelta(days=mission.conservation_jours)
     campagnes = relectures = 0
+    purgees: list[str] = []
     if mission.db.exists():
         store = Store(mission.db)
         try:
+            purgees = [
+                str(r["id"])
+                for r in store.query("SELECT id FROM runs WHERE created_at < ?", (limite.isoformat(),))
+            ]
             campagnes = store.purge_before(limite.isoformat())
             relectures = store.purge_reviews(limite.isoformat())
             if campagnes or relectures:
@@ -168,10 +184,17 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
         finally:
             store.close()
     fichiers = 0
-    # Noms du client : données personnelles en clair, même durée de conservation.
+    # Noms du client : données personnelles en clair, même durée de conservation. Effacée, la liste laisse
+    # une marque : la mission refuse ensuite de tourner sans elle (les noms partiraient en clair).
     noms = mission.dossier / FICHIER_NOMS
+    marque = mission.dossier / MARQUE_NOMS_ECHUS
+    if marque.is_file() and noms.is_file():
+        # Liste redéposée (une copie garde l'ancienne date) : elle repart de son dépôt.
+        os.utime(noms)
+        marque.unlink()
     if noms.is_file() and noms.stat().st_mtime < limite.timestamp():
         noms.unlink()
+        marque.write_text(maintenant.date().isoformat() + "\n", encoding="utf-8")
         fichiers += 1
     # La table de correspondance n'est pas effacée en bloc à sa date : une campagne conservée peut encore
     # porter ses jetons, et un nouveau jeton reprendrait leur rang (deux personnes, un seul jeton). Échue, elle
@@ -192,6 +215,14 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
             elif f.is_file() and sous == mission.exports and f.suffix == ".jsonl":
                 # Relectures exportées : chacune a sa date ; une relecture échue ne doit pas pouvoir revenir.
                 fichiers += _elaguer_export(f, limite.isoformat())
+    # Un rapport récent d'une campagne échue porte ses réponses (et retient ses jetons dans la table) : il part
+    # avec la campagne, quelle que soit sa date.
+    for rapport in sorted(mission.dossier.joinpath("rapports").glob("*")) if purgees else []:
+        if rapport.is_file() and any(
+            rid in rapport.read_text(encoding="utf-8", errors="replace") for rid in purgees
+        ):
+            rapport.unlink()
+            fichiers += 1
     # Une sauvegarde récente peut contenir des campagnes échues : elles y sont effacées aussi.
     for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
         if sauvegarde.is_file():

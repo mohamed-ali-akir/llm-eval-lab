@@ -107,6 +107,13 @@ class TextesRapport:
     juge_absent: str
 
 
+CAMPAGNE_INACHEVEE: dict[Langue, str] = {
+    "fr": "Campagne inachevée : {notes} cas notés sur les {total} du jeu. Les autres n'ont pas été posés ou "
+    "notés ; les taux ne portent que sur les cas notés.",
+    "en": "Incomplete campaign: {notes} of the {total} cases in the set were scored. The others were not asked "
+    "or not scored; rates cover scored cases only.",
+}
+
 RAPPORT: dict[Langue, TextesRapport] = {
     "fr": TextesRapport(
         NOMS,
@@ -469,6 +476,11 @@ def rapport_audit(
         parties.append(f'<p class="indicatif">{tx.avertissement_famille.format(famille=_e(famille))}</p>')
     if indicatifs:
         parties.append(f'<p class="indicatif">{tx.avertissement_indicatif.format(seuil=SEUIL_INDICATIF)}</p>')
+    notes = len({r.case_id for r in load_rows(store, run_id, cases)})
+    if run.get("status") != "done" or notes < len(cases):
+        parties.append(
+            f'<p class="indicatif">{CAMPAGNE_INACHEVEE[langue].format(notes=notes, total=len(cases))}</p>'
+        )
     parties += [
         "</section>",
         f'<section id="perimetre"><h2>{tx.perimetre}</h2>',

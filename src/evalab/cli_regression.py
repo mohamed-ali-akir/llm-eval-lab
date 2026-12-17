@@ -251,10 +251,14 @@ def register(app: typer.Typer) -> None:
         except GateSetupError as e:
             typer.echo(f"ERREUR : {e}", err=True)
             raise typer.Exit(2) from e
-        chemin = baseline_path(cfg, gate.baseline)
         typer.echo(f"Suite de régression : {gate.target} + {gate.prompt}, juge {gate.judge}, cache {cache}")
         try:
-            run = run_suite(cfg, store, gate, cache, concurrency)
+            chemin = baseline_path(cfg, gate.baseline)
+            try:
+                run = run_suite(cfg, store, gate, cache, concurrency)
+            except (FileNotFoundError, ValueError) as e:
+                # Prompt absent, cible inconnue : une faute de configuration, pas une régression (code 1).
+                raise GateSetupError(str(e)) from e
             typer.echo(
                 f"Campagne {run.run_id} : {len(run.cases)} cas, {run.target_errors} erreurs de la cible, "
                 f"{run.judge_errors} erreurs du juge"

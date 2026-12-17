@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -95,10 +96,17 @@ def lire_texte(fichier: Path) -> str:
         raise ImportInvalide("encodage illisible : enregistrer le fichier en UTF-8") from None
 
 
+UNE_COLONNE = "\x1f"  # séparateur absent des textes : la ligne entière est la seule colonne
+
+
 def separateur(texte: str) -> str:
-    """Virgule, point-virgule (Excel en français) ou tabulation, d'après la ligne d'en-tête."""
-    entete = texte.split("\n", 1)[0]
-    return max((",", ";", "\t"), key=entete.count) if entete else ","
+    """Virgule, point-virgule (Excel en français) ou tabulation, d'après la ligne d'en-tête (hors guillemets).
+    Un en-tête sans aucun séparateur n'a qu'une colonne : ses lignes ne sont jamais découpées (Excel en
+    français n'entoure pas de guillemets une question qui contient une virgule)."""
+    entete = re.sub(r'"[^"]*"', "", texte.split("\n", 1)[0])
+    comptes = {s: entete.count(s) for s in (",", ";", "\t")}
+    meilleur = max(comptes, key=lambda s: comptes[s])
+    return meilleur if comptes[meilleur] else UNE_COLONNE
 
 
 def parse_cases(fichier: Path, nom: str) -> list[Case]:

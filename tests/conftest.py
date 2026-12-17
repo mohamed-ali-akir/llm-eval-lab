@@ -1,8 +1,13 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from evalab.cli import app
+from evalab.config import activer_mission
 from evalab.core.models import Case, Expected, Metric
+from evalab.providers import testing
 from evalab.store.db import Store
 
 
@@ -41,3 +46,31 @@ def cases() -> list[Case]:
             metrics=[Metric.ACCURACY],
         ),
     ]
+
+
+@pytest.fixture
+def sans_mission() -> Iterator[None]:
+    yield
+    activer_mission(None)
+
+
+@pytest.fixture
+def projet_acme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sans_mission: None) -> Path:
+    """Projet minimal et mission « acme » (tests des éclaireurs) ; la mission est désactivée après."""
+    from aide_mission import TOML
+
+    racine = tmp_path / "projet"
+    (racine / "datasets" / "v1").mkdir(parents=True)
+    (racine / "datasets" / "v1" / "cases.jsonl").write_text(
+        '{"id":"v1-1","suite":"factual","question":"Q ?","expected":"answer","metrics":["accuracy"],"reference":"R"}\n',
+        encoding="utf-8",
+    )
+    (racine / "prompts").mkdir()
+    (racine / "prompts" / "assistant-v1.md").write_text("Réponds brièvement.", encoding="utf-8")
+    (racine / "evalab.toml").write_text(TOML, encoding="utf-8")
+    monkeypatch.chdir(racine)
+    monkeypatch.setenv("EVALAB_MISSIONS", str(tmp_path / "missions"))
+    monkeypatch.delenv("EVALAB_API_TOKEN", raising=False)
+    monkeypatch.setitem(testing.COMPORTEMENTS, "juge", lambda r: '{"raisonnement": "ok", "accuracy": 1}')
+    assert CliRunner().invoke(app, ["mission", "init", "acme"]).exit_code == 0
+    return racine
