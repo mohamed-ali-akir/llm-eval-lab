@@ -144,7 +144,7 @@ def test_rapport_refuse_une_campagne_inachevee(jeu_de_cinq: Path, monkeypatch: p
     code, sortie = _invoque("audit-report", "last", "--out", "r.html", "--partiel")
     assert code == 0, sortie
     html = (jeu_de_cinq.parents[2] / "r.html").read_text(encoding="utf-8")
-    assert "Campagne inachevée" in html and "sur les 5 du jeu" in html
+    assert "Campagne inachevée : 0 cas notés" in html
 
 
 @pytest.mark.parametrize(

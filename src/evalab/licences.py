@@ -7,6 +7,8 @@ import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from evalab.core.erreurs import FauteUtilisateur
+
 # Modèles dont la licence connue interdit l'usage commercial : motif sur le nom canonique -> raison.
 # Le motif couvre les écritures Ollama (`qwen2.5:3b`, `qwen2.5:3b-instruct-q4`) et Hugging Face
 # (`Qwen/Qwen2.5-3B-Instruct`, `qwen2.5-3b-instruct-gguf`).
@@ -15,7 +17,7 @@ NON_COMMERCIAUX = {
 }
 
 
-class RefusMission(ValueError):
+class RefusMission(FauteUtilisateur, ValueError):
     """Action refusée dans une mission client, avec la raison (la CLI l'affiche et sort en code 2)."""
 
 

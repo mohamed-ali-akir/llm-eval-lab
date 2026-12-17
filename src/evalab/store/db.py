@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from evalab.core.erreurs import CampagneIntrouvable
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY, created_at TEXT NOT NULL, label TEXT NOT NULL,
@@ -590,7 +592,7 @@ class Store:
         else:
             rows = self.query("SELECT id FROM runs WHERE id LIKE ? ORDER BY created_at DESC", (ref + "%",))
         if not rows:
-            raise KeyError(f"campagne introuvable : {ref}")
+            raise CampagneIntrouvable(f"campagne introuvable : {ref}")
         if len(rows) > 1 and ref != "last":
             raise KeyError(f"préfixe ambigu : {ref}")
         return str(rows[0]["id"])

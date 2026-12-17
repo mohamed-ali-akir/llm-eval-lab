@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.models import Case, Expected, Metric
 from evalab.dataset.store import dataset_hash
 
@@ -36,7 +37,7 @@ METRIQUES_PAR_DEFAUT: dict[Expected, list[Metric]] = {
 }
 
 
-class ImportInvalide(ValueError):
+class ImportInvalide(FauteUtilisateur, ValueError):
     """Fichier ou ligne invalide : le message commence par « ligne N » quand une ligne est en cause."""
 
 

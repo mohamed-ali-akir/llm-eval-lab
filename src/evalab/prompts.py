@@ -4,6 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from evalab.core.erreurs import PromptIntrouvable
 from evalab.core.models import Case
 
 
@@ -21,7 +22,7 @@ def load_prompt(dossier: Path, prompt_id: str) -> SystemPrompt:
     chemin = dossier / f"{prompt_id}.md"
     if not chemin.exists():
         dispo = sorted(p.stem for p in dossier.glob("*.md"))
-        raise FileNotFoundError(f"prompt « {prompt_id} » introuvable ; disponibles : {dispo}")
+        raise PromptIntrouvable(f"prompt « {prompt_id} » introuvable ; disponibles : {dispo}")
     return SystemPrompt(prompt_id, chemin.read_text(encoding="utf-8").strip())
 
 

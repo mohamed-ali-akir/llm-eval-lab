@@ -6,13 +6,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case
 from evalab.dataset import store as dataset_store
 from evalab.pseudo import Pseudonymiseur, pour_mission, pseudonymiser_cas
 
 
-class JeuIntrouvable(ValueError):
+class JeuIntrouvable(FauteUtilisateur, ValueError):
     """Le jeu enregistré par une campagne n'existe plus : relire un autre jeu donnerait un rapport faux."""
 
 
@@ -48,7 +49,7 @@ class Config:
         # Un jeu importé dans la mission a ses identifiants pseudonymisés une fois pour toutes (ils ne bougent
         # plus quand noms.txt grandit) ; un jeu lu ailleurs (-d hors mission) ne l'a jamais été.
         importe = dossier.resolve().parent == self.dossier_jeux.resolve()
-        return pseudonymiser_cas(cases, pseudo, identifiants=not importe)
+        return pseudonymiser_cas(cases, pseudo, identifiants="fige" if importe else "jeton")
 
     @property
     def cibles_http(self) -> Path:

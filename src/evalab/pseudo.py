@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from evalab.core.models import Case
@@ -270,6 +270,11 @@ class Pseudonymiseur:
         instance les a lues : sa copie en mémoire ne doit plus servir."""
         return self._etat_fichiers() != self._lu
 
+    def identifiant(self, valeur: str) -> str:
+        """Jeton stable d'un identifiant de cas (« [ID-n] ») : il ne dépend que de l'identifiant d'origine."""
+        with self._verrou:
+            return self._jeton("ID", valeur)
+
     def texte(self, texte: str) -> str:
         """Comme l'appel, pour un texte non vide (type plus précis)."""
         resultat = self(texte)
@@ -277,26 +282,35 @@ class Pseudonymiseur:
         return resultat
 
 
-def pseudonymiser_cas(cases: "list[Case]", pseudo: Pseudonymiseur, identifiants: bool = True) -> "list[Case]":
+Identifiants = Literal["texte", "fige", "jeton"]
+
+
+def pseudonymiser_cas(
+    cases: "list[Case]", pseudo: Pseudonymiseur, identifiants: Identifiants = "texte"
+) -> "list[Case]":
     """Tout le texte d'un cas passe par la pseudonymisation : la réponse du chatbot l'est aussi, la référence
     doit donc porter les mêmes jetons, et rien du cas n'arrive en clair dans la base (justification d'un
     contrôle exact). Sans effet sur un cas déjà pseudonymisé (jeu importé en mission).
 
-    `identifiants=False` (lecture d'un jeu) : identifiant, suite et étiquettes restent tels qu'enregistrés,
-    pseudonymisés une fois pour toutes à l'import. Un nom ajouté à noms.txt plus tard ne doit pas les
-    changer, sinon les cas ne correspondent plus aux réponses en base (rapport à 0 cas)."""
+    L'identifiant relie un cas à ses réponses en base : il ne doit pas bouger quand noms.txt grandit.
+    - `texte` (import) : pseudonymisé une fois pour toutes, puis écrit dans le jeu de la mission ;
+    - `fige` (lecture d'un jeu importé) : tel qu'enregistré ;
+    - `jeton` (lecture d'un jeu hors mission) : remplacé par un jeton `[ID-n]` de la table, stable quelle que
+      soit la liste de noms, et sans rien de l'identifiant d'origine en base."""
+
+    def cles(c: "Case") -> dict[str, object]:
+        if identifiants == "fige":
+            return {}
+        return {
+            "id": pseudo.identifiant(c.id) if identifiants == "jeton" else pseudo.texte(c.id),
+            "suite": pseudo.texte(c.suite),
+            "tags": [pseudo.texte(t) for t in c.tags],
+        }
+
     return [
         c.model_copy(
             update={
-                **(
-                    {
-                        "id": pseudo.texte(c.id),
-                        "suite": pseudo.texte(c.suite),
-                        "tags": [pseudo.texte(t) for t in c.tags],
-                    }
-                    if identifiants
-                    else {}
-                ),
+                **cles(c),
                 "question": pseudo(c.question),
                 "aliases": [pseudo.texte(a) for a in c.aliases],
                 "reference": pseudo(c.reference),
