@@ -234,7 +234,11 @@ class Store:
         self._write_lock = threading.Lock()
         self._toutes: list[sqlite3.Connection] = []  # pour tout fermer, fils de travail compris
         self._toutes_lock = threading.Lock()
-        self._migrate()
+        try:
+            self._migrate()
+        except sqlite3.DatabaseError:
+            self.close()  # base illisible : ne pas garder le fichier ouvert (Windows le verrouillerait)
+            raise
 
     def _migrate(self) -> None:
         with self._write_lock:
@@ -254,13 +258,13 @@ class Store:
             # check_same_thread=False : chaque connexion ne sert qu'à son fil, mais close() doit pouvoir
             # fermer celles des fils de travail terminés (sinon le fichier reste verrouillé sous Windows).
             c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+            with self._toutes_lock:
+                self._toutes.append(c)  # tout de suite : un PRAGMA qui échoue (base illisible) la ferme aussi
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA foreign_keys = ON")
             c.execute("PRAGMA secure_delete = ON")  # une ligne effacée est écrasée, pas seulement délistée
             c.execute("PRAGMA journal_mode = WAL")
             self._local.conn = c
-            with self._toutes_lock:
-                self._toutes.append(c)
         return c
 
     def close(self) -> None:
@@ -306,6 +310,10 @@ class Store:
                         f"{dest.name} contient déjà des données ({detail}) (ajoute --force)"
                     )
             dest.parent.mkdir(parents=True, exist_ok=True)
+            if force:
+                # La base remplacée peut être illisible (c'est souvent pourquoi on restaure) : on repart à neuf.
+                for f in (dest, dest.with_name(dest.name + "-wal"), dest.with_name(dest.name + "-shm")):
+                    f.unlink(missing_ok=True)
             cible = sqlite3.connect(dest)
             try:
                 src.backup(cible)

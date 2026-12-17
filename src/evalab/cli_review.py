@@ -146,7 +146,7 @@ def calibrate_cmd(
     perturb: Annotated[int, typer.Option(help="Cas par test de biais (0 = aucun).")] = 10,
     fewshot: Annotated[int, typer.Option(help="Exemples relus par un humain montrés au juge.")] = 0,
     cache: Annotated[CacheMode, typer.Option(help="auto, record, replay ou off.")] = CacheMode.AUTO,
-    concurrency: Annotated[int, typer.Option("--concurrency", "-c")] = 2,
+    concurrency: Annotated[int, typer.Option("--concurrency", "-c", min=1)] = 2,
 ) -> None:
     """Mesure la fiabilité d'un ou plusieurs juges avant de leur faire confiance."""
     if not judge:

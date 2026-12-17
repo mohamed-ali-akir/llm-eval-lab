@@ -13,6 +13,10 @@ from evalab.dataset import store as dataset_store
 from evalab.pseudo import Pseudonymiseur, pour_mission, pseudonymiser_cas
 
 
+class JeuAbsent(FauteUtilisateur, FileNotFoundError):
+    """`-d <nom>` ne désigne aucun jeu (ni dans la mission, ni dans datasets/, ni un chemin)."""
+
+
 class JeuIntrouvable(FauteUtilisateur, ValueError):
     """Le jeu enregistré par une campagne n'existe plus : relire un autre jeu donnerait un rapport faux."""
 
@@ -201,6 +205,4 @@ def resolve_dataset(cfg: Config, dataset: str | None) -> Path:
         chemin = (cfg.root / chemin).resolve()
     if (chemin / "cases.jsonl").is_file():
         return chemin
-    raise FileNotFoundError(
-        f"jeu de données introuvable : « {dataset} » (ni dans {candidats[0]}, ni dans {chemin})"
-    )
+    raise JeuAbsent(f"jeu de données introuvable : « {dataset} » (ni dans {candidats[0]}, ni dans {chemin})")

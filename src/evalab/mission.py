@@ -163,8 +163,7 @@ def purger_mission(nom: str, parent: Path | None = None) -> Path:
     dossier = (parent or dossier_missions()).resolve() / nom
     if not (dossier / MARQUEUR).is_file():
         raise MissionError(f"mission introuvable : {dossier}")
-    if depot_git_englobant(dossier) is not None:
-        raise MissionError(f"refus : la mission {dossier} se trouve dans un dépôt git")
+    # Un dépôt git apparu au-dessus des missions : c'est justement le cas où les données doivent partir.
     mission = Mission(nom, dossier, CONSERVATION_DEFAUT, LANGUE_DEFAUT)
     marqueur = mission.dossier / MARQUEUR
     conf = mission.dossier / "mission.toml"
@@ -268,10 +267,30 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     return BilanPurge(campagnes, relectures, fichiers)
 
 
-def effacer_traces(dossier: Path, run_ids: list[str]) -> tuple[int, int]:
-    """Après l'effacement de campagnes (purge --run, --before) : leurs rapports, puis les valeurs de la table
-    que plus aucune donnée de la mission ne cite. Rend (rapports effacés, 1 si la table a changé)."""
+def effacer_traces(
+    dossier: Path, run_ids: list[str], relectures: bool = False, avant: str | None = None
+) -> tuple[int, int]:
+    """Après l'effacement de campagnes (purge --run, --before) ou de relectures (--reviews) : ces campagnes
+    dans les sauvegardes, leurs rapports, les relectures exportées, puis les valeurs de la table que plus
+    aucune donnée de la mission ne cite. Rend (rapports effacés, 1 si la table a changé)."""
     mission = Mission(dossier.name, dossier, CONSERVATION_DEFAUT, LANGUE_DEFAUT)
+    for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
+        if sauvegarde.is_file():
+            copie = Store(sauvegarde)
+            try:
+                for rid in run_ids:
+                    copie.purge_run(rid)
+                if relectures:
+                    copie.purge_reviews(avant)
+                copie.vacuum()
+            finally:
+                copie.close()
+    if relectures:
+        for export in sorted(mission.exports.glob("*.jsonl")) if mission.exports.is_dir() else []:
+            if avant:
+                _elaguer_export(export, avant)
+            else:
+                export.unlink()
     rapports = 0
     for rapport in sorted(mission.rapports.glob("*")) if run_ids and mission.rapports.is_dir() else []:
         if rapport.is_file() and any(

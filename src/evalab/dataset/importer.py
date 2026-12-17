@@ -135,6 +135,9 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
                 doc = json.loads(brute)
                 if not isinstance(doc, dict):
                     raise ValueError("un objet JSON est attendu")
+                inconnus = set(doc) - set(Case.model_fields)
+                if inconnus:
+                    raise ValueError(f"champs inconnus : {', '.join(sorted(inconnus))}")
                 doc.setdefault("suite", SUITE_PAR_DEFAUT)
                 doc.setdefault("expected", Expected.ANSWER.value)
                 doc.setdefault("id", f"{nom}-{index:03d}")
