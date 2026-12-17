@@ -16,7 +16,7 @@ from evalab.config import activer_mission, load_config
 from evalab.pseudo import Pseudonymiseur
 from evalab.store.db import Store
 
-RACINE = Path("C:/Users/aliak/Documents/Side Projects/llm-eval-lab")
+RACINE = Path(__file__).resolve().parents[1]
 
 
 def test_pseudo_nom_dans_crochets_reste_en_clair(tmp_path: Path) -> None:
