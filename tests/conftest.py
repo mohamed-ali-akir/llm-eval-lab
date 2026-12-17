@@ -4,11 +4,21 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+import evalab
 from evalab.cli import app
 from evalab.config import activer_mission
 from evalab.core.models import Case, Expected, Metric
 from evalab.providers import testing
 from evalab.store.db import Store
+
+# Les tests jugent le code de leur propre dépôt : depuis un worktree, une installation éditable ou un
+# PYTHONPATH mal converti pointe en silence vers un autre exemplaire (tests verts sur le mauvais code).
+_DEPOT = Path(__file__).resolve().parents[1]
+if not Path(evalab.__file__).resolve().is_relative_to(_DEPOT):
+    raise pytest.UsageError(
+        f"evalab importé depuis {Path(evalab.__file__).parent}, pas depuis {_DEPOT / 'src'} : "
+        f"lancer pytest avec PYTHONPATH={_DEPOT / 'src'} (chemin Windows sous Git Bash : cygpath -w)."
+    )
 
 
 @pytest.fixture

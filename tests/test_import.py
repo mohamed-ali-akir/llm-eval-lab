@@ -55,7 +55,7 @@ def test_pas_d_ecrasement_sans_force(projet: Path) -> None:
     args = ["dataset", "import", str(EXEMPLE), "--name", "clients"]
     assert CliRunner().invoke(app, args).exit_code == 0
     res = CliRunner().invoke(app, args)
-    assert res.exit_code == 1 and "--force" in res.output
+    assert res.exit_code == 2 and "--force" in res.output
     assert CliRunner().invoke(app, [*args, "--force"]).exit_code == 0
 
 

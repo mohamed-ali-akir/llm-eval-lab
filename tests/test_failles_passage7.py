@@ -197,6 +197,6 @@ def test_import_refuse_les_identifiants_confondus_par_la_pseudonymisation(
         "id,question,reference\ndossier-0612345678,Q1 ?,A\ndossier-+33612345678,Q2 ?,B\n", encoding="utf-8"
     )
     code, sortie = _invoque("-m", "acme", "dataset", "import", str(source), "--name", "client")
-    assert code == 1 and "identifiants distincts devenus" in sortie, sortie
+    assert code == 2 and "identifiants distincts devenus" in sortie, sortie
     assert "0612345678" not in sortie  # le message ne montre que le jeton
     assert not (mission / "jeux" / "client" / "cases.jsonl").exists()

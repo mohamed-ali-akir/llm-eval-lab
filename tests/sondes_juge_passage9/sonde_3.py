@@ -89,7 +89,9 @@ def test_mission_conversation_hors_import_stocke_pii_en_clair_dans_sqlite(
 
         store = Store(mission / "evalab.db")
         try:
-            (row,) = store.query("SELECT meta FROM results WHERE case_id='conv-1'")
+            (row,) = store.query(
+                "SELECT meta FROM results"
+            )  # seul cas du jeu (identifiant en jeton en mission)
             meta_texte = str(row["meta"])
         finally:
             store.close()
