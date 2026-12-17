@@ -113,8 +113,10 @@ DETECTEURS = (
     ),
     Detecteur(
         "CARTE",
+        # Émetteurs de cartes : 2 (Mastercard), 3 (Amex, Diners, JCB), 4 (Visa), 5 (Mastercard), 6 (Discover, CUP) ;
+        # un SIRET (7…) ou un autre numéro valide au sens de Luhn n'est pas une carte.
         re.compile(rf"(?<![\d.-])(?:\d{SEP}?){{12,24}}\d(?![\d-]|\.\d)"),
-        lambda v: 13 <= len(_chiffres(v)) <= 19 and luhn_valide(_chiffres(v)),
+        lambda v: 13 <= len(_chiffres(v)) <= 19 and _chiffres(v)[0] in "23456" and luhn_valide(_chiffres(v)),
         _chiffres,
         raccourcir=True,  # carte suivie de son cryptogramme ou de sa date d'expiration
     ),
