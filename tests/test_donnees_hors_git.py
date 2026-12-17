@@ -1,6 +1,7 @@
 """Données client hors git (GRILLE C2) : tout fichier suivi sous cassettes/, datasets/ ou baselines/
 doit figurer, avec son contenu exact, dans la liste committée `donnees-autorisees.txt`."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ def _controle(depot: Path, *args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         encoding="utf-8",
         check=False,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
 
 
