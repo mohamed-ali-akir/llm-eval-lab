@@ -122,6 +122,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE reviews ADD COLUMN empreinte TEXT NOT NULL DEFAULT '';
     """,
+    # 9 : empreinte du cas joué. Un cas ajouté ou modifié après la campagne n'empêche plus de relire les
+    # autres ; seule la réponse à une question qui a changé est écartée. '' = campagne antérieure.
+    """
+    ALTER TABLE results ADD COLUMN empreinte TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 # Relecture applicable à une campagne : même jeu, ou relecture antérieure à la migration 7 (jeu inconnu).
@@ -475,11 +480,12 @@ class Store:
         error: str | None,
         truncated: bool = False,
         meta: dict[str, str] | None = None,
+        empreinte: str = "",
     ) -> None:
         with self._tx() as c:
             c.execute(
-                "INSERT OR REPLACE INTO results (run_id, case_id, status, response, error, truncated, meta) "
-                "VALUES (?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO results (run_id, case_id, status, response, error, truncated, meta,"
+                " empreinte) VALUES (?,?,?,?,?,?,?,?)",
                 (
                     run_id,
                     case_id,
@@ -488,8 +494,17 @@ class Store:
                     error,
                     int(truncated),
                     json.dumps(meta or {}, ensure_ascii=False, sort_keys=True),
+                    empreinte,
                 ),
             )
+
+    def cas_changes(self, run_id: str, actuelles: dict[str, str]) -> set[str] | None:
+        """Cas de la campagne dont le contenu (`empreinte_cas`) n'est plus celui qu'elle a joué. None si la
+        campagne est antérieure à l'enregistrement des empreintes : seul le jeu entier peut alors se comparer."""
+        lignes = self.query("SELECT case_id, empreinte FROM results WHERE run_id=?", (run_id,))
+        if any(not r["empreinte"] for r in lignes):
+            return None
+        return {str(r["case_id"]) for r in lignes if actuelles.get(str(r["case_id"])) != r["empreinte"]}
 
     def save_score(
         self, run_id: str, case_id: str, metric: str, value: float, source: str, rationale: str

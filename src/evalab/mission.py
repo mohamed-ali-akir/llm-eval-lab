@@ -295,6 +295,8 @@ def effacer_traces(
             try:
                 for rid in run_ids:
                     copie.purge_run(rid)
+                if avant:
+                    copie.purge_before(avant)
                 if relectures:
                     copie.purge_reviews(avant)
                 copie.vacuum()
@@ -365,7 +367,7 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path) -> int:
         if f.is_file()
         and f.name not in (FICHIER_TABLE, FICHIER_NOMS)
         and not f.name.startswith(".pseudonymes-")
-    ]
+    ] + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in mission.dossier.rglob("*")]
     gardes = {
         valeur: jeton
         for valeur, jeton in jetons.items()

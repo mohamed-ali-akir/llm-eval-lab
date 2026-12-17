@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from evalab.core.models import Case, ResultStatus
+from evalab.core.models import Case, ResultStatus, empreinte_cas
 from evalab.prompts import SystemPrompt, user_message
 from evalab.providers.base import (
     DEFAULT_MAX_TOKENS,
@@ -186,7 +186,9 @@ def execute(
                 out = Outcome(case, ResultStatus.ERROR, error=str(e)[:500])
             except Exception as e:  # un bug ou une réponse inattendue ne doit jamais arrêter la campagne
                 out = Outcome(case, ResultStatus.ERROR, error=f"{type(e).__name__} : {e}"[:500])
-        store.save_result(run_id, case.id, out.status, out.response, out.error, out.truncated, out.meta)
+        store.save_result(
+            run_id, case.id, out.status, out.response, out.error, out.truncated, out.meta, empreinte_cas(case)
+        )
         return out
 
     outcomes: list[Outcome] = []

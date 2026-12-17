@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from evalab import repetitions
-from evalab.core.aggregate import summarize
+from evalab.core.aggregate import final_scores, summarize
 from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, Metric
 from evalab.core.scoring import SOURCE, SOURCE_RULE
@@ -485,12 +485,12 @@ def rapport_audit(
         parties.append(f'<p class="indicatif">{tx.avertissement_indicatif.format(seuil=SEUIL_INDICATIF)}</p>')
     # Le statut seul fait foi : une campagne finie sur une partie du jeu (--suite, --per-suite) ou avec des
     # erreurs de la cible tolérées (--max-errors) est complète.
-    lignes_notes = load_rows(store, run_id, cases)
+    # Un autre juge (renotation ratée, calibrate -j) a laissé ses notes : elles ne comptent pas dans les taux.
+    notees = set(final_scores(load_rows(store, run_id, cases), run.get("judge")))
     if run.get("status") != "done":
-        notes = len({r.case_id for r in lignes_notes})
+        notes = len({cas for cas, _ in notees})
         parties.append(f'<p class="indicatif">{CAMPAGNE_INACHEVEE[langue].format(notes=notes)}</p>')
     # Un cas répondu à qui manque une de ses métriques (le juge a échoué) ne compte pas dans ce taux.
-    notees = {(r.case_id, r.metric) for r in lignes_notes}
     repondus = {
         str(r["case_id"])
         for r in store.query("SELECT case_id FROM results WHERE run_id=? AND status='ok'", (run_id,))

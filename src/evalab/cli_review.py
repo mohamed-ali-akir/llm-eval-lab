@@ -12,7 +12,8 @@ from evalab import etalonnage, juge_injection
 from evalab.calibrate import calibrate, human_examples
 from evalab.config import Config, load_config
 from evalab.core import jsonl
-from evalab.core.models import ResultStatus, empreinte_cas
+from evalab.core.models import Metric, ResultStatus, empreinte_cas
+from evalab.dataset.store import dataset_hash
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
 from evalab.review import ask_labels, pick_for_review
@@ -39,13 +40,27 @@ def review(
     store = Store(cfg.db)
     run_id = store.resolve_run(run_ref)
     run = store.run(run_id) or {}
-    cases = cfg.charger_jeu(cfg.jeu_de_la_campagne(run.get("dataset"), run.get("dataset_hash")))
+    dossier = cfg.jeu_de_la_campagne(run.get("dataset"), run.get("dataset_hash"))
+    cases = cfg.charger_jeu(dossier)
+    changes = store.cas_changes(run_id, {c.id: empreinte_cas(c) for c in cases})
+    if changes is None and run.get("dataset_hash") and dataset_hash(dossier) != run.get("dataset_hash"):
+        print(
+            f"ERREUR : {run_id} a tourné sur le jeu {run.get('dataset_hash')}, le jeu actuel est "
+            f"{dataset_hash(dossier)} : ses réponses ne répondent plus aux questions actuelles. Relis une campagne "
+            "lancée sur ce jeu."
+        )
+        raise typer.Exit(2)
     reponses = {
         r["case_id"]: r["response"]
         for r in store.query(
             "SELECT case_id, response FROM results WHERE run_id=? AND status=?", (run_id, ResultStatus.OK)
         )
+        if r["case_id"] not in (changes or set())
     }
+    if changes:
+        print(
+            f"{len(changes)} cas ont changé depuis cette campagne : leurs réponses sont écartées de la relecture."
+        )
     deja = store.relues(run_id)
     judge = (store.run(run_id) or {}).get("judge")
     items = pick_for_review(cases, reponses, load_rows(store, run_id, cases), judge, deja, n)
@@ -115,6 +130,21 @@ def labels_import() -> None:
         print(
             f"ERREUR : {chemin} : relecture(s) n° {', '.join(map(str, incompletes[:5]))} sans "
             f"{' / '.join(champs)}. Refais « evalab labels export »."
+        )
+        raise typer.Exit(2)
+    metriques = {str(m) for m in Metric}
+    hors_echelle = [
+        i
+        for i, r in enumerate(lignes, start=1)
+        if r["metric"] not in metriques
+        or isinstance(r["value"], bool)
+        or not isinstance(r["value"], int | float)
+        or r["value"] not in (0, 0.5, 1)
+    ]
+    if hors_echelle:
+        print(
+            f"ERREUR : {chemin} : relecture(s) n° {', '.join(map(str, hors_echelle[:5]))} : métrique inconnue "
+            f"(attendu : {', '.join(sorted(metriques))}) ou note hors de 0 / 0,5 / 1."
         )
         raise typer.Exit(2)
     for r in lignes:
