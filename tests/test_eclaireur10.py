@@ -157,19 +157,22 @@ def test_prefixe_ambigu_code_2(projet_acme: Path) -> None:
     assert "ambigu" in sortie
 
 
-def test_cas_sans_note_du_juge_campagne_inachevee(projet_acme: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Juge illisible sur un cas : la campagne était « done » et le rapport d'audit taisait le cas non noté."""
+def test_cas_sans_note_du_juge_signale_dans_le_rapport(
+    projet_acme: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Juge illisible sur un cas : le rapport d'audit taisait le cas non noté (« 0 en erreur »)."""
     _jeu(projet_acme, 4)
     _juge(monkeypatch, rate="Q1 ?")
     code, sortie = _invoque("run", "mock:echo", "--judge", "mock:juge", "--prompt", "assistant-v1")
     assert code == 1, sortie
     code, sortie = _invoque("audit-report", "last", "--out", "r.html")
-    assert code == 2, sortie
-    assert "inachev" in sortie
+    assert code == 0, sortie
+    assert "1 cas sans note du juge" in (projet_acme / "r.html").read_text(encoding="utf-8")
     _juge(monkeypatch)
     code, sortie = _invoque("score", "last", "--judge", "mock:juge")
     assert code == 0, sortie
     assert _invoque("audit-report", "last", "--out", "r.html")[0] == 0
+    assert "sans note du juge" not in (projet_acme / "r.html").read_text(encoding="utf-8")
 
 
 def test_per_suite_negatif_code_2(projet_acme: Path) -> None:

@@ -114,6 +114,13 @@ CAMPAGNE_INACHEVEE: dict[Langue, str] = {
     "rates cover scored cases only.",
 }
 
+CAS_SANS_NOTE: dict[Langue, str] = {
+    "fr": "{n} cas sans note du juge (il a échoué sur ces réponses) : ils manquent aux taux "
+    "des métriques non notées. « evalab score » les note.",
+    "en": "{n} cases without a judge score (the judge failed on these answers): they are missing from the "
+    "rates of the unscored metrics. « evalab score » scores them.",
+}
+
 RAPPORT: dict[Langue, TextesRapport] = {
     "fr": TextesRapport(
         NOMS,
@@ -478,9 +485,21 @@ def rapport_audit(
         parties.append(f'<p class="indicatif">{tx.avertissement_indicatif.format(seuil=SEUIL_INDICATIF)}</p>')
     # Le statut seul fait foi : une campagne finie sur une partie du jeu (--suite, --per-suite) ou avec des
     # erreurs de la cible tolérées (--max-errors) est complète.
+    lignes_notes = load_rows(store, run_id, cases)
     if run.get("status") != "done":
-        notes = len({r.case_id for r in load_rows(store, run_id, cases)})
+        notes = len({r.case_id for r in lignes_notes})
         parties.append(f'<p class="indicatif">{CAMPAGNE_INACHEVEE[langue].format(notes=notes)}</p>')
+    # Un cas répondu à qui manque une de ses métriques (le juge a échoué) ne compte pas dans ce taux.
+    notees = {(r.case_id, r.metric) for r in lignes_notes}
+    repondus = {
+        str(r["case_id"])
+        for r in store.query("SELECT case_id FROM results WHERE run_id=? AND status='ok'", (run_id,))
+    }
+    sans_note = {
+        c.id for c in cases if c.id in repondus and any((c.id, str(m)) not in notees for m in c.metrics)
+    }
+    if sans_note:
+        parties.append(f'<p class="indicatif">{CAS_SANS_NOTE[langue].format(n=len(sans_note))}</p>')
     parties += [
         "</section>",
         f'<section id="perimetre"><h2>{tx.perimetre}</h2>',

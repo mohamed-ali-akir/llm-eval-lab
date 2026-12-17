@@ -446,14 +446,10 @@ def _campagne(
     )
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
-    if judge_errors and not plafond_atteint():
-        # Des cas sans note : la mesure n'est pas complète, le rapport d'audit doit le dire.
-        store.finish_run(run_id, "interrupted")
-        print(
-            f"Notation incomplète ({judge_errors} cas sans note du juge) : evalab score {run_id} --judge {judge} pour finir."
-        )
-    elif not (plafond_atteint() and judge):
+    if not (plafond_atteint() and judge):
         store.finish_run(run_id)
+    if judge_errors and not plafond_atteint():
+        print(f"{judge_errors} cas sans note du juge : evalab score {run_id} --judge {judge} les note.")
     if plafond_atteint() and judge:
         store.finish_run(run_id, "interrupted")
         print(
@@ -548,8 +544,7 @@ def resume(
             )
         _arret_quota(store, run_id, outcomes)
     judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, fewshot, dataset_dir=dossier_jeu)
-    # Des cas sans note du juge : la campagne reste à finir (evalab score), le rapport le signale.
-    store.finish_run(run_id, "interrupted" if judge_errors else "done")
+    store.finish_run(run_id)
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
     statuts = {
@@ -722,7 +717,6 @@ def score(
     )
     if (
         ligne.get("status") == "interrupted"
-        and not erreurs
         and (not officiel or judge == officiel)
         and _cible_complete(cfg, store, run_id, dossier)
     ):
