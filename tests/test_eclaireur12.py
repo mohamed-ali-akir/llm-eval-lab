@@ -56,6 +56,9 @@ def test_echeance_garde_le_jeu_ecrit_avec_une_autre_casse(projet_acme: Path, tmp
     conservée était effacé (comparaison sensible à la casse)."""
     from aide_mission import CAS
 
+    (tmp_path / "casse").mkdir()
+    if not (tmp_path / "CASSE").exists():
+        pytest.skip("système de fichiers sensible à la casse : « client » et « Client » sont deux jeux")
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps(CAS[0]) + "\n", encoding="utf-8")
     assert _importe(source, "Client")[0] == 0
