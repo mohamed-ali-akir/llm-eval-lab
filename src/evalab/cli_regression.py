@@ -109,11 +109,16 @@ def rapport_avant_apres(
             f"| {NOMS[m]} | {c.n} | {c.mean_a:.0%} | {c.mean_b:.0%} | {c.gain * 100:+.1f} | "
             f"[{c.gain_low * 100:+.1f} ; {c.gain_high * 100:+.1f}] | {c.lost} | {c.gained} | {c.p_adjusted:.3g} |"
         )
+    degrades = (
+        f"Cas dégradés : {len(cmp.regressions)} réussi → raté, {len(cmp.baisses)} en baisse"
+        if cmp.baisses
+        else f"Cas dégradés (réussi → raté) : {len(cmp.regressions)}"
+    )
     for titre, bascules in (
-        ("Cas corrigés (raté → réussi)", cmp.improvements),
-        ("Cas dégradés (réussi → raté, ou note en baisse)", [*cmp.regressions, *cmp.baisses]),
+        (f"Cas corrigés (raté → réussi) : {len(cmp.improvements)}", cmp.improvements),
+        (degrades, [*cmp.regressions, *cmp.baisses]),
     ):
-        lignes += ["", f"## {titre} : {len(bascules)}", ""]
+        lignes += ["", f"## {titre}", ""]
         if bascules:
             lignes += ["| Cas | Suite | Métrique | Avant | Après |", "|---|---|---|---|---|"]
             lignes += [
