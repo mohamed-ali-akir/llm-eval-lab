@@ -1,5 +1,6 @@
 """Failles trouvées par le juge au passage 3, figées à l'envers : chaque test échoue si la faille revient."""
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -71,6 +72,11 @@ def test_backup_en_mission_reste_dans_l_espace_du_client(
     assert (mission / "sauvegardes" / "acme.db").is_file()
 
 
+def _id(mission: Path, identifiant: str) -> str:
+    """Jeton stable d'un identifiant de cas d'un jeu du projet lu en mission."""
+    return str(json.loads((mission / "pseudonymes.json").read_text(encoding="utf-8"))[f"ID:{identifiant}"])
+
+
 def test_commentaire_de_relecture_pseudonymise_en_mission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -98,7 +104,7 @@ def test_commentaire_de_relecture_pseudonymise_en_mission(
         r = client.post(
             "/api/reviews",
             json={
-                "case_id": "c1",
+                "case_id": _id(mission, "c1"),
                 "response": "Je ne sais pas.",
                 "metric": "accuracy",
                 "value": 0,
@@ -116,7 +122,7 @@ def test_commentaire_de_relecture_pseudonymise_en_mission(
     )
     store = Store(mission / "evalab.db")
     try:
-        run2 = store.query("SELECT run_id FROM results WHERE case_id='c2'")[0]["run_id"]
+        run2 = store.query("SELECT run_id FROM results WHERE case_id=?", (_id(mission, "c2"),))[0]["run_id"]
     finally:
         store.close()
     vus.clear()

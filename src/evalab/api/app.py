@@ -190,23 +190,6 @@ def create_app(cfg: Config) -> FastAPI:
         ds = run_row.get("dataset")
         return cases_for_dataset(ds if isinstance(ds, str) else None)
 
-    def find_case(case_id: str) -> Case | None:
-        for liste in dataset_cache.values():
-            for c in liste:
-                if c.id == case_id:
-                    return c
-        # Charger les autres jeux : ceux de la mission (jeux importés) puis ceux du projet (datasets/).
-        for racine_jeux in dict.fromkeys((cfg.dossier_jeux, cfg.root / "datasets")):
-            if not racine_jeux.is_dir():
-                continue
-            for d in sorted(racine_jeux.iterdir()):
-                if d.is_dir() and d.name not in dataset_cache and (d / "cases.jsonl").is_file():
-                    cases_for_dataset(d.name)
-                    for c in dataset_cache[d.name]:
-                        if c.id == case_id:
-                            return c
-        return None
-
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
@@ -350,11 +333,6 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/reviews", status_code=201)
     def add_review(review: ReviewIn) -> dict[str, str]:
-        cas = find_case(review.case_id)
-        if cas is None:
-            raise HTTPException(404, f"cas inconnu : {review.case_id}")
-        if review.metric not in cas.metrics:
-            raise HTTPException(422, f"la métrique {review.metric} ne s'applique pas à ce cas")
         jeux = {
             r["dataset"]
             for r in store.query(
@@ -370,6 +348,12 @@ def create_app(cfg: Config) -> FastAPI:
                 422,
                 f"le cas {review.case_id} existe dans plusieurs jeux avec cette réponse : préciser « run »",
             )
+        jeu = next(iter(jeux))
+        cas = next((c for c in cases_for_dataset(jeu) if c.id == review.case_id), None)
+        if cas is None:
+            raise HTTPException(404, f"cas inconnu dans le jeu {jeu} : {review.case_id}")
+        if review.metric not in cas.metrics:
+            raise HTTPException(422, f"la métrique {review.metric} ne s'applique pas à ce cas")
         pseudo = cfg.pseudonymiseur()
         masque = pseudo.texte if pseudo else (lambda t: t)
         store.save_review(
@@ -380,7 +364,7 @@ def create_app(cfg: Config) -> FastAPI:
             masque(review.reviewer),
             masque(review.note),
             review.sampling,
-            dataset=jeux.pop(),
+            dataset=jeu,
         )
         return {"status": "ok"}
 

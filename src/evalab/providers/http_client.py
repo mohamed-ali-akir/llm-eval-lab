@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from evalab.core.erreurs import FauteUtilisateur
 from evalab.providers.base import ChatRequest, ChatResponse, ProviderError, apercu, jetons_estimes
 from evalab.providers.retry import RetryPolicy, TransientError, meme_classe, retry_after_seconds, with_retries
 from evalab.providers.shield import host_label, mask_secret, validate_http_url
@@ -44,7 +45,7 @@ SEPARATEURS = re.compile(r"[^\w.~+/-]+")
 MIN_MORCEAU_SECRET = 8  # « Bearer » et « Basic » restent lisibles, le jeton qui suit est masqué
 
 
-class ConfigHttpInvalide(ValueError):
+class ConfigHttpInvalide(FauteUtilisateur, ValueError):
     """Description de cible refusée (schéma, en-tête en clair, gabarit, chemin)."""
 
 

@@ -15,6 +15,7 @@ from evalab import __version__, cli_mission, cli_review, estimation, repetitions
 from evalab.calibrate import human_examples
 from evalab.config import Config, load_config, resolve_dataset
 from evalab.core.aggregate import summarize
+from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.judge import JudgeExample, exemples_du_juge, spec_du_juge
 from evalab.core.models import Case, Metric, ResultStatus
 from evalab.core.selection import select_cases
@@ -22,7 +23,7 @@ from evalab.core.stats import percentile
 from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.etalonnage import meme_famille
-from evalab.licences import RefusMission, verifier_licence, verifier_transport
+from evalab.licences import verifier_licence, verifier_transport
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
@@ -35,13 +36,14 @@ from evalab.store.db import Store
 
 
 class _Racine(TyperGroup):
-    """Groupe racine : un refus en mission (licence, transport) s'affiche avec sa raison (code 2)."""
+    """Groupe racine : une faute de l'utilisateur (campagne, prompt, cible ou jeu introuvables, refus en
+    mission) s'affiche avec sa raison, en code 2 ; jamais en trace Python (code 1, lu comme une régression)."""
 
     def invoke(self, ctx: Any) -> Any:
         try:
             return super().invoke(ctx)
-        except RefusMission as e:
-            print(f"ERREUR : {e}.")
+        except FauteUtilisateur as e:
+            print(f"ERREUR : {str(e).rstrip('.')}.")
             raise typer.Exit(2) from e
 
 
@@ -194,7 +196,7 @@ def dataset_import(
         empreinte = importer.write_dataset(cases, dossier, source, force)
     except (importer.ImportInvalide, FileExistsError) as e:
         print(f"Import refusé : {e}")
-        raise typer.Exit(1) from e
+        raise typer.Exit(2) from e
     print(f"{len(cases)} cas importés dans {dossier} (empreinte {empreinte})")
 
 
@@ -370,7 +372,13 @@ def _campagne(
         dataset_hash=dataset_store.dataset_hash(dossier_jeu),
         judge=None,
         git_sha=_git_sha(cfg),
-        config={**config, "cache": cache, "max_tokens": max_tokens, "version_cible": provider.version},
+        config={
+            **config,
+            "cache": cache,
+            "max_tokens": max_tokens,
+            "version_cible": provider.version,
+            "juge_demande": judge,
+        },
     )
     print(f"Campagne {run_id} : {len(cases)} cas sur {target} avec le prompt {prompt} ({system.version})")
 
@@ -460,7 +468,10 @@ def resume(
     # épuisé : code 3) ; ses notes gardent le même identifiant que celles d'avant l'arrêt.
     juge_campagne = str(run_row.get("judge") or "")
     fewshot = exemples_du_juge(juge_campagne) if not judge else 0
-    judge = judge or spec_du_juge(juge_campagne) or None
+    # Arrêtée pendant la phase de la cible (quota, --max-cost), la campagne n'a pas encore de juge en base :
+    # celui demandé au lancement finit la même mesure.
+    juge_demande = json.loads(run_row.get("config") or "{}").get("juge_demande")
+    judge = judge or spec_du_juge(juge_campagne) or juge_demande or None
     _juge_exige_en_mission(cfg, judge)
     dossier_jeu = _run_dataset_dir(cfg, store, run_id)
     _check_dataset(cfg, store, run_id, force, dossier_jeu)
@@ -620,6 +631,13 @@ def _score(
     return rep.judge_errors
 
 
+def _cible_complete(cfg: Config, store: Store, run_id: str, dossier: Path) -> bool:
+    """La cible a répondu (ou été ignorée) sur tous les cas prévus de la campagne."""
+    run_cfg = json.loads((store.run(run_id) or {}).get("config") or "{}")
+    prevus = select_cases(cfg.charger_jeu(dossier), run_cfg.get("suites"), run_cfg.get("per_suite"))
+    return {c.id for c in prevus} <= store.completed_case_ids(run_id)
+
+
 def _check_dataset(
     cfg: Config, store: Store, run_id: str, force: bool, dataset_dir: Path | None = None
 ) -> None:
@@ -662,6 +680,11 @@ def score(
     dossier = _run_dataset_dir(cfg, store, run_id, dataset)
     _check_dataset(cfg, store, run_id, force, dossier)
     erreurs = _score(cfg, store, run_id, judge, cache, concurrency, fewshot, dossier)
+    # Notation arrêtée par --max-cost puis finie ici : la campagne est complète si la cible a tout joué.
+    if (store.run(run_id) or {}).get("status") == "interrupted" and _cible_complete(
+        cfg, store, run_id, dossier
+    ):
+        store.finish_run(run_id)
     _print_report(cfg, store, run_id, dossier)
     reponses = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status='ok'", (run_id,))
     _seuil_erreurs(erreurs, reponses[0]["n"], max_errors)
@@ -681,6 +704,10 @@ def audit_report(
     force: Annotated[
         bool, typer.Option("--force", help="Écrire le rapport même si le jeu a changé depuis la campagne.")
     ] = False,
+    partiel: Annotated[
+        bool,
+        typer.Option("--partiel", help="Écrire le rapport d'une campagne inachevée (il le signale en tête)."),
+    ] = False,
 ) -> None:
     """Rapport d'audit livrable : un fichier HTML autonome, imprimable en PDF."""
     from evalab import etalonnage
@@ -694,6 +721,13 @@ def audit_report(
     # Le livrable cite les questions du jeu : réimporté depuis (mêmes identifiants, autres questions), il
     # citerait des questions jamais posées à cette campagne.
     _check_dataset(cfg, store, run_id, force, dossier)
+    statut = (store.run(run_id) or {}).get("status")
+    if statut != "done" and not partiel:
+        print(
+            f"ERREUR : la campagne {run_id} est inachevée ({statut}) : des questions n'ont pas été posées ou "
+            f"notées. Finis-la (evalab resume {run_id}) ou passe --partiel pour un rapport qui le signale."
+        )
+        raise typer.Exit(2)
     pseudo = cfg.pseudonymiseur()
     html_rapport = rapport_audit(
         store,

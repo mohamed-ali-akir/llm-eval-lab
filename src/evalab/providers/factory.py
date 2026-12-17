@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from evalab.core.erreurs import CibleInvalide
 from evalab.licences import verifier_licence, verifier_transport
 from evalab.providers.base import ChatProvider
 from evalab.providers.cache import CachedProvider, CacheMode
@@ -20,7 +21,7 @@ def parse_target(spec: str) -> tuple[str, str]:
     """« ollama:qwen2.5:7b » -> (« ollama », « qwen2.5:7b »)."""
     provider, _, model = spec.partition(":")
     if provider not in FOURNISSEURS or not model:
-        raise ValueError(f"cible invalide « {spec} » : attendu <{'|'.join(FOURNISSEURS)}>:<modèle>")
+        raise CibleInvalide(f"cible invalide « {spec} » : attendu <{'|'.join(FOURNISSEURS)}>:<modèle>")
     return provider, model
 
 
@@ -49,7 +50,7 @@ def make_provider(
         elif provider == "http":
             cibles = charger_cibles(cibles_http) if cibles_http else {}
             if model not in cibles:
-                raise ValueError(f"cible http:{model} absente de {cibles_http} (section [http.{model}])")
+                raise CibleInvalide(f"cible http:{model} absente de {cibles_http} (section [http.{model}])")
             verifier_transport(mission, f"http:{model}", cibles[model].url)
             inner = HttpProvider(cibles[model])
         elif provider == "mock":
@@ -59,9 +60,9 @@ def make_provider(
                 inner = MockProvider(COMPORTEMENTS[model])
             else:
                 disponibles = sorted([*COMPORTEMENTS, *SIMULES])
-                raise ValueError(f"mock inconnu : {model} ; disponibles : {disponibles}")
+                raise CibleInvalide(f"mock inconnu : {model} ; disponibles : {disponibles}")
         else:
-            raise ValueError(f"fournisseur inconnu : {provider}")
+            raise CibleInvalide(f"fournisseur inconnu : {provider}")
     if inner is not None and pseudo is not None:
         inner = PseudoProvider(inner, pseudo)  # avant la cassette : elle ne voit que des jetons
     fichier = cassettes / f"{provider}__{model.replace(':', '_').replace('/', '_')}.jsonl"

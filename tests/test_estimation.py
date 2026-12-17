@@ -124,7 +124,8 @@ def test_max_cost_arrete_la_campagne(projet: Path) -> None:
     finally:
         store.close()
     # Les cas non joués ne sont pas enregistrés : la reprise les joue.
-    res = cli.invoke(app, ["resume", run["id"]])
+    # La reprise finit la même mesure, juge compris (mock:echo, qui ne rend pas de note : erreurs tolérées).
+    res = cli.invoke(app, ["resume", run["id"], "--max-errors", "1"])
     assert res.exit_code == 0, res.output
     store = Store(projet / "data" / "evalab.db")
     try:

@@ -12,6 +12,7 @@ from evalab.mission import (
     charger_mission,
     dossier_missions,
     init_mission,
+    noms_echus,
     purger_echues,
     purger_mission,
 )
@@ -35,6 +36,12 @@ def activer(nom: str | None) -> None:
             f"Conservation ({mission.conservation_jours} j) : {bilan.campagnes} campagne(s), "
             f"{bilan.relectures} relecture(s) et {bilan.fichiers} fichier(s) échus effacés."
         )
+    if (date := noms_echus(mission)) is not None:
+        print(
+            f"ERREUR : la liste noms.txt de la mission a été effacée à échéance le {date} : sans elle, les noms "
+            "du client partiraient en clair. Redépose noms.txt (vide si la mission n'a plus de noms)."
+        )
+        raise typer.Exit(2)
     activer_mission(
         EspaceMission(
             mission.nom,
