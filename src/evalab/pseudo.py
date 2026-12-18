@@ -2,7 +2,7 @@
 
 Avant tout stockage, tout envoi au juge et toute écriture de rapport, les données personnelles sont
 remplacées par un jeton stable dans la mission (même valeur, même jeton) : adresses e-mail, téléphones
-français et internationaux, IBAN (clé mod 97), numéros de sécurité sociale (clé NIR), cartes bancaires
+français et internationaux, IBAN (clé mod 97), numéros de sécurité sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 »), cartes bancaires
 (clé de Luhn) et noms fournis par le client (`noms.txt` dans l'espace de la mission, un par ligne).
 
 La table de correspondance (`pseudonymes.json`, dans l'espace de la mission) est le seul fichier qui
@@ -15,6 +15,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -22,8 +23,9 @@ import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.texte import lire as lire_fichier_client
@@ -37,6 +39,10 @@ class TableVerrouillee(FauteUtilisateur, TimeoutError):
 
 
 FICHIER_TABLE = "pseudonymes.json"
+# Date de dernière collecte de chaque jeton (la valeur en clair vue pour la dernière fois ce jour-là) et plus
+# grand rang donné par nature : la table s'efface entrée par entrée à l'échéance de la collecte (contrat,
+# art. 7), sans qu'un nouveau jeton reprenne jamais le rang d'un jeton effacé. Clés : jetons, jamais de valeur.
+FICHIER_DATES = "pseudonymes-dates.json"
 FICHIER_NOMS = "noms.txt"
 
 
@@ -85,6 +91,11 @@ def nir_valide(nir: str) -> bool:
     return 97 - int(corps) % 97 == int(cle)
 
 
+def _mois_nir(mois: str) -> bool:
+    """Mois de naissance d'un NIR : 01 à 12, ou 20 à 42 et 50 à 99 (mois inconnu, cas particuliers INSEE)."""
+    return mois.isdigit() and (1 <= int(mois) <= 12 or 20 <= int(mois) <= 42 or int(mois) >= 50)
+
+
 def _chiffres(texte: str) -> str:
     return re.sub(r"\D", "", texte)
 
@@ -130,6 +141,30 @@ DETECTEURS = (
         "NIR",
         re.compile(rf"(?<!\d)[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{8}}(?!\d)"),
         nir_valide,
+        _compact,
+    ),
+    Detecteur(
+        "NIR",
+        # Sans clé, 13 chiffres collés ne se distinguent pas d'un numéro de commande, d'un horodatage ou d'un
+        # montant : seule la forme en groupes du NIR (1 85 05 78 006 084), un même séparateur partout, est prise.
+        re.compile(
+            rf"(?<![\d+])(?<!\d{SEP})[12]({SEP})\d\d\1\d\d\1(?:\d\d|2[ABab])\1\d{{3}}\1\d{{3}}(?!{SEP}?\d)"
+        ),
+        lambda v: _mois_nir(_compact(v)[3:5]),
+        _compact,
+    ),
+    Detecteur(
+        "NIR",
+        # Annoncé (« NIR : », « n° de sécu », « sécurité sociale ») : un NIR sans clé, même collé, est un NIR.
+        # Seul le numéro (groupe « v ») est remplacé, le mot qui l'annonce reste.
+        re.compile(
+            rf"(?i:\b(?:NIR|INSEE|s[ée]cu(?:rit[ée]{SEP}sociale)?|n°{SEP}?SS|num[ée]ro{SEP}SS))\b"
+            # Entre le mot et le numéro : ponctuation et mots de liaison seulement (« NIR inconnu, commande … »
+            # n'annonce pas de NIR).
+            r"(?i:[\s:=#°.,()«»\"'-]|\b(?:est|de|du|mon|n°|no|num[ée]ro|num)\b){0,8}"
+            rf"(?<![\d+])(?P<v>[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}})(?!{SEP}?\d)"
+        ),
+        lambda v: _mois_nir(_compact(v)[3:5]),
         _compact,
     ),
     Detecteur(
@@ -196,13 +231,45 @@ def verrou_table(table: Path, attente: float = 10.0) -> Iterator[None]:
         verrou.unlink(missing_ok=True)
 
 
-def ecrire_table(table: Path, jetons: dict[str, str]) -> None:
-    """Écrit la table de correspondance d'un coup (fichier provisoire puis remplacement)."""
+def ecrire_table(table: Path, jetons: dict[str, Any]) -> None:
+    """Écrit la table de correspondance (ou ses dates) d'un coup (fichier provisoire puis remplacement)."""
     table.parent.mkdir(parents=True, exist_ok=True)
     fd, provisoire = tempfile.mkstemp(dir=table.parent, prefix=".pseudonymes-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(jetons, f, ensure_ascii=False, indent=0, sort_keys=True)
     os.replace(provisoire, table)
+
+
+def lire_dates(table: Path) -> dict[str, dict[str, Any]]:
+    """Dates de collecte des jetons (« vu ») et plus grand rang donné par nature (« rangs »)."""
+    chemin = table.with_name(FICHIER_DATES)
+    try:
+        brut = json.loads(chemin.read_text(encoding="utf-8")) if chemin.is_file() else {}
+    except (OSError, ValueError):
+        brut = None
+    if not isinstance(brut, dict) or not all(isinstance(brut.get(k) or {}, dict) for k in ("vu", "rangs")):
+        sys.stderr.write(f"Attention : {chemin} illisible, dates de collecte reprises de la table.\n")
+        brut = {}
+    dates: dict[str, dict[str, Any]] = {
+        "vu": dict(brut.get("vu") or {}),
+        "rangs": dict(brut.get("rangs") or {}),
+    }
+    # Table d'avant les dates (ou dates perdues) : une valeur non datée compte comme collectée au plus tard à la
+    # dernière écriture de la table, pour partir à son échéance comme les autres.
+    if table.is_file():
+        try:
+            jetons = json.loads(table.read_text(encoding="utf-8"))
+        except ValueError:
+            jetons = {}
+        ecrite = datetime.fromtimestamp(table.stat().st_mtime, UTC).date().isoformat()
+        for jeton in jetons.values() if isinstance(jetons, dict) else ():
+            dates["vu"].setdefault(jeton, ecrite)
+    return dates
+
+
+def rang_de(jeton: str) -> tuple[str, int] | None:
+    m = re.fullmatch(r"\[([A-Z]+)-(\d+)\]", jeton)
+    return (m.group(1), int(m.group(2))) if m else None
 
 
 class Pseudonymiseur:
@@ -215,6 +282,7 @@ class Pseudonymiseur:
         self._jetons: dict[str, str] = {}
         if table.is_file():
             self._jetons = json.loads(table.read_text(encoding="utf-8"))
+        self._dates = lire_dates(table)
         propres = sorted({n.strip() for n in (noms or []) if len(n.strip()) >= 2}, key=len, reverse=True)
         self._noms = (
             re.compile(
@@ -250,6 +318,7 @@ class Pseudonymiseur:
     def _jeton(self, nature: str, cle: str) -> str:
         entree = f"{nature}:{cle}"
         if entree in self._jetons:
+            self._collecte(self._jetons[entree])
             return self._jetons[entree]
         with verrou_table(self._table):
             deja_vus = list(self._jetons.values())
@@ -258,6 +327,7 @@ class Pseudonymiseur:
                 self._jetons = (
                     json.loads(self._table.read_text(encoding="utf-8")) if self._table.is_file() else {}
                 )
+            self._dates = lire_dates(self._table)
             if entree not in self._jetons:
                 # Le plus grand rang + 1 (et non le nombre de jetons), y compris parmi les jetons déjà donnés
                 # par cette instance : après élagage, un nouveau jeton ne reprend jamais un rang encore utilisé.
@@ -267,11 +337,26 @@ class Pseudonymiseur:
                         for j in [*self._jetons.values(), *deja_vus]
                         if j.startswith(f"[{nature}-")
                     ),
-                    default=0,
+                    default=int(self._dates["rangs"].get(nature, 0)),
                 )
+                rang = max(rang, int(self._dates["rangs"].get(nature, 0)) + 1)
                 self._jetons[entree] = f"[{nature}-{rang}]"
+                self._dates["rangs"][nature] = rang
                 self._enregistre()
+            self._dates["vu"][self._jetons[entree]] = datetime.now(UTC).date().isoformat()
+            ecrire_table(self._table.with_name(FICHIER_DATES), self._dates)
         return self._jetons[entree]
+
+    def _collecte(self, jeton: str) -> None:
+        """La valeur de ce jeton vient d'être vue en clair : sa conservation repart d'aujourd'hui (une écriture
+        par jeton et par jour au plus)."""
+        aujourd_hui = datetime.now(UTC).date().isoformat()
+        if self._dates["vu"].get(jeton) == aujourd_hui:
+            return
+        with verrou_table(self._table):
+            self._dates = lire_dates(self._table)
+            self._dates["vu"][jeton] = aujourd_hui
+            ecrire_table(self._table.with_name(FICHIER_DATES), self._dates)
 
     def _cle_nom(self, trouve: str) -> str:
         """« N’Diaye », « n'diaye » et « Jean Dupont » (espace insécable) : une seule clé, donc un seul jeton.
@@ -299,7 +384,12 @@ class Pseudonymiseur:
             for d in DETECTEURS:
 
                 def remplace(m: re.Match[str], d: Detecteur = d) -> str:
-                    valeur = m.group(0)
+                    if "v" in m.re.groupindex:  # seul le numéro est remplacé, pas le mot qui l'annonce
+                        debut = m.group(0)[: m.start("v") - m.start()]
+                        return debut + remplace_valeur(m.group("v"), d)
+                    return remplace_valeur(m.group(0), d)
+
+                def remplace_valeur(valeur: str, d: Detecteur = d) -> str:
                     if d.valide(valeur):
                         cle = d.cle(valeur)
                         if (

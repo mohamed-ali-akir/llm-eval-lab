@@ -12,6 +12,7 @@ from typing import Any
 from evalab.core.models import Case, Metric
 from evalab.core.regression import compare
 from evalab.core.stats import mean_ci
+from evalab.core.texte import pourcent
 from evalab.regression import run_scores
 from evalab.reporting import run_summary, traces_summary
 from evalab.store.db import Store
@@ -27,7 +28,7 @@ ORDRE = [m.value for m in Metric]
 
 
 def _pc(v: float | None) -> str:
-    return "—" if v is None else f"{v * 100:.0f} %"
+    return "—" if v is None else pourcent(v)
 
 
 def _pts(v: float) -> str:
@@ -131,7 +132,11 @@ def rapport(store: Store, cases: list[Case], prefixe: str = "campagne") -> str:
     for (provider, model), groupe in sorted(par_modele.items()):
         groupe.sort(key=lambda r: r["prompt_id"])
         for a, b in pairwise(groupe):
-            cmp = compare(run_scores(store, a["id"], cases), run_scores(store, b["id"], cases), suite_de)
+            cmp = compare(
+                run_scores(store, a["id"], cases, humains=False),
+                run_scores(store, b["id"], cases, humains=False),
+                suite_de,
+            )
             for m, c in cmp.metrics.items():
                 lignes.append(
                     f"| {provider}:{model} | {a['prompt_id']} → {b['prompt_id']} | {NOMS[m.value]} | {c.n} | "

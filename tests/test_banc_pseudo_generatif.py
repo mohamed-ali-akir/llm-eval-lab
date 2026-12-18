@@ -36,6 +36,8 @@ NUMEROS = {
     "international": ["+33", "6", "12", "34", "56", "78"],
     "iban": ["FR76", "3000", "6000", "0112", "3456", "7890", "189"],
     "carte": ["4111", "1111", "1111", "1111"],
+    "nir": ["1", "85", "05", "78", "006", "084", "91"],
+    "nir sans clé": ["2", "85", "05", "78", "006", "084"],
 }
 
 ADRESSES = [
@@ -78,6 +80,7 @@ ORDINAIRES = [
     "version 1{s}2{s}3",
     "ISO 9001, norme NF{s}525",
     "à 12:30, salle 4",
+    "référence 1{s}23{s}45{s}67{s}890{s}123",
     "commande n° 2024{s}0612",
     "Je n'aime pas attendre, Marie s'est mariée à la Côte d'Ivoire.",
 ]
@@ -94,7 +97,12 @@ def pseudo(tmp_path_factory: pytest.TempPathFactory) -> Pseudonymiseur:
 
 @pytest.mark.parametrize(
     ("nature", "sep", "contexte"),
-    list(itertools.product(NUMEROS, SEPARATEURS, CONTEXTES)),
+    [
+        (n, s, c)
+        for n, s, c in itertools.product(NUMEROS, SEPARATEURS, CONTEXTES)
+        # Limite documentée : 13 chiffres collés sans clé ne se distinguent pas d'un numéro de commande.
+        if (n, s) != ("nir sans clé", "collé")
+    ],
 )
 def test_numero_masque(pseudo: Pseudonymiseur, nature: str, sep: str, contexte: str) -> None:
     valeur = SEPARATEURS[sep].join(NUMEROS[nature])
@@ -117,6 +125,20 @@ def test_nom_masque(pseudo: Pseudonymiseur, ecriture: str, contexte: str) -> Non
     sortie = unicodedata.normalize("NFC", pseudo.texte(CONTEXTES[contexte].format(ECRITURES_NOM[ecriture])))
     plie = "".join(c for c in unicodedata.normalize("NFD", sortie) if not unicodedata.combining(c)).casefold()
     assert "lefevre" not in plie and "diaye" not in plie, sortie
+
+
+@pytest.mark.parametrize(
+    "texte",
+    [
+        "Commande 2412180001234 expédiée.",
+        "Horodatage 1797123456789 reçu.",
+        "Pi vaut 3.1415926535897 environ.",
+        "Ticket 2024-12-18-00042 ouvert.",
+        "Budget de 2 803 000 000 000 €.",
+    ],
+)
+def test_treize_chiffres_ordinaires_intacts(pseudo: Pseudonymiseur, texte: str) -> None:
+    assert pseudo.texte(texte) == texte
 
 
 def test_meme_personne_meme_jeton(pseudo: Pseudonymiseur) -> None:

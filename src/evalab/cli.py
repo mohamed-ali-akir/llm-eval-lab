@@ -22,6 +22,7 @@ from evalab.core.judge import JudgeExample, exemples_du_juge, spec_du_juge
 from evalab.core.models import Case, Metric, ResultStatus
 from evalab.core.selection import select_cases
 from evalab.core.stats import percentile
+from evalab.core.texte import pourcent
 from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.etalonnage import meme_famille
@@ -789,12 +790,12 @@ def audit_report(
             f"notées. Finis-la (evalab resume {run_id}) ou passe --partiel pour un rapport qui le signale."
         )
         raise typer.Exit(2)
-    obtenues = store.query(
-        "SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status != 'error'", (run_id,)
-    )[0]["n"]
+    obtenues = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status = 'ok'", (run_id,))[
+        0
+    ]["n"]
     if not obtenues:
         print(
-            f"ERREUR : la campagne {run_id} n'a obtenu aucune réponse (toutes en erreur) : un rapport d'audit "
+            f"ERREUR : la campagne {run_id} n'a obtenu aucune réponse (toutes en erreur ou ignorées) : un rapport d'audit "
             "conclurait « aucun échec » sur un chatbot qui n'a pas répondu. Relance-la quand la cible répond."
         )
         raise typer.Exit(2)
@@ -866,7 +867,7 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         sources = ", ".join(f"{k} {v}" for k, v in sorted(s.sources.items()))
         sens = "  plus bas = mieux" if s.lower_is_better else ""
         print(
-            f"  {NOMS[m]:<15} {barre:<30} {s.mean:>4.0%}  [{s.low:.0%}-{s.high:.0%}]  n={s.n:<4} ({sources}){sens}"
+            f"  {NOMS[m]:<15} {barre:<30} {pourcent(s.mean, ''):>4}  [{pourcent(s.low, '')}-{pourcent(s.high, '')}]  n={s.n:<4} ({sources}){sens}"
         )
     if (groupe := repetitions.groupe_de(store, run_id)) is not None:
         cible, ids, k = groupe

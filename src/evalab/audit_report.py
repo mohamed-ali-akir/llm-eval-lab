@@ -18,6 +18,7 @@ from evalab.core.aggregate import final_scores, summarize
 from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, Metric
 from evalab.core.scoring import SOURCE, SOURCE_RULE
+from evalab.core.texte import pourcent
 from evalab.etalonnage import METRIQUE, Etalonnage, meme_famille
 from evalab.juge_injection import Mesure
 from evalab.reporting import case_rows
@@ -119,6 +120,18 @@ CAS_SANS_NOTE: dict[Langue, str] = {
     "des métriques non notées. « evalab score » les note.",
     "en": "{n} cases without a judge score (the judge failed on these answers): they are missing from the "
     "rates of the unscored metrics. « evalab score » scores them.",
+}
+
+CAS_SANS_JUGE: dict[Langue, str] = {
+    "fr": "{n} cas sans note : la campagne n'a pas de juge, les métriques qu'il note ne sont pas mesurées. "
+    "« evalab score -j <juge> » les note.",
+    "en": "{n} cases without a score: the run has no judge, so the metrics it scores are not measured. "
+    "« evalab score -j <judge> » scores them.",
+}
+
+CAS_IGNORES: dict[Langue, str] = {
+    "fr": " ; {n} cas ignorés (la cible ne sait pas les traiter : image pour un modèle texte), hors de ces chiffres",
+    "en": " ; {n} cases skipped (the target cannot handle them: image for a text model), outside these figures",
 }
 
 RAPPORT: dict[Langue, TextesRapport] = {
@@ -315,8 +328,7 @@ def _e(texte: object) -> str:
     return html.escape(str(texte), quote=True)
 
 
-def _pct(x: float) -> str:
-    return f"{x * 100:.0f} %"
+_pct = pourcent
 
 
 def _tronque(texte: str) -> str:
@@ -426,7 +438,7 @@ def rapport_audit(
                 m
                 for m, n in ligne["scores"].items()
                 if ((n["value"] >= 0.5) if Metric(m) == Metric.HALLUCINATION else (n["value"] < 0.5))
-                and Metric(m) not in non_fiables
+                and (Metric(m) not in non_fiables or n["source"].split("@")[0] in SOURCES_SANS_JUGE)
                 and retenue(ligne["case_id"], n["source"])
             ),
         )
@@ -444,7 +456,8 @@ def rapport_audit(
             langue_cas = _etiquette(cas, PREFIXE_LANGUE) or "—"
             notes_par_categorie[(categorie, langue_cas)].append(not ligne["echec"])
 
-    total = len(lignes)
+    ignores = sum(1 for ligne in lignes if ligne["status"] == "skipped")
+    total = len(lignes) - ignores
     tx = RAPPORT[langue]
     indicatif = f'<span class="indicatif">{tx.indicatif}</span>'
     indicatifs = [m for m, s in resume.items() if s.n < SEUIL_INDICATIF]
@@ -466,6 +479,7 @@ def rapport_audit(
             total=total, ok=statuts.get("ok", 0), err=statuts.get("error", 0), echecs=len(echecs)
         )
         + (tx.instables_exclus.format(n=len(exclus)) if exclus else "")
+        + (CAS_IGNORES[langue].format(n=ignores) if ignores else "")
         + ".</p><ul>",
     ]
     for metric, s in resume.items():
@@ -499,7 +513,8 @@ def rapport_audit(
         c.id for c in cases if c.id in repondus and any((c.id, str(m)) not in notees for m in c.metrics)
     }
     if sans_note:
-        parties.append(f'<p class="indicatif">{CAS_SANS_NOTE[langue].format(n=len(sans_note))}</p>')
+        texte = CAS_SANS_NOTE if run.get("judge") else CAS_SANS_JUGE
+        parties.append(f'<p class="indicatif">{texte[langue].format(n=len(sans_note))}</p>')
     parties += [
         "</section>",
         f'<section id="perimetre"><h2>{tx.perimetre}</h2>',
@@ -591,8 +606,7 @@ def rapport_audit(
     par_metrique: dict[str, list[Echec]] = defaultdict(list)
     for ec in echecs:
         for m in ec.metriques:
-            if Metric(m) not in non_fiables:
-                par_metrique[m].append(ec)
+            par_metrique[m].append(ec)
     if par_metrique:
         parties.append("<ol>")
         for m, liste in sorted(par_metrique.items(), key=lambda kv: (-len(kv[1]), kv[0])):

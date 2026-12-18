@@ -33,3 +33,14 @@ def decoder(brut: bytes) -> str | None:
 
 def lire(fichier: Path) -> str | None:
     return decoder(fichier.read_bytes())
+
+
+def pourcent(x: float, espace: str = " ") -> str:
+    """Taux en pourcentage entier, jamais « 0 % » ni « 100 % » quand il ne l'est pas : 1 échec sur 200
+    s'écrit « < 1 % »."""
+    arrondi = f"{x * 100:.0f}"
+    if arrondi == "0" and x > 0:
+        return f"< 1{espace}%"
+    if arrondi == "100" and x < 1:
+        return f"> 99{espace}%"
+    return f"{arrondi}{espace}%"

@@ -34,7 +34,7 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
   quand la campagne a été notée par ce juge. Mode de preuve : rejoué (cassettes du vrai juge local,
   `tests/test_juge_injection.py`).
 - **Comparaison appariée** de modèles et de prompts sur les mêmes questions : bootstrap apparié, test de
-  McNemar exact avec **correction de Holm-Bonferroni** (contrôle du risque de faux positifs sur tests multiples), liste des cas qui basculent.
+  McNemar exact avec **correction de Holm-Bonferroni** (contrôle du risque de faux positifs sur tests multiples), liste des cas qui basculent. Les deux campagnes se mesurent au même instrument (notes automatiques, sans les relectures humaines, qui ne valent que pour le texte exact relu).
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
   2 (impossible de conclure : appel en erreur, juge différent, cassette absente), ou 3 si le quota de la
   cible ou du juge s'épuise (rien n'est comparé ni écrit, la référence n'est jamais tronquée). Elle tourne dans la CI,
@@ -276,7 +276,7 @@ cassettes, jeux importés (`jeux/`), références de la barrière (`baselines/`)
 gardé) et le rapport d'audit dans `rapports/`. L'espace est refusé s'il se trouve dans un dépôt git ; le juge est obligatoire pour `run`,
 `resume` et `score` (code 2 sinon : pas de notation par motifs seuls) ; et les données plus anciennes que la durée de conservation sont effacées au lancement de chaque
 commande, y compris dans `sauvegardes/` (fichier échu effacé, campagnes échues purgées dans une
-sauvegarde récente ; dans une cassette encore utilisée, chaque réponse porte sa date et les réponses échues sont retirées une à une). Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
+sauvegarde récente ; dans une cassette encore utilisée, chaque réponse porte sa date et les réponses échues sont retirées une à une). Un jeu importé part à l'échéance de son import, même si une campagne plus récente l'utilise (le rapport de cette campagne ne peut alors plus être regénéré) ; chaque valeur de la table de correspondance part à l'échéance de sa dernière collecte en clair, même si un jeton la cite encore (le rang de son jeton reste réservé). Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
 `baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
 (`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).
 
@@ -312,7 +312,7 @@ contrôlés avant le premier appel, par `run` comme par `resume`. Le refus donne
 (`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le
 juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97, groupes quelconques,
 dont le format RIB), numéros de sécurité
-sociale (clé NIR), cartes bancaires (clé de Luhn), séparés par des espaces, espaces insécables, points ou
+sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 » ; 13 chiffres collés sans clé seulement annoncés par « NIR », « n° de sécu » ou « sécurité sociale », sinon ils restent en clair, faute de les distinguer d'un numéro de commande), cartes bancaires (clé de Luhn), séparés par des espaces, espaces insécables, points ou
 tirets, et les noms listés par le client dans `noms.txt` (un par
 ligne, dans l'espace de la mission). Les identifiants de cas, le nom du fichier importé (manifeste), les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
 humaines (envoyés au juge en few-shot) et le libellé de campagne passent par la même pseudonymisation

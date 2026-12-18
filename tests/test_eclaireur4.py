@@ -45,9 +45,10 @@ def test_rapport_refuse_un_jeu_reimporte_depuis_la_campagne(projet_acme: Path, t
     assert _rapport(tmp_path, "--force")[0] == 0
 
 
-def test_purge_garde_le_jeu_d_une_campagne_conservee(projet_acme: Path, tmp_path: Path) -> None:
-    """Jeu importé il y a 400 jours (au-delà de la conservation), campagne d'aujourd'hui : la purge effaçait le jeu et le
-    rapport de la campagne conservée échouait (« jeu introuvable »)."""
+def test_purge_efface_le_jeu_echu_meme_utilise(projet_acme: Path, tmp_path: Path) -> None:
+    """Jeu importé il y a 400 jours, campagne d'aujourd'hui : le contrat (art. 7) efface les données à l'échéance
+    de leur collecte ; le jeu part, la campagne récente reste (décision du 18/12/2026, qui remplace l'exception
+    « le jeu part avec la campagne » du tour 4)."""
     _importe(tmp_path, "clients", CAS)
     _campagne("clients")
     mission = charger_mission("acme", tmp_path / "missions")
@@ -55,7 +56,7 @@ def test_purge_garde_le_jeu_d_une_campagne_conservee(projet_acme: Path, tmp_path
     for f in mission.jeux.rglob("*"):
         os.utime(f, (vieux, vieux))
     purger_echues(mission, datetime.now(UTC))
-    assert (mission.jeux / "clients" / "cases.jsonl").is_file()
+    assert not (mission.jeux / "clients" / "cases.jsonl").exists()
 
 
 def test_api_liste_les_campagnes_malgre_un_jeu_disparu(projet_acme: Path, tmp_path: Path) -> None:
