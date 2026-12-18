@@ -455,7 +455,7 @@ def motif_nom(nom: str) -> str:
 
 
 def _cle_normale(brute: str) -> str:
-    cle = "".join("'" if c in _APOSTROPHES else " " if c in _ESPACES or c.isspace() else c for c in brute)
+    cle = "".join("'" if c in _APOSTROPHES else " " if c.isspace() else c for c in brute)
     return re.sub(" +", " ", cle)
 
 
