@@ -1137,7 +1137,10 @@ def restore(
     """Restaure une sauvegarde dans la base configurée (celle de la mission avec --mission)."""
     cfg = _cfg()
     if cfg.dossier_mission is not None and source.name == str(source):
-        de_la_mission = cfg.dossier_mission / "sauvegardes" / cfg.nom_de_fichier(source.name)  # comme backup
+        sauvegardes = cfg.dossier_mission / "sauvegardes"
+        # Comme backup (nom pseudonymisé) ; ou tel que tapé : sauvegarde écrite avant l'ajout du nom à noms.txt.
+        candidates = [sauvegardes / cfg.nom_de_fichier(source.name), sauvegardes / source.name]
+        de_la_mission = next((c for c in candidates if c.is_file()), candidates[0])
         if de_la_mission.is_file() or not source.is_file():
             source = de_la_mission
     if not source.is_file():

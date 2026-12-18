@@ -204,6 +204,28 @@ JETON = re.compile(
 )
 
 
+def _morceau(d: Detecteur, valeur: str) -> tuple[int, int] | None:
+    """Bornes d'une valeur valide dans un motif qui en a avalé trop (« … 189 ou », cryptogramme après la carte,
+    chiffres avant elle), ou None."""
+    if not d.raccourcir:
+        return None
+    coupes = [c.start() for c in re.finditer(SEP, valeur)]
+    for fin in reversed(coupes):
+        if d.valide(valeur[:fin]):
+            return 0, fin
+    if d.fenetre is not None:
+        for m in re.finditer(SEP, valeur):
+            for fin in [len(valeur), *reversed(coupes)]:
+                morceau = valeur[m.end() : fin]
+                if fin > m.end() and d.fenetre.fullmatch(morceau) and d.valide(morceau):
+                    return m.end(), fin
+    return None
+
+
+def _morceau_valide(d: Detecteur, valeur: str) -> bool:
+    return d.valide(valeur) or _morceau(d, valeur) is not None
+
+
 def _stat(chemin: Path | None) -> os.stat_result | None:
     try:
         return chemin.stat() if chemin else None
@@ -411,18 +433,10 @@ class Pseudonymiseur:
                         ):
                             cle = d.cle_ancienne(valeur)
                         return self._jeton(d.nature, cle)
-                    if d.raccourcir:
-                        coupes = [c.start() for c in re.finditer(SEP, valeur)]
-                        for fin in reversed(coupes):
-                            if d.valide(valeur[:fin]):
-                                return self._jeton(d.nature, d.cle(valeur[:fin])) + valeur[fin:]
-                        if d.fenetre is not None:
-                            for m in re.finditer(SEP, valeur):
-                                for fin in [len(valeur), *reversed(coupes)]:
-                                    morceau = valeur[m.end() : fin]
-                                    if fin > m.end() and d.fenetre.fullmatch(morceau) and d.valide(morceau):
-                                        jeton = self._jeton(d.nature, d.cle(morceau))
-                                        return valeur[: m.end()] + jeton + valeur[fin:]
+                    if (bornes := _morceau(d, valeur)) is not None:
+                        debut, fin = bornes
+                        jeton = self._jeton(d.nature, d.cle(valeur[debut:fin]))
+                        return valeur[:debut] + jeton + valeur[fin:]
                     return valeur
 
                 texte = d.motif.sub(remplace, texte)
@@ -482,10 +496,11 @@ class Pseudonymiseur:
     def contient_donnee(self, texte: str, noms: bool = True) -> bool:
         """Le texte porte-t-il une donnée que la pseudonymisation remplacerait ? N'écrit rien dans la table.
         `noms=False` : les détecteurs seulement (un identifiant figé avant l'ajout d'un nom reste légitime)."""
-        texte = unicodedata.normalize("NFC", texte)
+        # Un jeton posé par l'outil (« [ID-0612345678] ») n'est pas une donnée : il est retiré avant la détection.
+        texte = JETON.sub("\x1f", unicodedata.normalize("NFC", texte))
         for d in DETECTEURS:
             for m in d.motif.finditer(texte):
-                if d.valide(m.group("v") if "v" in m.re.groupindex else m.group(0)):
+                if _morceau_valide(d, m.group("v") if "v" in m.re.groupindex else m.group(0)):
                     return True
         liste = self._noms if noms else None
         return liste is not None and any(liste.search(m) for m in JETON.split(texte)[::2])

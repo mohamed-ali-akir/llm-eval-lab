@@ -252,7 +252,10 @@ def create_app(cfg: Config) -> FastAPI:
                 return  # une autre requête l'applique déjà
             try:
                 mission = charger_mission(dossier.name, dossier.parent, verifier_git=False)
-                purger_echues(mission, datetime.now(UTC))
+                if purger_echues(mission, datetime.now(UTC)).fichiers:
+                    # Un jeu échu a pu partir : ses questions ne doivent plus être servies depuis la mémoire.
+                    dataset_cache.clear()
+                    dataset_cache[cfg.dataset.name] = default_cases
             except (MissionError, OSError, sqlite3.Error):
                 pass  # la requête répond quand même ; la CLI signalera le problème
             finally:
