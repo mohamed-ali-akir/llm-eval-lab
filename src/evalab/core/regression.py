@@ -70,6 +70,7 @@ class Comparison:
     missing: list[Key]  # notes de la référence absentes de la candidate
     added: list[Key]  # notes de la candidate absentes de la référence
     cases: int  # cas communs
+    baisses: list[Flip] = field(default_factory=list)  # note en baisse sans changer de verdict (1 -> 0,5)
 
     @property
     def regressions(self) -> list[Flip]:
@@ -92,6 +93,7 @@ def compare(
     communes = sorted(set(a) & set(b))
     metrics: dict[Metric, MetricComparison] = {}
     flips: list[Flip] = []
+    baisses: list[Flip] = []
     for metric in Metric:
         cles = [k for k in communes if k[1] == metric.value]
         if not cles:
@@ -106,6 +108,8 @@ def compare(
         for k, x, y in zip(cles, va, vb, strict=True):
             avant, apres = passed(metric, x), passed(metric, y)
             if avant == apres:
+                if sens * (y - x) < 0:
+                    baisses.append(Flip(k[0], suites.get(k[0], ""), metric, x, y))
                 continue
             flips.append(Flip(k[0], suites.get(k[0], ""), metric, x, y))
             if avant:
@@ -149,6 +153,7 @@ def compare(
         missing=sorted(set(a) - set(b)),
         added=sorted(set(b) - set(a)),
         cases=len({k[0] for k in communes}),
+        baisses=baisses,
     )
 
 

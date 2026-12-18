@@ -243,7 +243,7 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
             if sous == mission.jeux and (
-                jeux_utilises is None or f.relative_to(sous).parts[0] in jeux_utilises
+                jeux_utilises is None or _jeu_utilise(sous / f.relative_to(sous).parts[0], jeux_utilises)
             ):
                 continue  # jeu d'une campagne conservée : il part avec elle, pas avant
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
@@ -332,6 +332,21 @@ def _jeux_des_campagnes(mission: Mission) -> set[str]:
         return {Path(str(r["dataset"])).name for r in store.query("SELECT DISTINCT dataset FROM runs")}
     finally:
         store.close()
+
+
+def _jeu_utilise(dossier: Path, noms: set[str]) -> bool:
+    """Le dossier est celui d'un jeu nommé par une campagne. Le nom enregistré est celui tapé (« client »,
+    « faq. ») : le système de fichiers dit s'il désigne ce dossier (« Client », « faq » sous Windows et macOS ;
+    deux dossiers distincts sous Linux)."""
+    if dossier.name in noms:
+        return True
+    for nom in noms:
+        try:
+            if (dossier.parent / nom).exists() and os.path.samefile(dossier.parent / nom, dossier):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def _elaguer_export(chemin: Path, limite: str) -> int:

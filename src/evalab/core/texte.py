@@ -13,12 +13,22 @@ def decoder(brut: bytes) -> str | None:
             return brut.decode("utf-16")
         except UnicodeDecodeError:
             return None
-    for encodage in ("utf-8-sig", "cp1252"):
+    try:
+        return brut.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    if brut.startswith(codecs.BOM_UTF8):
+        brut = brut[len(codecs.BOM_UTF8) :]
+    lignes = []
+    for ligne in brut.split(b"\n"):
         try:
-            return brut.decode(encodage)
+            lignes.append(ligne.decode("utf-8"))
         except UnicodeDecodeError:
-            pass
-    return None
+            try:
+                lignes.append(ligne.decode("cp1252"))
+            except UnicodeDecodeError:
+                return None
+    return "\n".join(lignes)
 
 
 def lire(fichier: Path) -> str | None:

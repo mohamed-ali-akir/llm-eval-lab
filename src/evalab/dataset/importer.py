@@ -118,12 +118,16 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
     suffixe = fichier.suffix.lower()
     brutes: list[tuple[int, dict[str, Any] | str]] = []
     if suffixe == ".csv":
+        csv.field_size_limit(max(csv.field_size_limit(), len(texte)))  # un document de contexte entier
         lecteur = csv.DictReader(io.StringIO(texte, newline=""), delimiter=separateur(texte))
-        if not lecteur.fieldnames or "question" not in lecteur.fieldnames:
-            raise ImportInvalide("ligne 1 : en-tête CSV sans colonne « question »")
-        for rangee in lecteur:
-            if any((v or "").strip() for k, v in rangee.items() if k is not None):
-                brutes.append((lecteur.line_num, rangee))  # une ligne « ;;; » d'Excel n'est pas un cas
+        try:
+            if not lecteur.fieldnames or "question" not in lecteur.fieldnames:
+                raise ImportInvalide("ligne 1 : en-tête CSV sans colonne « question »")
+            for rangee in lecteur:
+                if any((v or "").strip() for k, v in rangee.items() if k is not None):
+                    brutes.append((lecteur.line_num, rangee))  # une ligne « ;;; » d'Excel n'est pas un cas
+        except csv.Error as e:
+            raise ImportInvalide(f"ligne {lecteur.line_num} : CSV illisible ({e})") from e
     elif suffixe == ".jsonl":
         for numero, ligne in enumerate(texte.split("\n"), start=1):  # voir evalab.core.jsonl
             if ligne.strip():
@@ -142,6 +146,9 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
                 inconnus = set(doc) - set(Case.model_fields)
                 if inconnus:
                     raise ValueError(f"champs inconnus : {', '.join(sorted(inconnus))}")
+                for champ in ("id", "suite", "reference"):
+                    if isinstance(doc.get(champ), int | float) and not isinstance(doc[champ], bool):
+                        doc[champ] = str(doc[champ])
                 doc.setdefault("suite", SUITE_PAR_DEFAUT)
                 doc.setdefault("expected", Expected.ANSWER.value)
                 doc.setdefault("id", f"{nom}-{index:03d}")

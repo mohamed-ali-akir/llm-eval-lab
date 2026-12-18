@@ -151,7 +151,7 @@ export const api = {
   runs: () => get<Run[]>("/api/runs?limit=500"),
   run: (id: string) => get<Run>(`/api/runs/${id}`),
   cases: (id: string) => get<CaseRow[]>(`/api/runs/${id}/cases`),
-  caseDetail: (id: string, caseId: string) => get<CaseDetail>(`/api/runs/${id}/cases/${caseId}`),
+  caseDetail: (id: string, caseId: string) => get<CaseDetail>(`/api/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`),
   traces: (id: string) => get<TraceGroup[]>(`/api/runs/${id}/traces`),
   observability: () => get<{ groupes: TraceGroup[]; recents: (Span & { run_id: string; case_id: string })[] }>("/api/observability"),
   calibrations: () => get<Calibration[]>("/api/calibrations"),

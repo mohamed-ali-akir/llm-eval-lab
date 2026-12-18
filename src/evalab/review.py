@@ -127,7 +127,7 @@ def ask_labels(
     show(f"\n[{item.case.id}] {item.reason}")
     if item.case.context:
         show(f"Document : {item.case.context}")
-    show(f"Question : {item.case.question}")
+    show(f"Question : {item.case.question_notee}")
     if item.case.image:
         show(f"Image : datasets/.../{item.case.image}")
     show(f"Attendu : {item.case.expected.value} ; référence : {item.case.reference or '-'}")
