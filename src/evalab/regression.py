@@ -338,6 +338,12 @@ def load_baseline(path: Path) -> dict[str, Any]:
         or not isinstance(doc.get("dataset"), dict)
         or not isinstance(doc["dataset"].get("hash"), str)
         or not isinstance(doc.get("cases"), list)
+        or not all(isinstance(doc["config"].get(k), str) for k in ("target", "prompt"))
+        or not all(
+            isinstance(notes, dict)
+            and all(isinstance(v, int | float) and not isinstance(v, bool) for v in notes.values())
+            for notes in doc["scores"].values()
+        )
     ):
         raise GateSetupError(
             f"référence au format inattendu : {path.name} (clés « config » et « scores » attendues). "
