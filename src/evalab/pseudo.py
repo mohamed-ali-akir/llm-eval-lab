@@ -57,8 +57,9 @@ def luhn_valide(chiffres: str) -> bool:
     return total % 10 == 0
 
 
-# Séparateurs d'écriture des numéros : espace, espace insécable (U+00A0, U+202F), point, tiret.
-SEP = "[ \u00a0\u202f.-]"
+# Séparateurs d'écriture des numéros : espace, espaces insécables, fines et de chiffre (U+00A0, U+202F,
+# U+2007, U+2009, U+200A, U+3000), point, tirets (dont U+2010, U+2011 insécable, U+2013).
+SEP = "[ \u00a0\u202f\u2007\u2009\u200a\u3000.\u2010\u2011\u2013-]"
 
 
 def _compact(texte: str) -> str:
@@ -105,7 +106,7 @@ class Detecteur:
 DETECTEURS = (
     Detecteur(
         "EMAIL",
-        re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"),
+        re.compile(r"[\w.%+-][\w.%+'\u2019!&-]*@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"),
         lambda _: True,
         str.lower,
     ),
@@ -432,16 +433,31 @@ _ESPACES = " \u00a0\u202f\u2009\t"
 
 def motif_nom(nom: str) -> str:
     """Motif d'un nom de noms.txt tolérant les écritures d'un texte généré : apostrophe typographique
-    (« N’Diaye »), espace insécable ou fine (« Jean Dupont »), espaces multiples ; casse ignorée."""
+    (« N’Diaye »), espace insécable ou fine (« Jean Dupont »), espaces multiples ; casse et accents ignorés
+    (« HELENE LEFEVRE » pour « Hélène Lefèvre »)."""
     morceaux = []
     for car in unicodedata.normalize("NFC", nom):
         if car in _APOSTROPHES:
             morceaux.append("[" + re.escape(_APOSTROPHES) + "]")
         elif car in _ESPACES:
             morceaux.append(r"[\s\u00a0\u202f\u2009]+")
+        elif _base(car) in _VARIANTES:
+            morceaux.append("[" + re.escape(_VARIANTES[_base(car)]) + "]")
         else:
             morceaux.append(re.escape(car))
     return "".join(morceaux)
+
+
+def _base(car: str) -> str:
+    return unicodedata.normalize("NFD", car)[0].lower()
+
+
+# Lettres latines accentuées regroupées par lettre de base (é, è, ê, ë, e, E… ensemble).
+_VARIANTES: dict[str, str] = {}
+for _code in [*range(ord("A"), ord("Z") + 1), *range(ord("a"), ord("z") + 1), *range(0xC0, 0x180)]:
+    _car = chr(_code)
+    if _car.isalpha() and _base(_car).isascii() and _base(_car).isalpha():
+        _VARIANTES[_base(_car)] = _VARIANTES.get(_base(_car), "") + _car
 
 
 def pour_mission(dossier: Path) -> Pseudonymiseur:

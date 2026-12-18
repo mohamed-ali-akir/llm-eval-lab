@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import subprocess
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.etalonnage import meme_famille
 from evalab.licences import verifier_licence, verifier_transport
-from evalab.mission import effacer_traces
+from evalab.mission import effacer_traces, restes_de_campagne
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
@@ -277,7 +278,15 @@ def run(
         suite = sorted({pseudo.texte(s) for s in suite}) if suite else suite
         label = pseudo.texte(label) if label else label
     jeu = cfg.charger_jeu(dossier_jeu)
-    cases = select_cases(jeu, _suites_du_jeu(cfg, jeu, suite), per_suite)
+    suites_voulues = _suites_du_jeu(cfg, jeu, suite)
+    inconnues = sorted(set(suites_voulues or []) - {c.suite for c in jeu})
+    if suite and len(inconnues) == len(set(suites_voulues or [])):
+        print(
+            f"ERREUR : --suite {', '.join(suite)} : aucune suite de ce nom dans le jeu "
+            f"(suites : {', '.join(sorted({c.suite for c in jeu}))})."
+        )
+        raise typer.Exit(2)
+    cases = select_cases(jeu, suites_voulues, per_suite)
     _verifier_avant_appel(cfg, [*cibles, *([judge] if judge else [])])
     for spec in cibles:
         commune = meme_famille(spec, judge)
@@ -307,7 +316,7 @@ def run(
                 print(ligne)
         return
     store = Store(cfg.db)
-    groupe = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    groupe = f"{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
     campagnes: dict[str, list[str]] = {spec: [] for spec in cibles}
     erreurs = tentes = 0
     deja = 0.0  # dépense des campagnes précédentes de cette commande (--max-cost les couvre toutes)
@@ -777,6 +786,15 @@ def audit_report(
             f"notées. Finis-la (evalab resume {run_id}) ou passe --partiel pour un rapport qui le signale."
         )
         raise typer.Exit(2)
+    obtenues = store.query(
+        "SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status != 'error'", (run_id,)
+    )[0]["n"]
+    if not obtenues:
+        print(
+            f"ERREUR : la campagne {run_id} n'a obtenu aucune réponse (toutes en erreur) : un rapport d'audit "
+            "conclurait « aucun échec » sur un chatbot qui n'a pas répondu. Relance-la quand la cible répond."
+        )
+        raise typer.Exit(2)
     pseudo = cfg.pseudonymiseur()
     html_rapport = rapport_audit(
         store,
@@ -829,6 +847,11 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
     rows = load_rows(store, run_id, cfg.charger_jeu(dossier))
     resume = summarize(rows, run_row.get("judge"))
     if not resume:
+        erreurs = store.query(
+            "SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status='error'", (run_id,)
+        )[0]["n"]
+        if erreurs:
+            print(f"\nAUCUN TAUX : {erreurs} réponse(s) en erreur, aucune réponse notée.")
         return
     print(f"\nSCORES  {run_row.get('label')}  (juge : {run_row.get('judge') or 'aucun'})")
     if run_row.get("dataset_hash") not in (None, dataset_store.dataset_hash(dossier)):
@@ -961,8 +984,8 @@ def purge(
     """Efface des campagnes ou des relectures humaines de la base SQLite (conservation / RGPD)."""
     if not run_ref and not before and not reviews:
         raise typer.BadParameter("indique au moins --run, --before ou --reviews")
-    if before and not re.fullmatch(r"\d{4}-\d{2}-\d{2}(T.*)?", before):
-        raise typer.BadParameter("date ISO attendue : YYYY-MM-DD", param_hint="--before")
+    if before and not _date_iso(before):
+        raise typer.BadParameter("date ISO attendue : YYYY-MM-DD (date qui existe)", param_hint="--before")
     cfg = _cfg()
     store = Store(cfg.db)
     supprimees = 0
@@ -981,8 +1004,16 @@ def purge(
         try:
             rid = store.resolve_run(run_ref)
         except KeyError as e:
-            print(f"ERREUR : {e}")
-            raise typer.Exit(2) from e
+            restes, reponses_restantes = (
+                restes_de_campagne(cfg.dossier_mission, run_ref) if cfg.dossier_mission else (False, set())
+            )
+            if not restes:
+                print(f"ERREUR : {e}")
+                raise typer.Exit(2) from e
+            print(f"{run_ref} n'est plus en base : effacement de ses restes (sauvegardes, rapports).")
+            rid = run_ref
+            effacees.append(rid)
+            reponses_effacees |= reponses_restantes
         reponses_effacees |= reponses_de([rid])
         if store.purge_run(rid):
             supprimees += 1
@@ -1018,6 +1049,16 @@ def purge(
     elif vacuum:
         store.vacuum()
         print("Base SQLite compactée (VACUUM).")
+
+
+def _date_iso(texte: str) -> bool:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(T.*)?", texte):
+        return False
+    try:
+        datetime.fromisoformat(texte)
+    except ValueError:
+        return False
+    return True
 
 
 @app.command()

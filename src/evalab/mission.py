@@ -378,13 +378,18 @@ def _elaguer_table(mission: Mission) -> int:
 
 def _elaguer_table_verrouillee(mission: Mission, table: Path) -> int:
     jetons: dict[str, str] = json.loads(table.read_text(encoding="utf-8"))
-    contenus = [
-        f.read_bytes()
+    fichiers = [
+        f
         for f in mission.dossier.rglob("*")
         if f.is_file()
         and f.name not in (FICHIER_TABLE, FICHIER_NOMS)
         and not f.name.startswith(".pseudonymes-")
-    ] + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in mission.dossier.rglob("*")]
+    ]
+    contenus = (
+        [f.read_bytes() for f in fichiers]
+        + [_texte_sqlite(f) for f in fichiers]
+        + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in mission.dossier.rglob("*")]
+    )
     gardes = {
         valeur: jeton
         for valeur, jeton in jetons.items()
@@ -397,6 +402,55 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path) -> int:
     else:
         table.unlink()
     return 1
+
+
+def _texte_sqlite(fichier: Path) -> bytes:
+    """Texte de toutes les cellules d'une base SQLite (vide si le fichier n'en est pas une) : dans le fichier
+    brut, une longue valeur est découpée en pages et un jeton peut y être coupé en deux."""
+    try:
+        with fichier.open("rb") as f:
+            if f.read(16) != b"SQLite format 3\x00":
+                return b""
+        connexion = sqlite3.connect(f"{fichier.absolute().as_uri()}?mode=ro", uri=True)
+    except (OSError, sqlite3.Error):
+        return b""
+    morceaux: list[str] = []
+    try:
+        tables = [r[0] for r in connexion.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        for table in tables:
+            for ligne in connexion.execute(f'SELECT * FROM "{table.replace(chr(34), chr(34) * 2)}"'):
+                morceaux.extend(str(v) for v in ligne if isinstance(v, str))
+    except sqlite3.Error:
+        pass
+    finally:
+        connexion.close()
+    return "\n".join(morceaux).encode("utf-8")
+
+
+def restes_de_campagne(dossier: Path, run_id: str) -> tuple[bool, set[str]]:
+    """Une campagne déjà sortie de la base (purge --run interrompue) : reste-t-il une sauvegarde ou un rapport
+    qui la cite ? Rend aussi ses réponses trouvées dans les sauvegardes (pour en vider les cassettes)."""
+    mission = Mission(dossier.name, dossier, CONSERVATION_DEFAUT, LANGUE_DEFAUT)
+    trouvee, reponses = False, set()
+    for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
+        try:
+            copie = Store(sauvegarde)
+        except sqlite3.DatabaseError:
+            continue
+        try:
+            if copie.query("SELECT 1 FROM runs WHERE id=?", (run_id,)):
+                trouvee = True
+                reponses |= {
+                    str(r["response"])
+                    for r in copie.query("SELECT response FROM results WHERE run_id=?", (run_id,))
+                    if r["response"]
+                }
+        finally:
+            copie.close()
+    for rapport in sorted(mission.rapports.glob("*")) if mission.rapports.is_dir() else []:
+        if rapport.is_file() and run_id in rapport.read_text(encoding="utf-8", errors="replace"):
+            trouvee = True
+    return trouvee, reponses
 
 
 def _purge_base(base: Path, limite: str) -> tuple[int, int]:

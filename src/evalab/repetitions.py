@@ -148,4 +148,4 @@ def groupe_de(store: Store, run_id: str) -> tuple[str, list[str], int] | None:
         )
         if json.loads(str(r["config"] or "{}")).get("groupe") == groupe
     ]
-    return f"{run.get('provider')}:{run.get('model')}", ids, int(config.get("repetitions") or len(ids))
+    return f"{run.get('provider')}:{run.get('model')}", ids, len(ids)
