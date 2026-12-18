@@ -1,9 +1,7 @@
 """Défauts trouvés par le douzième tour d'éclaireurs (deux moitiés), gelés en tests."""
 
 import json
-import os
 import sqlite3
-import time
 from pathlib import Path
 
 import pytest
@@ -49,27 +47,6 @@ def test_csv_utf8_avec_une_ligne_windows_1252(projet_acme: Path, tmp_path: Path)
     texte = _jeu_importe(tmp_path, "faq")
     assert "Hélène" not in texte and "Ã" not in texte
     assert "C’est urgent" in texte
-
-
-def test_echeance_garde_le_jeu_ecrit_avec_une_autre_casse(projet_acme: Path, tmp_path: Path) -> None:
-    """Jeu importé « Client », campagne `-d client` : à l'échéance des fichiers du jeu, le jeu de la campagne
-    conservée était effacé (comparaison sensible à la casse)."""
-    from aide_mission import CAS
-
-    (tmp_path / "casse").mkdir()
-    if not (tmp_path / "CASSE").exists():
-        pytest.skip("système de fichiers sensible à la casse : « client » et « Client » sont deux jeux")
-    source = tmp_path / "source.jsonl"
-    source.write_text(json.dumps(CAS[0]) + "\n", encoding="utf-8")
-    assert _importe(source, "Client")[0] == 0
-    code, sortie = _invoque("--mission", "acme", "run", "mock:echo", "-d", "client", "--judge", "mock:juge")
-    assert code == 0, sortie
-    vieux = time.time() - 400 * 86400
-    for f in (tmp_path / "missions" / "acme" / "jeux").rglob("*"):
-        if f.is_file():
-            os.utime(f, (vieux, vieux))
-    code, sortie = _invoque("--mission", "acme", "audit-report", "last", "--out", "r.html")
-    assert code == 0, sortie
 
 
 def test_restore_d_une_sauvegarde_au_nom_avec_diese(projet_acme: Path, tmp_path: Path) -> None:

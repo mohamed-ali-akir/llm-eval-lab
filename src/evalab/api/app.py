@@ -24,6 +24,7 @@ from evalab.config import Config, JeuIntrouvable
 from evalab.core.models import Case, Metric, ResultStatus, empreinte_cas
 from evalab.core.regression import compare, decide
 from evalab.dataset import store as dataset_store
+from evalab.pseudo import Pseudonymiseur
 from evalab.regression import (
     GateConfig,
     GateSetupError,
@@ -209,11 +210,18 @@ def create_app(cfg: Config) -> FastAPI:
 
     pseudo = cfg.pseudonymiseur()
 
+    def pseudo_a_jour() -> Pseudonymiseur:
+        """Pseudonymiseur de la mission relu à chaque appel : un nom ajouté à noms.txt pendant que le tableau
+        de bord tourne est masqué tout de suite."""
+        actuel = cfg.pseudonymiseur()
+        assert actuel is not None
+        return actuel
+
     def id_enregistre(case_id: str, cases: list[Case]) -> str:
         """Identifiant tel qu'en base d'un identifiant reçu tel qu'affiché (noms du client masqués)."""
         if pseudo is None or any(c.id == case_id for c in cases):
             return case_id
-        return next((c.id for c in cases if pseudo.livrable(c.id) == case_id), case_id)
+        return next((c.id for c in cases if pseudo_a_jour().livrable(c.id) == case_id), case_id)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -247,7 +255,7 @@ def create_app(cfg: Config) -> FastAPI:
             corps = b"".join([morceau async for morceau in reponse.body_iterator])  # type: ignore[attr-defined]
             en_tetes = {k: v for k, v in reponse.headers.items() if k.lower() != "content-length"}
             return Response(
-                pseudo.livrable(corps.decode("utf-8"), balisage=False).encode("utf-8"),
+                pseudo_a_jour().livrable(corps.decode("utf-8"), balisage=False).encode("utf-8"),
                 status_code=reponse.status_code,
                 headers=en_tetes,
             )
@@ -406,8 +414,8 @@ def create_app(cfg: Config) -> FastAPI:
             ]
             if not exactes:
                 for r in lignes:
-                    if pseudo.livrable(r["case_id"], balisage=False) == review.case_id and (
-                        pseudo.livrable(r["response"] or "", balisage=False) == review.response
+                    if pseudo_a_jour().livrable(r["case_id"], balisage=False) == review.case_id and (
+                        pseudo_a_jour().livrable(r["response"] or "", balisage=False) == review.response
                     ):
                         review.case_id, review.response = r["case_id"], r["response"]
                         break
@@ -542,7 +550,8 @@ def create_app(cfg: Config) -> FastAPI:
                 c_run = cases_for_run(rid)
                 if ref == a:
                     cases_compare = c_run
-                notes.append(run_scores(store, rid, c_run, humains=a != "reference"))
+                # Même instrument des deux côtés (comme `evalab compare`) : sans relecture humaine.
+                notes.append(run_scores(store, rid, c_run, humains=False))
                 etiquettes.append(f"{r_meta.get('label') or rid} [{rid}]")
         if len(runs_meta) == 2:
             warnings = _incompatibilites(runs_meta[0], runs_meta[1])

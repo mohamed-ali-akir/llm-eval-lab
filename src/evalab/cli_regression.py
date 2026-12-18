@@ -206,7 +206,8 @@ def register(app: typer.Typer) -> None:
         )
         cases = cfg.charger_jeu(dossier)
         suites = {c.id: c.suite for c in cases}
-        notes = [run_scores(store, rid, cases) for rid in ids]
+        # Mesure automatique des deux côtés : une relecture humaine ne vaut que pour le texte exact relu.
+        notes = [run_scores(store, rid, cases, humains=False) for rid in ids]
         labels = [f"{run.get('label')} [{rid}]" for run, rid in zip(runs, ids, strict=True)]
         ecarts = incomparable(runs[0], runs[1], dataset_store.dataset_hash(dossier))
         if ecarts and not force:

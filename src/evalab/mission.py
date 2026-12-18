@@ -14,12 +14,21 @@ import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from evalab.core import jsonl
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.langue import LANGUE_DEFAUT, Langue, lire_langue
 from evalab.providers.cache import elaguer_cassette, oublier_reponses
-from evalab.pseudo import FICHIER_NOMS, FICHIER_TABLE, ecrire_table, verrou_table
+from evalab.pseudo import (
+    FICHIER_DATES,
+    FICHIER_NOMS,
+    FICHIER_TABLE,
+    ecrire_table,
+    lire_dates,
+    rang_de,
+    verrou_table,
+)
 from evalab.store.db import Store
 
 MARQUEUR = ".evalab-mission"
@@ -240,14 +249,10 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # est élaguée : seules restent les valeurs dont le jeton figure encore dans une donnée de la mission.
     table = mission.dossier / FICHIER_TABLE
     table_echue = table.is_file() and table.stat().st_mtime < limite.timestamp()
-    # Base illisible : on ne sait pas quels jeux ses campagnes utilisent, ils restent tous jusqu'à sa restauration.
-    jeux_utilises = None if base_illisible is not None else _jeux_des_campagnes(mission)
+    # Contrat, art. 7 : un jeu part à l'échéance de sa collecte (son import), même si une campagne plus récente
+    # l'utilise ; le rapport de cette campagne ne peut alors plus être regénéré.
     for sous in mission.sous_dossiers:
         for f in sous.rglob("*"):
-            if sous == mission.jeux and (
-                jeux_utilises is None or _jeu_utilise(sous / f.relative_to(sous).parts[0], jeux_utilises)
-            ):
-                continue  # jeu d'une campagne conservée : il part avec elle, pas avant
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
                 f.unlink()
                 fichiers += 1
@@ -274,8 +279,14 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # Sonde 3 : la table de correspondance est réécrite à chaque nouveau jeton, sa date ne dit donc rien
     # de l'âge des valeurs. Après une purge, seules restent les valeurs dont le jeton figure encore dans
     # une donnée de la mission.
-    if base_illisible is None and (campagnes or relectures or fichiers or table_echue):
-        fichiers += _elaguer_table(mission)  # base illisible : on ne sait pas quels jetons elle cite encore
+    collecte_echue = any(
+        jour < limite.date().isoformat()
+        for jour in lire_dates(mission.dossier / FICHIER_TABLE)["vu"].values()
+    )
+    if base_illisible is None and (campagnes or relectures or fichiers or table_echue or collecte_echue):
+        fichiers += _elaguer_table(
+            mission, limite.date().isoformat()
+        )  # base illisible : on ne sait pas quels jetons elle cite encore
     return BilanPurge(campagnes, relectures, fichiers, base_illisible=base_illisible)
 
 
@@ -325,32 +336,6 @@ def effacer_traces(
     return rapports, _elaguer_table(mission)
 
 
-def _jeux_des_campagnes(mission: Mission) -> set[str]:
-    """Noms des jeux de la mission utilisés par une campagne encore en base (après la purge des échues)."""
-    if not mission.db.exists():
-        return set()
-    store = Store(mission.db)
-    try:
-        return {Path(str(r["dataset"])).name for r in store.query("SELECT DISTINCT dataset FROM runs")}
-    finally:
-        store.close()
-
-
-def _jeu_utilise(dossier: Path, noms: set[str]) -> bool:
-    """Le dossier est celui d'un jeu nommé par une campagne. Le nom enregistré est celui tapé (« client »,
-    « faq. ») : le système de fichiers dit s'il désigne ce dossier (« Client », « faq » sous Windows et macOS ;
-    deux dossiers distincts sous Linux)."""
-    if dossier.name in noms:
-        return True
-    for nom in noms:
-        try:
-            if (dossier.parent / nom).exists() and os.path.samefile(dossier.parent / nom, dossier):
-                return True
-        except (OSError, ValueError):
-            continue
-    return False
-
-
 def _elaguer_export(chemin: Path, limite: str) -> int:
     """Retire d'un export JSONL les lignes dont `created_at` précède la limite ; rend 1 si le fichier a changé."""
     objets, illisibles = jsonl.objets_lisibles(chemin)
@@ -366,23 +351,32 @@ def _elaguer_export(chemin: Path, limite: str) -> int:
     return 1
 
 
-def _elaguer_table(mission: Mission) -> int:
-    """Retire de la table de correspondance les valeurs dont le jeton n'apparaît plus nulle part dans la
-    mission (base, jeux, cassettes, rapports, sauvegardes) ; rend 1 si la table a changé."""
+def _elaguer_table(mission: Mission, limite: str | None = None) -> int:
+    """Retire de la table de correspondance les valeurs collectées pour la dernière fois avant `limite`
+    (contrat, art. 7 : même si un jeton les cite encore), puis celles dont le jeton n'apparaît plus nulle part
+    dans la mission (base, jeux, cassettes, rapports, sauvegardes) ; rend 1 si la table a changé."""
     table = mission.dossier / FICHIER_TABLE
     if not table.is_file():
         return 0
     with verrou_table(table):
-        return _elaguer_table_verrouillee(mission, table)
+        return _elaguer_table_verrouillee(mission, table, limite)
 
 
-def _elaguer_table_verrouillee(mission: Mission, table: Path) -> int:
+def _elaguer_table_verrouillee(mission: Mission, table: Path, limite: str | None = None) -> int:
     jetons: dict[str, str] = json.loads(table.read_text(encoding="utf-8"))
+    dates = lire_dates(table)
+    echus = {j for j in jetons.values() if limite and dates["vu"].get(j, limite) < limite}
+    if echus:
+        jetons = {v: j for v, j in jetons.items() if j not in echus}
+        _retenir_rangs(dates, echus)
+        _ecrire_table_et_dates(table, jetons, dates)
+        if not jetons:
+            return 1
     fichiers = [
         f
         for f in mission.dossier.rglob("*")
         if f.is_file()
-        and f.name not in (FICHIER_TABLE, FICHIER_NOMS)
+        and f.name not in (FICHIER_TABLE, FICHIER_NOMS, FICHIER_DATES)
         and not f.name.startswith(".pseudonymes-")
     ]
     contenus = (
@@ -396,12 +390,26 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path) -> int:
         if any(jeton.encode("utf-8") in contenu for contenu in contenus)
     }
     if gardes == jetons:
-        return 0
-    if gardes:
-        ecrire_table(table, gardes)
-    else:
-        table.unlink()
+        return 1 if echus else 0
+    _retenir_rangs(dates, set(jetons.values()) - set(gardes.values()))
+    _ecrire_table_et_dates(table, gardes, dates)
     return 1
+
+
+def _retenir_rangs(dates: dict[str, dict[str, Any]], retires: set[str]) -> None:
+    """Un jeton retiré garde son rang réservé : un nouveau jeton de même nature ne le reprend jamais."""
+    for jeton in retires:
+        dates["vu"].pop(jeton, None)
+        if (rang := rang_de(jeton)) is not None:
+            dates["rangs"][rang[0]] = max(int(dates["rangs"].get(rang[0], 0)), rang[1])
+
+
+def _ecrire_table_et_dates(table: Path, jetons: dict[str, str], dates: dict[str, dict[str, Any]]) -> None:
+    ecrire_table(table.with_name(FICHIER_DATES), dates)
+    if jetons:
+        ecrire_table(table, jetons)
+    elif table.is_file():
+        table.unlink()
 
 
 def _texte_sqlite(fichier: Path) -> bytes:

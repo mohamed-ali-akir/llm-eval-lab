@@ -789,12 +789,12 @@ def audit_report(
             f"notées. Finis-la (evalab resume {run_id}) ou passe --partiel pour un rapport qui le signale."
         )
         raise typer.Exit(2)
-    obtenues = store.query(
-        "SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status != 'error'", (run_id,)
-    )[0]["n"]
+    obtenues = store.query("SELECT COUNT(*) AS n FROM results WHERE run_id=? AND status = 'ok'", (run_id,))[
+        0
+    ]["n"]
     if not obtenues:
         print(
-            f"ERREUR : la campagne {run_id} n'a obtenu aucune réponse (toutes en erreur) : un rapport d'audit "
+            f"ERREUR : la campagne {run_id} n'a obtenu aucune réponse (toutes en erreur ou ignorées) : un rapport d'audit "
             "conclurait « aucun échec » sur un chatbot qui n'a pas répondu. Relance-la quand la cible répond."
         )
         raise typer.Exit(2)

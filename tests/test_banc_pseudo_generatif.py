@@ -36,6 +36,8 @@ NUMEROS = {
     "international": ["+33", "6", "12", "34", "56", "78"],
     "iban": ["FR76", "3000", "6000", "0112", "3456", "7890", "189"],
     "carte": ["4111", "1111", "1111", "1111"],
+    "nir": ["1", "85", "05", "78", "006", "084", "91"],
+    "nir sans clé": ["2", "85", "05", "78", "006", "084"],
 }
 
 ADRESSES = [
@@ -78,6 +80,7 @@ ORDINAIRES = [
     "version 1{s}2{s}3",
     "ISO 9001, norme NF{s}525",
     "à 12:30, salle 4",
+    "référence 1{s}23{s}45{s}67{s}890{s}123",
     "commande n° 2024{s}0612",
     "Je n'aime pas attendre, Marie s'est mariée à la Côte d'Ivoire.",
 ]
