@@ -11,7 +11,7 @@ from evalab.cli import app
 from evalab.cli_mission import activer
 from evalab.config import activer_mission, load_config
 from evalab.core.models import Case
-from evalab.core.scoring import exact_answer, matches_number, numbers
+from evalab.core.scoring import exact_answer, exact_scores, matches_number, numbers
 from evalab.providers import testing
 
 RACINE = Path(__file__).resolve().parent.parent
@@ -119,7 +119,8 @@ def test_valeur_ecrite_autrement(reference: str, reponse: str) -> None:
 
 def test_phrase_de_reference_absente_laissee_au_juge() -> None:
     cas = _cas("Le remboursement est versé sous deux semaines sur le compte d'origine")
-    assert exact_answer(cas, "Vous serez remboursé dans les quinze jours.") is None
+    (score,) = exact_scores(cas, "Vous serez remboursé dans les quinze jours.")
+    assert score.source != "exact", score  # le juge la remplace
 
 
 def test_readme_ne_dit_pas_etabli_l_effet_v2() -> None:

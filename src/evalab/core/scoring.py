@@ -133,12 +133,14 @@ _UNITES = {"h", "min", "mn", "s", "j", "km", "m", "cm", "mm", "kg", "g", "l", "m
 
 def _mots(texte: str) -> list[str]:
     """Mots normalisés, nombres écrits en lettres remplacés par leurs chiffres (« deux » → « 2 ») et unité
-    collée à son nombre (« 9 h » → « 9h ») : deux écritures d'une même valeur se comparent mot à mot."""
+    séparée de son nombre (« 9h » → « 9 h ») : deux écritures d'une même valeur se comparent mot à mot, et une
+    référence « 48 » se trouve dans « sous 48 h »."""
     mots: list[str] = []
     for mot in normalize(texte).split():
         mot = _NOMBRES_EN_LETTRES.get(mot, mot)
-        if mot in _UNITES and mots and mots[-1].isdigit():
-            mots[-1] += mot
+        colle = re.fullmatch(r"(\d+)([a-z]+)", mot)
+        if colle and colle.group(2) in _UNITES:
+            mots += [colle.group(1), colle.group(2)]
         else:
             mots.append(mot)
     return mots
@@ -245,9 +247,7 @@ def exact_answer(case: Case, response: str, rivals: Sequence[str] = ()) -> bool 
         return None if number_after_answer(case.numeric, response, case.question) else True
     if case.reference:
         if not matches_text(case.accepted_answers(), response):
-            # Une valeur courte absente est une erreur ; une phrase de référence peut être dite autrement :
-            # c'est au juge de trancher, pas au contrôle mot à mot.
-            return None if len(_mots(case.reference)) > _MOTS_VALEUR else False
+            return False
         return None if rivals and matches_text(list(rivals), response) else True
     return None
 
@@ -268,7 +268,10 @@ def exact_scores(case: Case, response: str, rivals: Sequence[str] = ()) -> list[
         ok = exact_answer(case, response, rivals)
         if ok is not None:
             why = f"référence « {case.reference} » {'trouvée' if ok else 'absente'}"
-            add(Metric.ACCURACY, ok, why, SOURCE)
+            # Une phrase de référence absente mot à mot peut être dite autrement : 0 au niveau « regle », que le
+            # juge remplace ; sans juge, le cas reste compté en échec (pas retiré du taux).
+            phrase = not ok and case.numeric is None and len(_mots(case.reference or "")) > _MOTS_VALEUR
+            add(Metric.ACCURACY, ok, why, SOURCE_RULE if phrase else SOURCE)
             if case.context:
                 add(Metric.FAITHFULNESS, ok, why)
     elif case.expected == Expected.ABSTAIN:

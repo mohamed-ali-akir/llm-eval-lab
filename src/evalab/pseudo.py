@@ -313,7 +313,7 @@ class Pseudonymiseur:
     def __init__(self, table: Path, noms: list[str] | None = None, fichier_noms: Path | None = None) -> None:
         self._table = table
         self._fichier_noms = fichier_noms
-        self._verrou = threading.Lock()
+        self._verrou = threading.RLock()  # réentrant : la console masquée relit les noms
         self._jetons: dict[str, str] = {}
         if table.is_file():
             self._jetons = json.loads(table.read_text(encoding="utf-8"))
@@ -561,7 +561,7 @@ def pseudonymiser_cas(
 
 
 _instances: dict[Path, Pseudonymiseur] = {}
-_verrou_instances = threading.Lock()
+_verrou_instances = threading.RLock()
 
 
 _APOSTROPHES = "'\u2019\u02bc\u2018`\u00b4"

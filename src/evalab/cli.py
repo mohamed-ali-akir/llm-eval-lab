@@ -7,6 +7,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -34,7 +35,7 @@ from evalab.mission import effacer_traces, restes_de_campagne
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
-from evalab.providers.factory import make_provider, parse_target
+from evalab.providers.factory import FOURNISSEURS, make_provider, parse_target
 from evalab.providers.http_client import charger_cibles
 from evalab.pseudo import Pseudonymiseur, pseudonymiser_cas
 from evalab.runner import PLAFOND_ATTEINT, QUOTA_EPUISE, Outcome, execute
@@ -124,12 +125,27 @@ class SortieMasquee(io.TextIOBase):
     def __init__(self, flux: TextIO, cfg: Config, mission: str) -> None:
         self._flux, self._cfg = flux, cfg
         nom = re.escape(mission)
+        fournisseurs = "|".join(re.escape(f) for f in FOURNISSEURS)
         self._intact = re.compile(
-            r"(?<![\w\[])[A-Za-z][\w.+-]*:[^\s,;»)\]]+"  # provider:modèle, C:\…, http://…
+            rf"(?<![\w\[])(?:{fournisseurs}):[^\s,;»)\]]+"  # cible ou juge : mock:claude, http:sav
+            + r"|(?<![\w/\\])[A-Za-z]:[/\\][^\s,;»)\]]*"  # chemin absolu Windows
             + rf"|missions?[/\\ ]{nom}\b|--mission[ =]{nom}\b|-m {nom}\b"
         )
+        self._local = threading.local()
 
     def write(self, texte: str) -> int:
+        if getattr(self._local, "en_cours", False):
+            # Avertissement émis pendant le masquage lui-même (dates de la table illisibles…) : ce texte vient de
+            # l'outil, pas du client ; le masquer relancerait le masquage.
+            self._flux.write(texte)
+            return len(texte)
+        self._local.en_cours = True
+        try:
+            return self._ecrire(texte)
+        finally:
+            self._local.en_cours = False
+
+    def _ecrire(self, texte: str) -> int:
         gardes: list[str] = []
 
         def garde(m: re.Match[str]) -> str:
