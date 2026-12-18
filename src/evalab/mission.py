@@ -448,7 +448,9 @@ def restes_de_campagne(dossier: Path, run_id: str) -> tuple[bool, set[str]]:
         finally:
             copie.close()
     for rapport in sorted(mission.rapports.glob("*")) if mission.rapports.is_dir() else []:
-        if rapport.is_file() and run_id in rapport.read_text(encoding="utf-8", errors="replace"):
+        if rapport.is_file() and re.search(
+            rf"(?<![\w-]){re.escape(run_id)}(?![\w-])", rapport.read_text(encoding="utf-8", errors="replace")
+        ):
             trouvee = True
     return trouvee, reponses
 

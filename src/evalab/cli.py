@@ -279,11 +279,14 @@ def run(
         label = pseudo.texte(label) if label else label
     jeu = cfg.charger_jeu(dossier_jeu)
     suites_voulues = _suites_du_jeu(cfg, jeu, suite)
-    inconnues = sorted(set(suites_voulues or []) - {c.suite for c in jeu})
-    if suite and len(inconnues) == len(set(suites_voulues or [])):
+    # Chaque nom demandé doit désigner une suite du jeu, sous son nom pseudonymisé ou tel qu'importé avant
+    # l'ajout d'un nom à noms.txt (voir _suites_du_jeu).
+    du_jeu = {c.suite for c in jeu}
+    inconnues = [s for s in suite or [] if not set(_suites_du_jeu(cfg, jeu, [s]) or []) & du_jeu]
+    if inconnues:
         print(
-            f"ERREUR : --suite {', '.join(suite)} : aucune suite de ce nom dans le jeu "
-            f"(suites : {', '.join(sorted({c.suite for c in jeu}))})."
+            f"ERREUR : --suite {', '.join(inconnues)} : aucune suite de ce nom dans le jeu "
+            f"(suites : {', '.join(sorted(du_jeu))})."
         )
         raise typer.Exit(2)
     cases = select_cases(jeu, suites_voulues, per_suite)
@@ -1005,7 +1008,9 @@ def purge(
             rid = store.resolve_run(run_ref)
         except KeyError as e:
             restes, reponses_restantes = (
-                restes_de_campagne(cfg.dossier_mission, run_ref) if cfg.dossier_mission else (False, set())
+                restes_de_campagne(cfg.dossier_mission, run_ref)
+                if cfg.dossier_mission and re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6,}", run_ref)
+                else (False, set())
             )
             if not restes:
                 print(f"ERREUR : {e}")

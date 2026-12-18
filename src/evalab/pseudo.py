@@ -58,8 +58,8 @@ def luhn_valide(chiffres: str) -> bool:
 
 
 # Séparateurs d'écriture des numéros : espace, espaces insécables, fines et de chiffre (U+00A0, U+202F,
-# U+2007, U+2009, U+200A, U+3000), point, tirets (dont U+2010, U+2011 insécable, U+2013).
-SEP = "[ \u00a0\u202f\u2007\u2009\u200a\u3000.\u2010\u2011\u2013-]"
+# U+2007, U+2009, U+200A, U+3000), point, tirets (dont U+2010, U+2011 insécable).
+SEP = "[ \u00a0\u202f\u2007\u2009\u200a\u3000.\u2010\u2011-]"
 
 
 def _compact(texte: str) -> str:
@@ -224,6 +224,7 @@ class Pseudonymiseur:
             if propres
             else None
         )
+        self._canon = {_sans_accents(_cle_normale(n.casefold())): _cle_normale(n.casefold()) for n in propres}
         self._lu = self._etat_fichiers()
 
     def _etat_fichiers(self) -> tuple[tuple[int, int] | None, ...]:
@@ -278,8 +279,10 @@ class Pseudonymiseur:
         brute = trouve.casefold()
         if f"NOM:{brute}" in self._jetons:
             return brute
-        cle = "".join("'" if c in _APOSTROPHES else " " if c in _ESPACES or c.isspace() else c for c in brute)
-        return re.sub(" +", " ", cle)
+        cle = _cle_normale(brute)
+        if not any(c.islower() for c in trouve):
+            return self._canon.get(_sans_accents(cle), cle)
+        return cle
 
     def _enregistre(self) -> None:
         ecrire_table(self._table, self._jetons)
@@ -433,19 +436,31 @@ _ESPACES = " \u00a0\u202f\u2009\t"
 
 def motif_nom(nom: str) -> str:
     """Motif d'un nom de noms.txt tolérant les écritures d'un texte généré : apostrophe typographique
-    (« N’Diaye »), espace insécable ou fine (« Jean Dupont »), espaces multiples ; casse et accents ignorés
-    (« HELENE LEFEVRE » pour « Hélène Lefèvre »)."""
-    morceaux = []
+    (« N’Diaye »), espace insécable ou fine (« Jean Dupont »), espaces multiples ; casse ignorée, et accents
+    aussi pour un nom tout en capitales (« HELENE LEFEVRE » pour « Hélène Lefèvre » ; « aime » reste un verbe
+    face à « Aimé »)."""
+    exact, capitales = [], []
     for car in unicodedata.normalize("NFC", nom):
         if car in _APOSTROPHES:
-            morceaux.append("[" + re.escape(_APOSTROPHES) + "]")
+            exact.append("[" + re.escape(_APOSTROPHES) + "]")
+            capitales.append(exact[-1])
         elif car in _ESPACES:
-            morceaux.append(r"[\s\u00a0\u202f\u2009]+")
-        elif _base(car) in _VARIANTES:
-            morceaux.append("[" + re.escape(_VARIANTES[_base(car)]) + "]")
+            exact.append(r"[\s\u00a0\u202f\u2009]+")
+            capitales.append(exact[-1])
         else:
-            morceaux.append(re.escape(car))
-    return "".join(morceaux)
+            exact.append(re.escape(car))
+            variantes = "".join(v for v in _VARIANTES.get(_base(car), "") if v.isupper())
+            capitales.append("[" + re.escape(variantes) + "]" if variantes else re.escape(car.upper()))
+    return "(?:" + "".join(exact) + "|(?-i:" + "".join(capitales) + "))"
+
+
+def _cle_normale(brute: str) -> str:
+    cle = "".join("'" if c in _APOSTROPHES else " " if c in _ESPACES or c.isspace() else c for c in brute)
+    return re.sub(" +", " ", cle)
+
+
+def _sans_accents(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c))
 
 
 def _base(car: str) -> str:
