@@ -5,7 +5,7 @@ conclusion ferme que sur les cas où chaque cible répond de la même façon d'u
 
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from statistics import median
 
@@ -129,19 +129,37 @@ def latences(cas: Sequence[CasRepete]) -> tuple[float, float] | None:
     return (percentile(lat, 50), percentile(lat, 95)) if lat else None
 
 
-def lignes(cible: str, cas: Sequence[CasRepete], k: int) -> list[str]:
+def passages_notes(cas: Sequence[CasRepete]) -> int:
+    """Nombre de répétitions où au moins un cas a reçu une note (pas le maximum par cas : le passage 1 peut
+    noter le cas a et le passage 2 le cas b)."""
+    n = max((len(c.notes) for c in cas), default=0)
+    return sum(1 for i in range(n) if any(i < len(c.notes) and c.notes[i] for c in cas))
+
+
+def lignes(
+    cible: str, cas: Sequence[CasRepete], k: int, masque: Callable[[str], str] = lambda t: t
+) -> list[str]:
     """Bilan des répétitions d'une cible, affiché à la fin de `evalab run --repeat`."""
     if not cas:
         return [f"\nRÉPÉTITIONS  {cible} : aucun cas joué dans toutes les répétitions."]
+    notes = passages_notes(cas)
+    if notes < 2:
+        return [
+            f"\nRÉPÉTITIONS  {cible}  ({k} passages, {notes} noté(s)) : stabilité non mesurée "
+            "(il faut deux passages notés)."
+        ]
+    mesures = [c for c in cas if c.mesure]
     instables = [c for c in cas if not c.stable]
     sortie = [
         f"\nRÉPÉTITIONS  {cible}  ({k} passages, {len(cas)} cas) : accord moyen "
-        f"{pourcent(sum(c.accord for c in cas) / len(cas), espace='')}"
+        + (pourcent(sum(c.accord for c in mesures) / len(mesures), espace="") if mesures else "—")
     ]
+    if len(mesures) < len(cas):
+        sortie.append(f"  {len(cas) - len(mesures)} cas notés dans un seul passage : stabilité non mesurée.")
     if instables:
         sortie.append(f"  {len(instables)} cas instable(s), exclus des conclusions fermes :")
         sortie += [
-            f"    {c.case_id}  accord {pourcent(c.accord, espace='')}  ({' | '.join(c.signatures)})"
+            f"    {masque(c.case_id)}  accord {pourcent(c.accord, espace='')}  ({' | '.join(c.signatures)})"
             for c in instables
         ]
     else:

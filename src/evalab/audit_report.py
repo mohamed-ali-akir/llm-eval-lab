@@ -619,7 +619,7 @@ def rapport_audit(
         instables = [c for c in repetes if not c.stable]
         lat = repetitions.latences(repetes)
         mesures = [c for c in repetes if c.mesure]
-        passages_notes = max((sum(1 for n in c.notes if n) for c in repetes), default=0)
+        passages_notes = repetitions.passages_notes(repetes)
         accord = _pct(sum(c.accord for c in mesures) / len(mesures)) if mesures else "—"
         parties += [
             f'<section id="repetitions"><h2>{tx.repetitions}</h2>',

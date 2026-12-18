@@ -2,6 +2,7 @@
 
 import dataclasses
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -41,7 +42,10 @@ NOMS = {
 MAX_BASCULES = 20
 
 
-def print_comparison(cmp: Comparison, label_a: str, label_b: str) -> None:
+def print_comparison(
+    cmp: Comparison, label_a: str, label_b: str, masque: Callable[[str], str] = lambda t: t
+) -> None:
+    label_a, label_b = masque(label_a), masque(label_b)
     typer.echo(f"\nCOMPARAISON  A = {label_a}  ->  B = {label_b}  ({cmp.cases} cas communs)")
     typer.echo(
         f"  {'métrique':<15} {'n':>3} {'A':>6} {'B':>6} {'gain':>7}  {'IC95 du gain':<17} "
@@ -63,13 +67,15 @@ def print_comparison(cmp: Comparison, label_a: str, label_b: str) -> None:
             continue
         typer.echo(f"\n{titre} ({len(bascules)}) :")
         for f in bascules[:MAX_BASCULES]:
-            typer.echo(f"  {f.case_id:<24} {f.suite:<14} {f.metric.value:<14} {f.before:g} -> {f.after:g}")
+            typer.echo(
+                f"  {masque(f.case_id):<24} {masque(f.suite):<14} {f.metric.value:<14} {f.before:g} -> {f.after:g}"
+            )
         if len(bascules) > MAX_BASCULES:
             typer.echo(f"  … et {len(bascules) - MAX_BASCULES} autres")
     if cmp.missing:
         typer.echo(f"\nNotes de A absentes de B : {len(cmp.missing)}")
         for case_id, metric in cmp.missing[:MAX_BASCULES]:
-            typer.echo(f"  {case_id:<24} {metric}")
+            typer.echo(f"  {masque(case_id):<24} {metric}")
 
 
 def incomparable(a: dict[str, Any], b: dict[str, Any], dataset_hash: str) -> list[str]:
@@ -156,13 +162,13 @@ def _jeu_de_la_barriere(cfg: Config, suite: str | None) -> Config:
     raise GateSetupError(f"suite « {suite} » introuvable dans {cfg.dossier_jeux} ni dans datasets/")
 
 
-def print_decision(decision: GateDecision) -> None:
+def print_decision(decision: GateDecision, masque: Callable[[str], str] = lambda t: t) -> None:
     if decision.passed:
         typer.echo("\nBARRIÈRE : OK, aucune régression au-delà des seuils.")
         return
     typer.echo("\nBARRIÈRE : RÉGRESSION")
     for r in decision.reasons:
-        typer.echo(f"  - {r}")
+        typer.echo(f"  - {masque(r)}")
 
 
 def _afficher_puissance(gate: GateConfig, run: SuiteRun, chemin: Path, relire: bool = True) -> str | None:
@@ -226,7 +232,7 @@ def register(app: typer.Typer) -> None:
             raise typer.Exit(2)
         for e in ecarts:
             typer.echo(f"ATTENTION : {e}")
-        print_comparison(compare(notes[0], notes[1], suites), labels[0], labels[1])
+        print_comparison(compare(notes[0], notes[1], suites), labels[0], labels[1], cfg.console)
 
     @app.command("gate")
     def gate_cmd(
@@ -299,8 +305,11 @@ def register(app: typer.Typer) -> None:
                 )
             alerte = _afficher_puissance(gate, run, chemin, relire=not update_baseline)
             if update_baseline:
-                write_baseline(chemin, baseline_document(gate, run, cfg.dataset.name))
-                affiche = chemin.relative_to(cfg.root) if chemin.is_relative_to(cfg.root) else chemin
+                ecrit = baseline_path(cfg, gate.baseline, ecriture=True)
+                write_baseline(ecrit, baseline_document(gate, run, cfg.dataset.name))
+                if ecrit != chemin:
+                    chemin.unlink(missing_ok=True)  # ancienne référence au nom du client en clair
+                affiche = ecrit.relative_to(cfg.root) if ecrit.is_relative_to(cfg.root) else ecrit
                 typer.echo(f"Référence écrite : {affiche.as_posix()}")
                 return
             doc = load_baseline(chemin)
@@ -319,9 +328,9 @@ def register(app: typer.Typer) -> None:
         suites = {c.id: c.suite for c in run.cases}
         cmp = compare(baseline_scores(doc), run.scores, suites)
         libelle_ref = f"référence {gate.baseline} ({doc['config']['target']} + {doc['config']['prompt']})"
-        print_comparison(cmp, libelle_ref, f"{gate.target} + {gate.prompt}")
+        print_comparison(cmp, libelle_ref, f"{gate.target} + {gate.prompt}", cfg.console)
         decision = decide(cmp, gate.thresholds)
-        print_decision(decision)
+        print_decision(decision, cfg.console)
         if rapport is not None:
             if cfg.dossier_mission is not None:
                 rapport = cfg.dossier_mission / "rapports" / cfg.nom_de_fichier(rapport.name)

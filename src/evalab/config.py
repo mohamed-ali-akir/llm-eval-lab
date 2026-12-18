@@ -54,6 +54,13 @@ class Config:
         pseudo = self.pseudonymiseur()
         return pseudo.texte(nom) if pseudo is not None else nom
 
+    def console(self, texte: str) -> str:
+        """En mission, une donnée affichée dans la console (libellé, identifiant de cas, suite) passe par le
+        filtre final des livrables : un nom ajouté à noms.txt après l'enregistrement n'y sort pas en clair.
+        Réservé aux données : une commande à recopier, une cible ou un chemin ne passent pas par ici."""
+        pseudo = self.pseudonymiseur()
+        return pseudo.livrable(texte, balisage=False) if pseudo is not None else texte
+
     def charger_jeu(self, dossier: Path) -> "list[Case]":
         """Cas d'un jeu ; en mission, pseudonymisés comme les réponses (jeu du projet passé par -d compris)."""
         cases = dataset_store.load(dossier)

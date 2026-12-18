@@ -1,17 +1,15 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
 import dataclasses
-import io
 import json
 import re
 import sqlite3
 import subprocess
-import sys
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, TextIO
+from typing import Annotated, Any
 
 import typer
 from typer.core import TyperGroup
@@ -116,30 +114,8 @@ def _juge_exige_en_mission(cfg: Config, judge: str | None) -> None:
         raise typer.Exit(2)
 
 
-class SortieMasquee(io.TextIOBase):
-    """Flux de sortie qui masque les noms du client (filtre final des livrables) avant d'écrire."""
-
-    def __init__(self, flux: TextIO, pseudo: Pseudonymiseur) -> None:
-        self._flux, self._pseudo = flux, pseudo
-
-    def write(self, texte: str) -> int:
-        self._flux.write(self._pseudo.livrable(texte, balisage=False))
-        return len(texte)
-
-    def flush(self) -> None:
-        self._flux.flush()
-
-    def isatty(self) -> bool:
-        return self._flux.isatty()
-
-    @property
-    def encoding(self) -> str:  # type: ignore[override]
-        return self._flux.encoding
-
-
 @app.callback()
 def principal(
-    ctx: typer.Context,
     mission: Annotated[
         str | None,
         typer.Option(
@@ -149,14 +125,6 @@ def principal(
 ) -> None:
     """Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité."""
     cli_mission.activer(mission)
-    if mission is not None:
-        # Comme les rapports et l'API : un identifiant, une suite ou un libellé enregistrés avant l'ajout d'un
-        # nom à noms.txt ne sortent jamais en clair dans la console (gate, compare, runs, messages d'erreur).
-        pseudo = load_config(None).pseudonymiseur()
-        if pseudo is not None:
-            ancien = sys.stdout
-            sys.stdout = SortieMasquee(ancien, pseudo)
-            ctx.call_on_close(lambda: setattr(sys, "stdout", ancien))
 
 
 @app.command()
@@ -403,7 +371,9 @@ def run(
             tentes += n
     if repeat > 1:
         for spec, ids in campagnes.items():
-            for ligne in repetitions.lignes(spec, repetitions.analyser(store, ids, cases), repeat):
+            for ligne in repetitions.lignes(
+                spec, repetitions.analyser(store, ids, cases), repeat, cfg.console
+            ):
                 print(ligne)
     store.close()
     _seuil_erreurs(erreurs, tentes, max_errors)
@@ -488,7 +458,11 @@ def _campagne(
     )
     _arret_quota(store, run_id, outcomes)
     sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
-    if sautes or plafond_depasse():
+    tarif_juge = estimation.tarif_de(judge, estimation.table_tarifs(cfg.raw)) if judge else None
+    juge_payant = judge is not None and (tarif_juge is None or tarif_juge.entree > 0 or tarif_juge.sortie > 0)
+    # Plafond atteint pile, tous les cas joués : un juge payant le dépasserait (notation non lancée) ; un juge
+    # local ne coûte rien, la campagne est notée et finie.
+    if sautes or plafond_depasse() or (plafond_atteint() and juge_payant):
         store.finish_run(run_id, "interrupted")
         print(
             f"ARRÊT : plafond de {max_cost:.4f} $ atteint (dépense {deja + estimation.depense(store, run_id, cfg.raw):.4f} $) ; "
@@ -504,15 +478,16 @@ def _campagne(
         cache,
         concurrency,
         dataset_dir=dossier_jeu,
-        arret=plafond_depasse if max_cost is not None else None,
+        arret=plafond_atteint if max_cost is not None and juge_payant else None,
     )
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
-    if not (plafond_depasse() and judge):
+    notation_arretee = juge_payant and plafond_atteint()
+    if not notation_arretee:
         store.finish_run(run_id)
-    if judge_errors and not plafond_depasse():
+    if judge_errors and not notation_arretee:
         print(f"{judge_errors} cas sans note du juge : evalab score {run_id} --judge {judge} les note.")
-    if plafond_depasse() and judge:
+    if notation_arretee:
         store.finish_run(run_id, "interrupted")
         print(
             f"ARRÊT : plafond de {max_cost:.4f} $ atteint pendant la notation "
@@ -943,7 +918,7 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         if erreurs:
             print(f"\nAUCUN TAUX : {erreurs} réponse(s) en erreur, aucune réponse notée.")
         return
-    print(f"\nSCORES  {run_row.get('label')}  (juge : {run_row.get('judge') or 'aucun'})")
+    print(f"\nSCORES  {cfg.console(str(run_row.get('label')))}  (juge : {run_row.get('judge') or 'aucun'})")
     if run_row.get("dataset_hash") not in (None, dataset_store.dataset_hash(dossier)):
         print(
             "  ATTENTION : le jeu de données a changé depuis cette campagne ; ces notes relisent d'autres cas."
@@ -957,7 +932,7 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         )
     if (groupe := repetitions.groupe_de(store, run_id)) is not None:
         cible, ids, k = groupe
-        for ligne in repetitions.lignes(cible, repetitions.analyser(store, ids, cases), k):
+        for ligne in repetitions.lignes(cible, repetitions.analyser(store, ids, cases), k, cfg.console):
             print(ligne)
     regles = sum(s.sources.get("regle", 0) for s in resume.values())
     if regles:
@@ -1003,11 +978,12 @@ def serve(
 @app.command()
 def runs(limit: Annotated[int, typer.Option("--limit", "-n")] = 20) -> None:
     """Liste les dernières campagnes."""
-    store = Store(_cfg().db)
+    cfg = _cfg()
+    store = Store(cfg.db)
     for run_id in store.interrupt_orphans():
         print(f"{run_id} : processus disparu, campagne marquée interrompue")
     for r in store.query("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)):
-        print(f"{r['id']}  {r['status']:<11} {r['label']:<45} juge={r['judge'] or '-'}")
+        print(f"{r['id']}  {r['status']:<11} {cfg.console(r['label']):<45} juge={r['judge'] or '-'}")
 
 
 @app.command()

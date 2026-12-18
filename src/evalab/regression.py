@@ -277,7 +277,7 @@ def run_suite(
     )
 
 
-def baseline_path(cfg: Config, name: str) -> Path:
+def baseline_path(cfg: Config, name: str, ecriture: bool = False) -> Path:
     """La référence reste dans le dossier des références (celui de la mission en mode --mission) :
     son nom est un nom de fichier, jamais un chemin."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) or ".." in name:
@@ -289,7 +289,8 @@ def baseline_path(cfg: Config, name: str) -> Path:
     # référence écrite avant l'ajout du nom à noms.txt reste lue sous son nom d'origine.
     masque = cfg.nom_de_fichier(name).replace("[", "").replace("]", "")
     if (
-        masque != name
+        not ecriture
+        and masque != name
         and not (cfg.dossier_baselines / f"{masque}.json").is_file()
         and (cfg.dossier_baselines / f"{name}.json").is_file()
     ):
