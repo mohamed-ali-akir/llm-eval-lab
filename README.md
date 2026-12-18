@@ -152,7 +152,7 @@ passagères, graine fixe : 0 cas perdu après réessais et reprise ; `mock:quota
 par passage, libellée `#1/3`… et reliée par un groupe) ; `--contre <autre cible>` ajoute une cible aux
 mêmes répétitions, dans l'ordre inverse un passage sur deux (a, b puis b, a), pour qu'aucune ne profite
 toujours d'un serveur chaud ou d'un cache. À la fin, pour chaque cible : accord moyen entre répétitions,
-cas instables (verdict qui change d'un passage à l'autre) listés avec leurs verdicts et exclus de
+cas instables (note qui change d'un passage à l'autre sur une même métrique ; un passage sans note, juge en échec ou erreur de la cible, n'en fait pas un cas instable) listés avec leurs verdicts et exclus de
 l'exactitude affichée, et latence prise comme médiane des répétitions par cas. Mode de preuve : simulé
 (`tests/test_repetitions.py`, faux modèle qui se trompe un passage sur deux).
 
@@ -178,7 +178,7 @@ Guide complet (topologies proxy amont / façade, comparaison appariée nu vs pro
 ```bash
 evalab resume last                         # reprend une campagne interrompue ou partiellement en erreur
 evalab backup data/evalab-backup.db        # sauvegarde SQLite à chaud (online backup, sûr en WAL)
-evalab restore data/evalab-backup.db       # restauration (intégrité et schéma evalab contrôlés ; --force si la base a des données ; en mission, une base qui porte des données personnelles en clair est refusée)
+evalab restore data/evalab-backup.db       # restauration (intégrité et schéma evalab contrôlés ; --force si la base a des données ; en mission, une base qui porte des données personnelles en clair, ou la sauvegarde d'une autre mission, est refusée)
 evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relectures anciennes
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 docker compose run --rm evalab evalab demo # démo hors ligne dans l'image : campagnes, puis audit-report
@@ -273,9 +273,9 @@ evalab mission purge acme --yes                    # efface base, cassettes, rap
 Avec `--mission`, tout ce qui s'écrit va dans l'espace du client, jamais dans le projet : base SQLite,
 cassettes, jeux importés (`jeux/`), références de la barrière (`baselines/`) et exports de relectures
 (`exports/`) ; `backup` écrit dans `sauvegardes/` de l'espace (seul le nom du fichier demandé est
-gardé) et le rapport d'audit dans `rapports/`. L'espace est refusé s'il se trouve dans un dépôt git ; le juge est obligatoire pour `run`,
+gardé, pseudonymisé comme un texte : « dupont.db » devient « [NOM-1].db ») et le rapport d'audit dans `rapports/`. L'espace est refusé s'il se trouve dans un dépôt git ; le juge est obligatoire pour `run`,
 `resume` et `score` (code 2 sinon : pas de notation par motifs seuls) ; et les données plus anciennes que la durée de conservation sont effacées au lancement de chaque
-commande, y compris dans `sauvegardes/` (fichier échu effacé, campagnes échues purgées dans une
+commande (et à chaque requête du tableau de bord, même ouvert des semaines ; un fichier en lecture seule n'y échappe pas), y compris dans `sauvegardes/` (fichier échu effacé, campagnes échues purgées dans une
 sauvegarde récente ; dans une cassette encore utilisée, chaque réponse porte sa date et les réponses échues sont retirées une à une). Un jeu importé part à l'échéance de son import, même si une campagne plus récente l'utilise (le rapport de cette campagne ne peut alors plus être regénéré) ; chaque valeur de la table de correspondance part à l'échéance de sa dernière collecte en clair, même si un jeton la cite encore (le rang de son jeton reste réservé). Dans le dépôt, `scripts/check.py` échoue si un fichier suivi sous `cassettes/`, `datasets/` ou
 `baselines/` n'est pas dans la liste committée `donnees-autorisees.txt`. Mode de preuve : simulé
 (`tests/test_mission.py`, `tests/test_donnees_hors_git.py`, fournisseur `mock`).

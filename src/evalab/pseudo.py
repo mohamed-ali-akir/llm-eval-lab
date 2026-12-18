@@ -116,6 +116,9 @@ class Detecteur:
     # Le motif peut avaler un mot qui suit (« … 189 ou ») : on essaie alors les débuts plus courts,
     # coupés aux séparateurs, et le reste redevient du texte ordinaire.
     raccourcir: bool = False
+    # Forme qu'un numéro doit avoir pour être cherché à l'intérieur d'une suite de chiffres qui le précède
+    # (« réf. 123 456 4111 1111 1111 1111 ») : sans elle, seuls les débuts de la suite sont essayés.
+    fenetre: re.Pattern[str] | None = None
 
 
 # L'ordre compte : les numéros longs (IBAN, carte, NIR) passent avant les téléphones, qui en sont des morceaux.
@@ -141,6 +144,10 @@ DETECTEURS = (
         lambda v: 13 <= len(_chiffres(v)) <= 19 and _chiffres(v)[0] in "23456" and luhn_valide(_chiffres(v)),
         _chiffres,
         raccourcir=True,  # carte suivie de son cryptogramme ou de sa date d'expiration
+        # Écrite en groupes de carte (4-4-4-4, 4-6-5 pour Amex), même après d'autres chiffres.
+        fenetre=re.compile(
+            rf"\d{{4}}(?:({SEP})\d{{4}}(?:\1\d{{4}}){{1,2}}(?:\1\d{{1,3}})?|({SEP})\d{{6}}\2\d{{5}})"
+        ),
     ),
     Detecteur(
         "NIR",
@@ -409,6 +416,13 @@ class Pseudonymiseur:
                         for fin in reversed(coupes):
                             if d.valide(valeur[:fin]):
                                 return self._jeton(d.nature, d.cle(valeur[:fin])) + valeur[fin:]
+                        if d.fenetre is not None:
+                            for m in re.finditer(SEP, valeur):
+                                for fin in [len(valeur), *reversed(coupes)]:
+                                    morceau = valeur[m.end() : fin]
+                                    if fin > m.end() and d.fenetre.fullmatch(morceau) and d.valide(morceau):
+                                        jeton = self._jeton(d.nature, d.cle(morceau))
+                                        return valeur[: m.end()] + jeton + valeur[fin:]
                     return valeur
 
                 texte = d.motif.sub(remplace, texte)

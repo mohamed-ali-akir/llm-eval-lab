@@ -50,7 +50,7 @@ def print_comparison(cmp: Comparison, label_a: str, label_b: str) -> None:
     for m, c in cmp.metrics.items():
         sens = " (plus bas = mieux)" if c.lower_is_better else ""
         typer.echo(
-            f"  {NOMS[m]:<15} {c.n:>3} {c.mean_a:>6.0%} {c.mean_b:>6.0%} {c.gain * 100:>+6.1f}  "
+            f"  {NOMS[m]:<15} {c.n:>3} {pourcent(c.mean_a, espace=''):>6} {pourcent(c.mean_b, espace=''):>6} {c.gain * 100:>+6.1f}  "
             f"[{c.gain_low * 100:+5.1f} ; {c.gain_high * 100:+5.1f}] {c.lost:>4} {c.gained:>4} "
             f"{c.p_value:>9.3g} {c.p_adjusted:>8.3g}{sens}"
         )
@@ -309,7 +309,7 @@ def register(app: typer.Typer) -> None:
         print_decision(decision)
         if rapport is not None:
             if cfg.dossier_mission is not None:
-                rapport = cfg.dossier_mission / "rapports" / rapport.name
+                rapport = cfg.dossier_mission / "rapports" / cfg.nom_de_fichier(rapport.name)
             rapport.parent.mkdir(parents=True, exist_ok=True)
             pseudo = cfg.pseudonymiseur()
             contenu = rapport_avant_apres(

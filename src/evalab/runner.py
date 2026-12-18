@@ -85,6 +85,23 @@ def _conversation(
     try:
         reponses = converse(provider, base, tours)
     except Exception as e:
+        for r in getattr(e, "reponses_obtenues", []):
+            store.save_span(
+                Span(
+                    run_id,
+                    case.id,
+                    "target",
+                    provider.name,
+                    base.model,
+                    debut,
+                    r.latency_ms,
+                    r.input_tokens,
+                    r.output_tokens,
+                    r.cost_usd,
+                    r.cached,
+                    attempt=r.attempts,
+                )
+            )
         attempt = e.attempts if isinstance(e, ProviderError) else 1
         duree = (time.perf_counter() - t0) * 1000
         span = Span(

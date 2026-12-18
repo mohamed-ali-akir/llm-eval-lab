@@ -12,6 +12,7 @@ from statistics import median
 from evalab.core.aggregate import final_scores
 from evalab.core.models import Case
 from evalab.core.stats import percentile
+from evalab.core.texte import pourcent
 from evalab.scorer import load_rows
 from evalab.store.db import Store
 
@@ -28,10 +29,23 @@ class CasRepete:
 
     @property
     def accord(self) -> float:
-        """Part des répétitions qui donnent le verdict le plus fréquent (1 = stable). Une répétition qui a
-        répondu sans être notée (juge en échec, notation inachevée) n'a pas de verdict : elle ne compte pas."""
-        verdicts = [s for s in self.signatures if s != SANS_NOTE] or list(self.signatures)
-        return Counter(verdicts).most_common(1)[0][1] / len(verdicts)
+        """Accord de la métrique la moins stable : part des répétitions notées sur cette métrique qui donnent
+        la note la plus fréquente (1 = stable). Une répétition sans note sur une métrique (juge en échec,
+        erreur de la cible, notation inachevée) n'a pas de verdict sur elle : elle ne compte pas."""
+        if not self.notes:
+            verdicts = [s for s in self.signatures if s != SANS_NOTE and not s.startswith("statut=")]
+            return Counter(verdicts).most_common(1)[0][1] / len(verdicts) if verdicts else 1.0
+        accords = [
+            Counter(valeurs).most_common(1)[0][1] / len(valeurs)
+            for metrique in {m for n in self.notes for m in n}
+            if (valeurs := [n[metrique] for n in self.notes if metrique in n])
+        ]
+        return min(accords, default=1.0)
+
+    @property
+    def notes_stables(self) -> dict[str, float]:
+        """Note de chaque métrique notée au moins une fois (la même partout si le cas est stable)."""
+        return {m: v for n in reversed(self.notes) for m, v in n.items()}
 
     @property
     def stable(self) -> bool:
@@ -97,8 +111,8 @@ def scores_stables(cas: Sequence[CasRepete]) -> dict[str, tuple[int, float]]:
     """Par métrique : nombre de cas stables notés et moyenne de leur note (identique d'une répétition à l'autre)."""
     par_metrique: dict[str, list[float]] = {}
     for c in cas:
-        if c.stable and c.notes:
-            for metrique, valeur in c.notes[0].items():
+        if c.stable:
+            for metrique, valeur in c.notes_stables.items():
                 par_metrique.setdefault(metrique, []).append(valeur)
     return {m: (len(v), sum(v) / len(v)) for m, v in sorted(par_metrique.items())}
 
@@ -116,15 +130,20 @@ def lignes(cible: str, cas: Sequence[CasRepete], k: int) -> list[str]:
     instables = [c for c in cas if not c.stable]
     sortie = [
         f"\nRÉPÉTITIONS  {cible}  ({k} passages, {len(cas)} cas) : accord moyen "
-        f"{sum(c.accord for c in cas) / len(cas):.0%}"
+        f"{pourcent(sum(c.accord for c in cas) / len(cas), espace='')}"
     ]
     if instables:
         sortie.append(f"  {len(instables)} cas instable(s), exclus des conclusions fermes :")
-        sortie += [f"    {c.case_id}  accord {c.accord:.0%}  ({' | '.join(c.signatures)})" for c in instables]
+        sortie += [
+            f"    {c.case_id}  accord {pourcent(c.accord, espace='')}  ({' | '.join(c.signatures)})"
+            for c in instables
+        ]
     else:
         sortie.append("  Aucun cas instable.")
     for metrique, (n, moyenne) in scores_stables(cas).items():
-        sortie.append(f"  {NOMS.get(metrique, metrique)} sur les {n} cas stables : {moyenne:.0%}")
+        sortie.append(
+            f"  {NOMS.get(metrique, metrique)} sur les {n} cas stables : {pourcent(moyenne, espace='')}"
+        )
     if (lat := latences(cas)) is not None:
         sortie.append(
             f"  Latence (médiane des répétitions par cas) : p50 {lat[0]:.0f} ms, p95 {lat[1]:.0f} ms"

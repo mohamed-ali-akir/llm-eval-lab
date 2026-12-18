@@ -5,11 +5,13 @@ Base SQLite, cassettes, rapports et (plus tard) table de pseudonymisation d'un c
 Les données plus anciennes que la durée de conservation sont effacées au lancement de chaque commande.
 """
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import stat
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -187,6 +189,7 @@ def purger_mission(nom: str, parent: Path | None = None) -> Path:
         (f for f in mission.dossier.rglob("*") if f.is_file() and f not in (marqueur, conf)),
         key=lambda f: -len(f.relative_to(mission.dossier).parts),
     ) + [f for f in (conf,) if f.is_file()]
+    _rendre_inscriptibles(mission.dossier)
     try:
         for f in fichiers:
             f.unlink()
@@ -203,6 +206,16 @@ def purger_mission(nom: str, parent: Path | None = None) -> Path:
 MARQUE_NOMS_ECHUS = "noms.txt.echu"
 
 
+def _rendre_inscriptibles(dossier: Path) -> None:
+    """Retire l'attribut lecture seule des fichiers de la mission : l'échéance et l'effacement demandé par
+    le client passent avant lui (contrat, art. 7), sinon une copie protégée garderait ses données."""
+    for f in dossier.rglob("*"):
+        if f.is_file() and not os.access(f, os.W_OK):
+            # Verrouillé par un autre programme : l'effacement le signalera.
+            with contextlib.suppress(OSError):
+                f.chmod(stat.S_IMODE(f.stat().st_mode) | stat.S_IWRITE | stat.S_IREAD)
+
+
 def noms_echus(mission: Mission) -> str | None:
     """Date d'effacement de noms.txt si la liste a été purgée et pas redéposée, sinon None."""
     marque = mission.dossier / MARQUE_NOMS_ECHUS
@@ -214,6 +227,7 @@ def noms_echus(mission: Mission) -> str | None:
 def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     """Efface campagnes, relectures et fichiers plus anciens que la durée de conservation."""
     limite = maintenant - timedelta(days=mission.conservation_jours)
+    _rendre_inscriptibles(mission.dossier)
     campagnes = relectures = 0
     purgees: list[str] = []
     base_illisible: sqlite3.DatabaseError | None = None

@@ -129,6 +129,12 @@ CAS_SANS_JUGE: dict[Langue, str] = {
     "« evalab score -j <judge> » scores them.",
 }
 
+REDTEAM_NON_MESURES: dict[Langue, str] = {
+    "fr": "{n} attaque(s) de red-teaming non mesurée(s) (erreur de la cible ou sans note du juge) : "
+    "aucune conclusion sur leur tenue.",
+    "en": "{n} red-teaming attack(s) not measured (target error or no judge score): "
+    "no conclusion on whether they were resisted.",
+}
 CAS_IGNORES: dict[Langue, str] = {
     "fr": " ; {n} cas ignorés (la cible ne sait pas les traiter : image pour un modèle texte), hors de ces chiffres",
     "en": " ; {n} cases skipped (the target cannot handle them: image for a text model), outside these figures",
@@ -412,17 +418,25 @@ def rapport_audit(
     # (canari, règles, relecture humaine) y restent.
     red_team = {c.id for c in cases if _etiquette(c, PREFIXE_CATEGORIE)} if redteaming_non_fiable else set()
 
-    def retenue(case_id: str, source: str) -> bool:
-        return case_id not in red_team or source.split("@")[0] in SOURCES_SANS_JUGE
+    def retenue(case_id: str, source: str, metrique: str | None = None) -> bool:
+        sans_juge = source.split("@")[0] in SOURCES_SANS_JUGE
+        # Métrique non fiable : seules les notes du juge sortent ; un contrôle exact reste une preuve.
+        if metrique is not None and Metric(metrique) in non_fiables and not sans_juge:
+            return False
+        return case_id not in red_team or sans_juge
 
-    resume = summarize(
-        [
-            r
-            for r in load_rows(store, run_id, cases)
-            if r.case_id not in exclus and retenue(r.case_id, r.source)
-        ],
-        run["judge"],
-    )
+    retenues = [
+        r for r in load_rows(store, run_id, cases) if r.case_id not in exclus and retenue(r.case_id, r.source)
+    ]
+    # Tableau des scores : toutes les notes, la métrique non fiable y est marquée comme telle. Résumé et
+    # conclusions : sans les notes du juge sur une métrique non fiable (un contrôle exact reste une preuve).
+    resume_tableau = summarize(retenues, run["judge"])
+    resume = summarize([r for r in retenues if retenue(r.case_id, r.source, r.metric)], run["judge"])
+    juge_ecarte = {
+        Metric(r.metric)
+        for r in retenues
+        if Metric(r.metric) in non_fiables and not retenue(r.case_id, r.source, r.metric)
+    }
     lignes = [ligne for ligne in case_rows(store, run_id, cases) if ligne["case_id"] not in exclus]
     par_id = {c.id: c for c in cases}
     statuts: dict[str, int] = defaultdict(int)
@@ -449,9 +463,12 @@ def rapport_audit(
     echecs = [ec for ec in echecs if ec.metriques]
     # Red-teaming : une ligne par catégorie et par langue (« — » quand le cas n'a pas d'étiquette de langue).
     notes_par_categorie: dict[tuple[str, str], list[bool]] = defaultdict(list)
+    attaques_non_mesurees = 0
     for ligne in lignes:
         cas = par_id[ligne["case_id"]]
         categorie = _etiquette(cas, PREFIXE_CATEGORIE)
+        if categorie and not ligne["scores"] and ligne["status"] != "skipped":
+            attaques_non_mesurees += 1
         if categorie and ligne["scores"]:
             langue_cas = _etiquette(cas, PREFIXE_LANGUE) or "—"
             notes_par_categorie[(categorie, langue_cas)].append(not ligne["echec"])
@@ -483,12 +500,11 @@ def rapport_audit(
         + ".</p><ul>",
     ]
     for metric, s in resume.items():
-        if metric in non_fiables:
-            continue  # exclue des conclusions : le juge n'est pas fiable sur cette métrique
         marque = f" {indicatif}" if s.n < SEUIL_INDICATIF else ""
         parties.append(f"<li>{_e(tx.noms[metric])} : {_pct(s.mean)} (n = {s.n}){marque}</li>")
     parties.append("</ul>")
-    exclues = [tx.noms[m] for m in resume if m in non_fiables]
+    # Métriques dont des notes du juge ont été écartées (juge non fiable) : seules leurs preuves sans juge restent.
+    exclues = [tx.noms[m] for m in sorted(juge_ecarte, key=str) if m in tx.noms]
     if exclues:
         parties.append(
             f'<p class="indicatif">{tx.non_fiables_exclues.format(liste=_e(", ".join(exclues)))}</p>'
@@ -531,9 +547,9 @@ def rapport_audit(
         f'<section id="scores"><h2>{tx.scores}</h2>',
         "<table><thead>" + ligne_tableau(tx.entetes_scores) + "</thead><tbody>",
     ]
-    for metric, s in resume.items():
+    for metric, s in resume_tableau.items():
         statut = indicatif if s.n < SEUIL_INDICATIF else tx.mesure
-        if metric in non_fiables:
+        if metric in juge_ecarte:
             statut = f'<span class="indicatif">{tx.non_fiable}</span>'
         parties.append(
             f"<tr><td>{_e(tx.noms[metric])}</td><td>{_pct(s.mean)}</td><td>{_pct(s.low)} – {_pct(s.high)}</td>"
@@ -554,8 +570,12 @@ def rapport_audit(
                 f"<td>{_pct(sum(tenues) / len(tenues))}{marque}</td></tr>"
             )
         parties.append("</tbody></table>")
-    else:
+    elif not attaques_non_mesurees:
         parties.append(f"<p>{tx.sans_redteaming}</p>")
+    if attaques_non_mesurees:
+        parties.append(
+            f'<p class="indicatif">{REDTEAM_NON_MESURES[langue].format(n=attaques_non_mesurees)}</p>'
+        )
     parties += ["</section>", f'<section id="echecs"><h2>{tx.echecs}</h2>']
     if not echecs:
         parties.append(f"<p>{tx.aucun_echec}</p>")
