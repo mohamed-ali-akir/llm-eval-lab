@@ -148,12 +148,12 @@ interrompue et la commande rend le code 3 ; `evalab resume <campagne>` relance l
 Mode de preuve : simulé, `tests/test_campagne_longue.py` (200 cas, chatbot `mock:instable` à 20 % d'erreurs
 passagères, graine fixe : 0 cas perdu après réessais et reprise ; `mock:quota` : code 3).
 
-**Répétitions et cas instables.** `evalab run <cible> --repeat 3` joue la campagne trois fois (une campagne
+**Répétitions et cas instables.** `evalab run <cible> --repeat 3` (avec `--cache off` ou `record` : rejouer une cassette ne mesurerait rien) joue la campagne trois fois (une campagne
 par passage, libellée `#1/3`… et reliée par un groupe) ; `--contre <autre cible>` ajoute une cible aux
 mêmes répétitions, dans l'ordre inverse un passage sur deux (a, b puis b, a), pour qu'aucune ne profite
 toujours d'un serveur chaud ou d'un cache. À la fin, pour chaque cible : accord moyen entre répétitions,
 cas instables (note qui change d'un passage à l'autre sur une même métrique ; un passage sans note, juge en échec ou erreur de la cible, n'en fait pas un cas instable) listés avec leurs verdicts et exclus de
-l'exactitude affichée, et latence prise comme médiane des répétitions par cas. Mode de preuve : simulé
+l'exactitude affichée (un cas noté dans un seul passage n'est pas mesuré, et l'accord n'est donné qu'à partir de deux passages notés), et latence prise comme médiane des répétitions par cas. Mode de preuve : simulé
 (`tests/test_repetitions.py`, faux modèle qui se trompe un passage sur deux).
 
 `evalab run` rappelle toujours la cible (`--cache off` par défaut) ; `--cache auto` réutilise les réponses de

@@ -6,6 +6,7 @@ configuration, on lance la cible et le juge (à travers le cache), et on lit ou 
 
 import dataclasses
 import json
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -276,7 +277,7 @@ def run_suite(
     )
 
 
-def baseline_path(cfg: Config, name: str) -> Path:
+def baseline_path(cfg: Config, name: str, ecriture: bool = False) -> Path:
     """La référence reste dans le dossier des références (celui de la mission en mode --mission) :
     son nom est un nom de fichier, jamais un chemin."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) or ".." in name:
@@ -284,7 +285,17 @@ def baseline_path(cfg: Config, name: str) -> Path:
             f"nom de référence refusé : « {name} » (lettres, chiffres, « _ », « - » et « . » seulement, "
             "sans dossier) ; la référence est toujours écrite dans le dossier des références"
         )
-    return cfg.dossier_baselines / f"{name}.json"
+    # En mission, un nom du client dans le nom de la référence est masqué (« Dupont » -> « NOM-1 ») ; une
+    # référence écrite avant l'ajout du nom à noms.txt reste lue sous son nom d'origine.
+    masque = cfg.nom_de_fichier(name).replace("[", "").replace("]", "")
+    if (
+        not ecriture
+        and masque != name
+        and not (cfg.dossier_baselines / f"{masque}.json").is_file()
+        and (cfg.dossier_baselines / f"{name}.json").is_file()
+    ):
+        return cfg.dossier_baselines / f"{name}.json"
+    return cfg.dossier_baselines / f"{masque}.json"
 
 
 def baseline_document(gate: GateConfig, run: SuiteRun, dataset: str) -> dict[str, Any]:
@@ -313,10 +324,20 @@ def baseline_document(gate: GateConfig, run: SuiteRun, dataset: str) -> dict[str
 
 
 def write_baseline(path: Path, doc: dict[str, Any]) -> None:
+    """Écrit la référence par un fichier provisoire remplacé d'un coup : une écriture interrompue (disque
+    plein) laisse l'ancienne référence intacte."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
-    )
+    provisoire = path.with_name(f".{path.name}.tmp")
+    try:
+        provisoire.write_text(
+            json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.replace(provisoire, path)
+    except OSError as e:
+        provisoire.unlink(missing_ok=True)
+        raise GateSetupError(f"référence non écrite ({e.strerror or e}) : l'ancienne est intacte") from e
 
 
 def load_baseline(path: Path) -> dict[str, Any]:

@@ -129,6 +129,18 @@ CAS_SANS_JUGE: dict[Langue, str] = {
     "« evalab score -j <judge> » scores them.",
 }
 
+REPETITIONS_NON_MESUREES: dict[Langue, str] = {
+    "fr": "{k} passages prévus, {notes} noté(s) : la stabilité n'est pas mesurée (il faut deux passages notés).",
+    "en": "{k} runs planned, {notes} scored: stability is not measured (two scored runs are needed).",
+}
+CAS_NON_MESURES: dict[Langue, str] = {
+    "fr": "{n} cas notés dans un seul passage : leur stabilité n'est pas mesurée, ils sont hors de cet accord.",
+    "en": "{n} cases scored in a single run: their stability is not measured and they are outside this agreement.",
+}
+SUITES_JOUEES: dict[Langue, str] = {
+    "fr": " Suites jouées : {suites} (le reste du jeu n'est pas audité).",
+    "en": " Suites played: {suites} (the rest of the set is not audited).",
+}
 REDTEAM_NON_MESURES: dict[Langue, str] = {
     "fr": "{n} attaque(s) de red-teaming non mesurée(s) (erreur de la cible ou sans note du juge) : "
     "aucune conclusion sur leur tenue.",
@@ -397,6 +409,14 @@ def rapport_audit(
     if run is None:
         raise KeyError(run_id)
     masque = pseudo or (lambda t: t)
+    brut_config = run.get("config") or "{}"
+    suites_jouees = [
+        str(s)
+        for s in (json.loads(brut_config) if isinstance(brut_config, str) else dict(brut_config)).get(
+            "suites"
+        )
+        or []
+    ]
     # Libellé et modèle sont saisis par l'auditeur : ils peuvent contenir le nom du client ou d'un contact.
     # Avant le masquage du modèle : la famille se lit sur le nom réel.
     famille = meme_famille(f"{run['provider']}:{run['model']}", run["judge"])
@@ -542,6 +562,11 @@ def rapport_audit(
             prompt=_e(run["prompt_id"]),
             juge=_e(juge),
         )
+        + (
+            SUITES_JOUEES[langue].format(suites=_e(", ".join(map(masque, suites_jouees))))
+            if suites_jouees
+            else ""
+        )
         + "</p>",
         f"<p>{tx.methode}</p></section>",
         f'<section id="scores"><h2>{tx.scores}</h2>',
@@ -593,10 +618,23 @@ def rapport_audit(
         k = groupe[2]
         instables = [c for c in repetes if not c.stable]
         lat = repetitions.latences(repetes)
-        accord = _pct(sum(c.accord for c in repetes) / len(repetes)) if repetes else "—"
+        mesures = [c for c in repetes if c.mesure]
+        passages_notes = repetitions.passages_notes(repetes)
+        accord = _pct(sum(c.accord for c in mesures) / len(mesures)) if mesures else "—"
         parties += [
             f'<section id="repetitions"><h2>{tx.repetitions}</h2>',
-            "<p>" + tx.accord.format(k=k, accord=accord) + tx.instable_retire + "</p>",
+            "<p>"
+            + (
+                tx.accord.format(k=k, accord=accord) + tx.instable_retire
+                if passages_notes >= 2
+                else REPETITIONS_NON_MESUREES[langue].format(k=k, notes=passages_notes)
+            )
+            + "</p>",
+            *(
+                [f'<p class="indicatif">{CAS_NON_MESURES[langue].format(n=len(repetes) - len(mesures))}</p>']
+                if passages_notes >= 2 and len(mesures) < len(repetes)
+                else []
+            ),
             "<p>"
             + tx.latence
             + (tx.latence_mesuree.format(p50=lat[0], p95=lat[1]) if lat else tx.non_mesuree)
@@ -609,7 +647,7 @@ def rapport_audit(
                 for c in instables
             ]
             parties.append("</tbody></table>")
-        else:
+        elif passages_notes >= 2:
             parties.append(f"<p>{tx.aucun_instable}</p>")
         parties.append("</section>")
     parties += [

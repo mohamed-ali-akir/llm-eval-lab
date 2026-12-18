@@ -197,9 +197,10 @@ def dataset_import(
     dossier = cfg.dossier_jeux / cfg.nom_enregistre(name)
     if dossier.resolve() == cfg.dataset.resolve():
         raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
+    pseudo = cfg.pseudonymiseur()
     try:
         cases = importer.parse_cases(fichier, name)
-        if (pseudo := cfg.pseudonymiseur()) is not None:
+        if pseudo is not None:
             cases = pseudonymiser_cas(cases, pseudo)
             premiers: dict[str, int] = {}
             for i, c in enumerate(cases, start=1):
@@ -212,7 +213,9 @@ def dataset_import(
         source = pseudo.texte(fichier.name) if pseudo is not None else fichier.name
         empreinte = importer.write_dataset(cases, dossier, source, force)
     except (importer.ImportInvalide, FileExistsError) as e:
-        print(f"Import refusé : {e}")
+        # En mission, le message cite la ligne fautive (identifiant, valeur refusée) : pseudonymisé.
+        message = pseudo.texte(str(e)) if pseudo is not None else str(e)
+        print(f"Import refusé : {message}")
         raise typer.Exit(2) from e
     print(f"{len(cases)} cas importés dans {dossier} (empreinte {empreinte})")
 
@@ -300,6 +303,13 @@ def run(
                 f"ATTENTION : juge et cible de la même famille ({commune}) ; un juge tend à favoriser "
                 "les réponses de sa famille. Préférer un juge d'une autre famille."
             )
+    if repeat > 1 and cache in (CacheMode.AUTO, CacheMode.REPLAY):
+        print(
+            f"ERREUR : --repeat {repeat} avec --cache {cache.value} rejouerait la cassette à chaque passage : la "
+            "cible ne serait interrogée qu'une fois et la stabilité ne serait pas mesurée. Utilise --cache off "
+            "ou record."
+        )
+        raise typer.Exit(2)
     if max_cost is not None:
         # Un tarif inconnu compterait 0 $ : le plafond ne se déclencherait jamais. Mieux vaut refuser.
         tarifs = estimation.table_tarifs(cfg.raw)
@@ -361,7 +371,9 @@ def run(
             tentes += n
     if repeat > 1:
         for spec, ids in campagnes.items():
-            for ligne in repetitions.lignes(spec, repetitions.analyser(store, ids, cases), repeat):
+            for ligne in repetitions.lignes(
+                spec, repetitions.analyser(store, ids, cases), repeat, cfg.console
+            ):
                 print(ligne)
     store.close()
     _seuil_erreurs(erreurs, tentes, max_errors)
@@ -418,7 +430,12 @@ def _campagne(
             print(f"  {i}/{n}")
 
     def plafond_atteint() -> bool:
+        """Plus rien ne peut être dépensé : un nouvel appel facturé irait au-delà du plafond."""
         return max_cost is not None and deja + estimation.depense(store, run_id, cfg.raw) >= max_cost
+
+    def plafond_depasse() -> bool:
+        """La dépense est allée au-delà du plafond (« --max-cost » arrête au-delà, pas en l'atteignant)."""
+        return max_cost is not None and deja + estimation.depense(store, run_id, cfg.raw) > max_cost
 
     with store.closing_on_error(run_id):
         outcomes = execute(
@@ -440,8 +457,12 @@ def _campagne(
         f"{compte[ResultStatus.SKIPPED]} ignorés."
     )
     _arret_quota(store, run_id, outcomes)
-    if plafond_atteint():
-        sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
+    sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
+    tarif_juge = estimation.tarif_de(judge, estimation.table_tarifs(cfg.raw)) if judge else None
+    juge_payant = judge is not None and (tarif_juge is None or tarif_juge.entree > 0 or tarif_juge.sortie > 0)
+    # Plafond atteint pile, tous les cas joués : un juge payant le dépasserait (notation non lancée) ; un juge
+    # local ne coûte rien, la campagne est notée et finie.
+    if sautes or plafond_depasse() or (plafond_atteint() and juge_payant):
         store.finish_run(run_id, "interrupted")
         print(
             f"ARRÊT : plafond de {max_cost:.4f} $ atteint (dépense {deja + estimation.depense(store, run_id, cfg.raw):.4f} $) ; "
@@ -457,15 +478,16 @@ def _campagne(
         cache,
         concurrency,
         dataset_dir=dossier_jeu,
-        arret=plafond_atteint if max_cost is not None else None,
+        arret=plafond_atteint if max_cost is not None and juge_payant else None,
     )
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
-    if not (plafond_atteint() and judge):
+    notation_arretee = juge_payant and plafond_atteint()
+    if not notation_arretee:
         store.finish_run(run_id)
-    if judge_errors and not plafond_atteint():
+    if judge_errors and not notation_arretee:
         print(f"{judge_errors} cas sans note du juge : evalab score {run_id} --judge {judge} les note.")
-    if plafond_atteint() and judge:
+    if notation_arretee:
         store.finish_run(run_id, "interrupted")
         print(
             f"ARRÊT : plafond de {max_cost:.4f} $ atteint pendant la notation "
@@ -896,7 +918,7 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         if erreurs:
             print(f"\nAUCUN TAUX : {erreurs} réponse(s) en erreur, aucune réponse notée.")
         return
-    print(f"\nSCORES  {run_row.get('label')}  (juge : {run_row.get('judge') or 'aucun'})")
+    print(f"\nSCORES  {cfg.console(str(run_row.get('label')))}  (juge : {run_row.get('judge') or 'aucun'})")
     if run_row.get("dataset_hash") not in (None, dataset_store.dataset_hash(dossier)):
         print(
             "  ATTENTION : le jeu de données a changé depuis cette campagne ; ces notes relisent d'autres cas."
@@ -910,7 +932,7 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         )
     if (groupe := repetitions.groupe_de(store, run_id)) is not None:
         cible, ids, k = groupe
-        for ligne in repetitions.lignes(cible, repetitions.analyser(store, ids, cases), k):
+        for ligne in repetitions.lignes(cible, repetitions.analyser(store, ids, cases), k, cfg.console):
             print(ligne)
     regles = sum(s.sources.get("regle", 0) for s in resume.values())
     if regles:
@@ -956,11 +978,12 @@ def serve(
 @app.command()
 def runs(limit: Annotated[int, typer.Option("--limit", "-n")] = 20) -> None:
     """Liste les dernières campagnes."""
-    store = Store(_cfg().db)
+    cfg = _cfg()
+    store = Store(cfg.db)
     for run_id in store.interrupt_orphans():
         print(f"{run_id} : processus disparu, campagne marquée interrompue")
     for r in store.query("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)):
-        print(f"{r['id']}  {r['status']:<11} {r['label']:<45} juge={r['judge'] or '-'}")
+        print(f"{r['id']}  {r['status']:<11} {cfg.console(r['label']):<45} juge={r['judge'] or '-'}")
 
 
 @app.command()
