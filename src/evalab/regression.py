@@ -81,7 +81,11 @@ class GateConfig:
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> "GateConfig":
         g = raw.get("gate", {})
-        seuils = g.get("thresholds", {})
+        seuils = g.get("thresholds", {}) if isinstance(g, dict) else {}
+        if not isinstance(g, dict) or not isinstance(seuils, dict):
+            raise GateSetupError(
+                "evalab.toml : [gate] et [gate.thresholds] doivent être des sections (tables)."
+            )
         # Une clé mal placée (critical_suites sous [gate] au lieu de [gate.thresholds]) serait ignorée en
         # silence : la suite critique ne serait plus protégée.
         for section, valeurs, connues in (

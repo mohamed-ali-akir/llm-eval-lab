@@ -1,5 +1,6 @@
 """Commandes `evalab mission …` et activation de l'option globale `--mission`."""
 
+import sqlite3
 import sys
 from datetime import UTC, datetime
 from typing import Annotated
@@ -22,8 +23,10 @@ mission_app = typer.Typer(help="Espaces de mission : les données d'un client, h
 
 
 def activer(nom: str | None) -> None:
-    """Appelée avant chaque commande : active la mission (et purge ses données échues), ou le projet."""
+    """Appelée avant chaque commande : purge les données échues de toutes les missions, puis active la
+    mission demandée (ou le projet)."""
     activer_mission(None)
+    _purger_les_autres(nom)
     if nom is None:
         return
     try:
@@ -100,6 +103,28 @@ def purge(
         print(f"ERREUR : {e}")
         raise typer.Exit(2) from e
     print(f"Mission {nom} effacée : {dossier}")
+
+
+def _purger_les_autres(active: str | None) -> None:
+    """Échéance des missions autres que celle de la commande : leurs données échues partent aussi."""
+    parent = dossier_missions()
+    if not parent.is_dir():
+        return
+    for marqueur in sorted(parent.glob("*/.evalab-mission")):
+        nom = marqueur.parent.name
+        if nom == active:
+            continue
+        try:
+            bilan = purger_echues(charger_mission(nom), datetime.now(UTC))
+        except (MissionError, OSError, sqlite3.Error) as e:
+            print(f"ATTENTION : échéance de la mission {nom} non appliquée : {e}", file=sys.stderr)
+            continue
+        if bilan.campagnes or bilan.relectures or bilan.fichiers:
+            print(
+                f"Mission {nom} : {bilan.campagnes} campagne(s), {bilan.relectures} relecture(s) et "
+                f"{bilan.fichiers} fichier(s) échus effacés.",
+                file=sys.stderr,
+            )
 
 
 @mission_app.command("list")
