@@ -9,6 +9,7 @@ import typer
 
 from evalab import puissance
 from evalab.config import Config, load_config
+from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.models import Metric
 from evalab.core.regression import Comparison, GateDecision, compare, decide
 from evalab.dataset import store as dataset_store
@@ -141,6 +142,10 @@ def _jeu_de_la_barriere(cfg: Config, suite: str | None) -> Config:
         cfg.root / "datasets" / suite,
     ):
         if (dossier / "cases.jsonl").is_file():
+            try:
+                cfg.exiger_hors_autre_mission(dossier)
+            except FauteUtilisateur as e:
+                raise GateSetupError(str(e)) from e
             return dataclasses.replace(cfg, dataset=dossier)
     raise GateSetupError(f"suite « {suite} » introuvable dans {cfg.dossier_jeux} ni dans datasets/")
 

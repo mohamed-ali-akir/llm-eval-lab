@@ -17,6 +17,10 @@ class JeuAbsent(FauteUtilisateur, FileNotFoundError):
     """`-d <nom>` ne désigne aucun jeu (ni dans la mission, ni dans datasets/, ni un chemin)."""
 
 
+class ConfigInvalide(FauteUtilisateur, ValueError):
+    """evalab.toml illisible ou mal formé."""
+
+
 class JeuIntrouvable(FauteUtilisateur, ValueError):
     """Le jeu enregistré par une campagne n'existe plus : relire un autre jeu donnerait un rapport faux."""
 
@@ -86,6 +90,22 @@ class Config:
         dossier « [NOM-1]-faq ») ; le client peut continuer à l'appeler par son nom."""
         pseudo = self.pseudonymiseur()
         return pseudo.texte(nom) if pseudo is not None else nom
+
+    def exiger_hors_autre_mission(self, dossier: Path) -> None:
+        """En mission, un jeu rangé dans une AUTRE mission est refusé : ses jetons viennent d'une autre table
+        et sa purge l'ignorerait ici. Un jeu du projet ou d'ailleurs reste utilisable."""
+        mission = self.dossier_mission
+        if mission is None:
+            return
+        cible, ici = dossier.resolve(), mission.resolve()
+        if not cible.is_relative_to(ici.parent) or cible.is_relative_to(ici):
+            return
+        voisine = ici.parent / cible.relative_to(ici.parent).parts[0]
+        if (voisine / ".evalab-mission").is_file():
+            raise JeuAbsent(
+                f"« {dossier.name} » est un jeu d'une autre mission : en mission {mission.name}, seuls ses jeux, "
+                "ceux du projet ou un dossier hors des missions sont lus"
+            )
 
     def jeu_de_la_campagne(self, nom: object, empreinte: object = None) -> Path:
         """Comme `jeu_de_campagne`, pour la ligne de commande : un jeu introuvable arrête en code 2."""
@@ -163,7 +183,16 @@ def activer_mission(espace: EspaceMission | None) -> None:
 def load_config(root: Path | None = None) -> Config:
     root = (root or Path.cwd()).resolve()
     fichier = root / "evalab.toml"
-    raw = tomllib.loads(fichier.read_text(encoding="utf-8")) if fichier.exists() else {}
+    try:
+        raw = tomllib.loads(fichier.read_text(encoding="utf-8")) if fichier.exists() else {}
+    except UnicodeDecodeError as e:
+        raise ConfigInvalide(
+            f"{fichier.name} n'est pas en UTF-8 ({e.reason}) : réenregistre-le en UTF-8"
+        ) from e
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigInvalide(
+            f"{fichier.name} illisible ({e}) : marqueurs de conflit git, guillemet manquant ?"
+        ) from e
 
     def chemin(cle: str, defaut: str) -> Path:
         return root / str(raw.get(cle, defaut))
@@ -201,12 +230,11 @@ def resolve_dataset(cfg: Config, dataset: str | None) -> Path:
         cfg.dossier_jeux / cfg.nom_enregistre(dataset),
         cfg.root / "datasets" / dataset,
     ]
-    for par_nom in candidats:
-        if (par_nom / "cases.jsonl").is_file():
-            return par_nom
     chemin = Path(dataset)
     if not chemin.is_absolute():
         chemin = (cfg.root / chemin).resolve()
-    if (chemin / "cases.jsonl").is_file():
-        return chemin
+    for trouve in (*candidats, chemin):
+        if (trouve / "cases.jsonl").is_file():
+            cfg.exiger_hors_autre_mission(trouve)
+            return trouve
     raise JeuAbsent(f"jeu de données introuvable : « {dataset} » (ni dans {candidats[0]}, ni dans {chemin})")

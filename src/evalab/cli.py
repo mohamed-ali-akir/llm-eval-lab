@@ -1040,7 +1040,8 @@ def backup(
 @app.command()
 def restore(
     source: Annotated[
-        Path, typer.Argument(help="Sauvegarde SQLite produite par evalab backup.", exists=True)
+        Path,
+        typer.Argument(help="Sauvegarde SQLite produite par evalab backup (en mission : son nom suffit)."),
     ],
     force: Annotated[
         bool, typer.Option("--force", help="Remplacer une base qui contient déjà des campagnes.")
@@ -1048,6 +1049,13 @@ def restore(
 ) -> None:
     """Restaure une sauvegarde dans la base configurée (celle de la mission avec --mission)."""
     cfg = _cfg()
+    if cfg.dossier_mission is not None and source.name == str(source):
+        de_la_mission = cfg.dossier_mission / "sauvegardes" / source.name  # symétrique de backup
+        if de_la_mission.is_file() or not source.is_file():
+            source = de_la_mission
+    if not source.is_file():
+        print(f"ERREUR : sauvegarde introuvable : {source.as_posix()}")
+        raise typer.Exit(2)
     try:
         Store.restore(source, cfg.db, force=force)
     except (FileExistsError, ValueError) as e:

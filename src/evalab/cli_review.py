@@ -186,6 +186,13 @@ def calibrate_cmd(
     run_id = store.resolve_run(run_ref)
     run = store.run(run_id) or {}
     dossier = cfg.jeu_de_la_campagne(run.get("dataset"), run.get("dataset_hash"))
+    if run.get("dataset_hash") and dataset_hash(dossier) != run.get("dataset_hash"):
+        print(
+            f"ERREUR : {run_id} a tourné sur le jeu {run.get('dataset_hash')}, le jeu actuel est "
+            f"{dataset_hash(dossier)} : l'étalonnage renoterait ses réponses avec d'autres questions. Reconstruis "
+            "l'ancien jeu."
+        )
+        raise typer.Exit(2)
     cases = cfg.charger_jeu(dossier)
     exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
     exemples = human_examples(store, cases, fewshot, exclude, cfg.nom_de_jeu(dossier)) if fewshot else []

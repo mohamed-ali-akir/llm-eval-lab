@@ -4,6 +4,7 @@ Ce sont des estimations : les jetons sont comptés à raison de 4 caractères pa
 réponses est supposée, et les tarifs viennent de la configuration (`[tarifs."fournisseur:modèle"]`)."""
 
 import math
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -45,9 +46,21 @@ class Poste:
 def table_tarifs(brut: dict[str, Any]) -> dict[str, Tarif]:
     """Tarifs de la configuration, complétés par les prix indicatifs de Gemini connus de l'outil."""
     table = {f"gemini:{m}": Tarif(e, s) for m, (e, s) in GEMINI_PRIX.items()}
-    for spec, valeurs in (brut.get("tarifs") or {}).items():
-        table[spec] = Tarif(float(valeurs["entree"]), float(valeurs["sortie"]))
+    tarifs = brut.get("tarifs") or {}
+    for spec, valeurs in tarifs.items() if isinstance(tarifs, dict) else []:
+        try:
+            table[spec] = Tarif(float(valeurs["entree"]), float(valeurs["sortie"]))
+        except (KeyError, TypeError, ValueError):
+            if spec not in _TARIFS_SIGNALES:
+                _TARIFS_SIGNALES.add(spec)
+                sys.stderr.write(
+                    f'ATTENTION : evalab.toml, [tarifs."{spec}"] ignoré : entree et sortie attendues, '
+                    "en nombres.\n"
+                )
     return table
+
+
+_TARIFS_SIGNALES: set[str] = set()
 
 
 def tarif_de(spec: str, table: dict[str, Tarif]) -> Tarif | None:

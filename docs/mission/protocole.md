@@ -112,6 +112,6 @@ test apparié (McNemar) entre deux campagnes complètes : `evalab --mission acme
 
 - [ ] Rapports remis au client.
 - [ ] `evalab mission purge acme --yes` à la fin de la durée convenue (efface base, cassettes, jeux,
-      rapports, sauvegardes et table de correspondance), ou laisser la purge automatique à échéance.
+      rapports, sauvegardes et table de correspondance), ou laisser la purge automatique à échéance (faite par toute commande de la mission, et pour toutes les missions par toute commande lancée hors mission, `evalab mission list` par exemple).
 - [ ] Jetons d'accès au chatbot révoqués par le client.
 - [ ] Registre des traitements mis à jour (date de fin, date d'effacement).

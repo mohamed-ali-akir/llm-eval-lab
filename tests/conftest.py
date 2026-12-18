@@ -58,6 +58,11 @@ def cases() -> list[Case]:
     ]
 
 
+@pytest.fixture(autouse=True)
+def missions_du_test(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVALAB_MISSIONS", str(tmp_path / "missions"))
+
+
 @pytest.fixture
 def sans_mission() -> Iterator[None]:
     yield

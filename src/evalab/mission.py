@@ -124,6 +124,8 @@ def init_mission(
             "pouvoir être committées. Choisis un dossier hors dépôt (variable EVALAB_MISSIONS)."
         )
     dossier = parent / nom
+    if parent.exists() and not parent.is_dir():
+        raise MissionError(f"{parent} (EVALAB_MISSIONS) est un fichier, pas un dossier de missions")
     if dossier.exists():
         raise MissionError(f"la mission {nom} existe déjà : {dossier}")
     mission = Mission(nom, dossier, conservation_jours, langue_ok)
