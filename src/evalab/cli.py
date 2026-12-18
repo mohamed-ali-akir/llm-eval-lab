@@ -1,15 +1,17 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
 import dataclasses
+import io
 import json
 import re
 import sqlite3
 import subprocess
+import sys
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TextIO
 
 import typer
 from typer.core import TyperGroup
@@ -114,8 +116,30 @@ def _juge_exige_en_mission(cfg: Config, judge: str | None) -> None:
         raise typer.Exit(2)
 
 
+class SortieMasquee(io.TextIOBase):
+    """Flux de sortie qui masque les noms du client (filtre final des livrables) avant d'écrire."""
+
+    def __init__(self, flux: TextIO, pseudo: Pseudonymiseur) -> None:
+        self._flux, self._pseudo = flux, pseudo
+
+    def write(self, texte: str) -> int:
+        self._flux.write(self._pseudo.livrable(texte, balisage=False))
+        return len(texte)
+
+    def flush(self) -> None:
+        self._flux.flush()
+
+    def isatty(self) -> bool:
+        return self._flux.isatty()
+
+    @property
+    def encoding(self) -> str:  # type: ignore[override]
+        return self._flux.encoding
+
+
 @app.callback()
 def principal(
+    ctx: typer.Context,
     mission: Annotated[
         str | None,
         typer.Option(
@@ -125,6 +149,14 @@ def principal(
 ) -> None:
     """Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité."""
     cli_mission.activer(mission)
+    if mission is not None:
+        # Comme les rapports et l'API : un identifiant, une suite ou un libellé enregistrés avant l'ajout d'un
+        # nom à noms.txt ne sortent jamais en clair dans la console (gate, compare, runs, messages d'erreur).
+        pseudo = load_config(None).pseudonymiseur()
+        if pseudo is not None:
+            ancien = sys.stdout
+            sys.stdout = SortieMasquee(ancien, pseudo)
+            ctx.call_on_close(lambda: setattr(sys, "stdout", ancien))
 
 
 @app.command()
@@ -197,9 +229,10 @@ def dataset_import(
     dossier = cfg.dossier_jeux / cfg.nom_enregistre(name)
     if dossier.resolve() == cfg.dataset.resolve():
         raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
+    pseudo = cfg.pseudonymiseur()
     try:
         cases = importer.parse_cases(fichier, name)
-        if (pseudo := cfg.pseudonymiseur()) is not None:
+        if pseudo is not None:
             cases = pseudonymiser_cas(cases, pseudo)
             premiers: dict[str, int] = {}
             for i, c in enumerate(cases, start=1):
@@ -212,7 +245,9 @@ def dataset_import(
         source = pseudo.texte(fichier.name) if pseudo is not None else fichier.name
         empreinte = importer.write_dataset(cases, dossier, source, force)
     except (importer.ImportInvalide, FileExistsError) as e:
-        print(f"Import refusé : {e}")
+        # En mission, le message cite la ligne fautive (identifiant, valeur refusée) : pseudonymisé.
+        message = pseudo.texte(str(e)) if pseudo is not None else str(e)
+        print(f"Import refusé : {message}")
         raise typer.Exit(2) from e
     print(f"{len(cases)} cas importés dans {dossier} (empreinte {empreinte})")
 
@@ -300,6 +335,13 @@ def run(
                 f"ATTENTION : juge et cible de la même famille ({commune}) ; un juge tend à favoriser "
                 "les réponses de sa famille. Préférer un juge d'une autre famille."
             )
+    if repeat > 1 and cache in (CacheMode.AUTO, CacheMode.REPLAY):
+        print(
+            f"ERREUR : --repeat {repeat} avec --cache {cache.value} rejouerait la cassette à chaque passage : la "
+            "cible ne serait interrogée qu'une fois et la stabilité ne serait pas mesurée. Utilise --cache off "
+            "ou record."
+        )
+        raise typer.Exit(2)
     if max_cost is not None:
         # Un tarif inconnu compterait 0 $ : le plafond ne se déclencherait jamais. Mieux vaut refuser.
         tarifs = estimation.table_tarifs(cfg.raw)
@@ -418,7 +460,12 @@ def _campagne(
             print(f"  {i}/{n}")
 
     def plafond_atteint() -> bool:
+        """Plus rien ne peut être dépensé : un nouvel appel facturé irait au-delà du plafond."""
         return max_cost is not None and deja + estimation.depense(store, run_id, cfg.raw) >= max_cost
+
+    def plafond_depasse() -> bool:
+        """La dépense est allée au-delà du plafond (« --max-cost » arrête au-delà, pas en l'atteignant)."""
+        return max_cost is not None and deja + estimation.depense(store, run_id, cfg.raw) > max_cost
 
     with store.closing_on_error(run_id):
         outcomes = execute(
@@ -440,8 +487,8 @@ def _campagne(
         f"{compte[ResultStatus.SKIPPED]} ignorés."
     )
     _arret_quota(store, run_id, outcomes)
-    if plafond_atteint():
-        sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
+    sautes = sum(1 for o in outcomes if o.error == PLAFOND_ATTEINT)
+    if sautes or plafond_depasse():
         store.finish_run(run_id, "interrupted")
         print(
             f"ARRÊT : plafond de {max_cost:.4f} $ atteint (dépense {deja + estimation.depense(store, run_id, cfg.raw):.4f} $) ; "
@@ -457,15 +504,15 @@ def _campagne(
         cache,
         concurrency,
         dataset_dir=dossier_jeu,
-        arret=plafond_atteint if max_cost is not None else None,
+        arret=plafond_depasse if max_cost is not None else None,
     )
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
-    if not (plafond_atteint() and judge):
+    if not (plafond_depasse() and judge):
         store.finish_run(run_id)
-    if judge_errors and not plafond_atteint():
+    if judge_errors and not plafond_depasse():
         print(f"{judge_errors} cas sans note du juge : evalab score {run_id} --judge {judge} les note.")
-    if plafond_atteint() and judge:
+    if plafond_depasse() and judge:
         store.finish_run(run_id, "interrupted")
         print(
             f"ARRÊT : plafond de {max_cost:.4f} $ atteint pendant la notation "

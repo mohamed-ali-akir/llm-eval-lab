@@ -48,6 +48,11 @@ class CasRepete:
         return {m: v for n in reversed(self.notes) for m, v in n.items()}
 
     @property
+    def mesure(self) -> bool:
+        """Au moins une métrique notée dans deux répétitions : sa stabilité est mesurée."""
+        return any(sum(1 for n in self.notes if m in n) >= 2 for m in {m for n in self.notes for m in n})
+
+    @property
     def stable(self) -> bool:
         return self.accord == 1.0
 
@@ -81,7 +86,8 @@ def analyser(store: Store, run_ids: Sequence[str], cases: "list[Case] | None" = 
             exactitude.setdefault(cas, []).append(dict(valeurs).get("accuracy"))
             toutes.setdefault(cas, []).append(dict(valeurs))
         for r in store.query(
-            "SELECT case_id, SUM(latency_ms) AS l FROM spans WHERE run_id=? AND kind='target' GROUP BY case_id",
+            "SELECT case_id, SUM(latency_ms) AS l FROM spans WHERE run_id=? AND kind='target'"
+            " AND status='ok' AND cached=0 GROUP BY case_id",
             (run_id,),
         ):
             latences.setdefault(r["case_id"], []).append(float(r["l"]))

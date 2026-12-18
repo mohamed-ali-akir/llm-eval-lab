@@ -86,6 +86,11 @@ def incomparable(a: dict[str, Any], b: dict[str, Any], dataset_hash: str) -> lis
     return ecarts
 
 
+def _cellule(texte: str) -> str:
+    """Texte placé dans une cellule de tableau Markdown : une barre verticale n'y ouvre pas de colonne."""
+    return texte.replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
+
+
 def rapport_avant_apres(
     cmp: Comparison, decision: GateDecision, label_a: str, label_b: str, jeu: str, alerte: str | None = None
 ) -> str:
@@ -98,7 +103,7 @@ def rapport_avant_apres(
         f"- Après : {label_b}",
         f"- Jeu de questions : {jeu} ({cmp.cases} cas communs)",
         f"- Décision : {'aucune régression au-delà des seuils' if decision.passed else 'RÉGRESSION'}",
-        *[f"  - {r}" for r in decision.reasons],
+        *[f"  - {_cellule(r)}" for r in decision.reasons],
         *([f"- Réserve : {alerte}"] if alerte else []),
         "",
         "## Métriques",
@@ -124,12 +129,12 @@ def rapport_avant_apres(
         if bascules:
             lignes += ["| Cas | Suite | Métrique | Avant | Après |", "|---|---|---|---|---|"]
             lignes += [
-                f"| {f.case_id} | {f.suite} | {NOMS[f.metric]} | {f.before:g} | {f.after:g} |"
+                f"| {_cellule(f.case_id)} | {_cellule(f.suite)} | {NOMS[f.metric]} | {f.before:g} | {f.after:g} |"
                 for f in bascules
             ]
     if cmp.missing:
         lignes += ["", f"## Notes de la référence absentes après correction : {len(cmp.missing)}", ""]
-        lignes += [f"- {case_id} ({metric})" for case_id, metric in cmp.missing]
+        lignes += [f"- {_cellule(case_id)} ({metric})" for case_id, metric in cmp.missing]
     return "\n".join(lignes) + "\n"
 
 
@@ -287,6 +292,11 @@ def register(app: typer.Typer) -> None:
                 f"Campagne {run.run_id} : {len(run.cases)} cas, {run.target_errors} erreurs de la cible, "
                 f"{run.judge_errors} erreurs du juge"
             )
+            if not run.cases or not run.scores:
+                raise GateSetupError(
+                    "aucun cas joué ou noté dans cette suite : la barrière ne peut rien conclure "
+                    "(jeu vide, --suite sans cas, toutes les réponses en erreur ?)"
+                )
             alerte = _afficher_puissance(gate, run, chemin, relire=not update_baseline)
             if update_baseline:
                 write_baseline(chemin, baseline_document(gate, run, cfg.dataset.name))
@@ -294,6 +304,11 @@ def register(app: typer.Typer) -> None:
                 typer.echo(f"Référence écrite : {affiche.as_posix()}")
                 return
             doc = load_baseline(chemin)
+            if not doc.get("cases") or not doc.get("scores"):
+                raise GateSetupError(
+                    f"la référence {chemin.name} ne contient aucun cas noté : elle ne permet aucune comparaison "
+                    "(réécris-la avec --update-baseline sur un jeu non vide)"
+                )
             check_compatible(doc, run)
         except GateSetupError as e:
             typer.echo(f"ERREUR : {e}", err=True)
