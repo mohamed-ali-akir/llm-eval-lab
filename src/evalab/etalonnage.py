@@ -18,6 +18,7 @@ from evalab.core import jsonl
 from evalab.core.calibration import agreement, binarize
 from evalab.core.judge import JudgeParseError, spec_du_juge
 from evalab.core.models import Case, Metric
+from evalab.core.texte import pourcent
 from evalab.providers.base import ProviderError
 from evalab.scorer import Judge, ask_judge
 from evalab.store.db import Store
@@ -148,7 +149,7 @@ def ecrire(mesure: Etalonnage, racine: Path) -> None:
     for g, r in mesure.groupes.items():
         kappa = "—" if r.kappa is None else f"{r.kappa:.2f}"
         statut = "non fiable" if g in mesure.non_fiables() else "fiable"
-        lignes.append(f"| {g} | {r.n} | {r.accord * 100:.0f} % | {kappa} | {r.erreurs} | {statut} |")
+        lignes.append(f"| {g} | {r.n} | {pourcent(r.accord)} | {kappa} | {r.erreurs} | {statut} |")
     page.write_text(entete.rstrip("\n") + "\n\n" + "\n".join(lignes) + "\n", encoding="utf-8", newline="\n")
 
 

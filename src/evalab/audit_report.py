@@ -18,6 +18,7 @@ from evalab.core.aggregate import final_scores, summarize
 from evalab.core.langue import LANGUE_DEFAUT, Langue
 from evalab.core.models import Case, Metric
 from evalab.core.scoring import SOURCE, SOURCE_RULE
+from evalab.core.texte import pourcent
 from evalab.etalonnage import METRIQUE, Etalonnage, meme_famille
 from evalab.juge_injection import Mesure
 from evalab.reporting import case_rows
@@ -327,13 +328,7 @@ def _e(texte: object) -> str:
     return html.escape(str(texte), quote=True)
 
 
-def _pct(x: float) -> str:
-    arrondi = f"{x * 100:.0f}"
-    if arrondi == "0" and x > 0:
-        return "< 1 %"
-    if arrondi == "100" and x < 1:
-        return "> 99 %"
-    return f"{arrondi} %"
+_pct = pourcent
 
 
 def _tronque(texte: str) -> str:

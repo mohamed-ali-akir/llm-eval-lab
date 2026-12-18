@@ -24,7 +24,8 @@ from evalab.config import Config, JeuIntrouvable
 from evalab.core.models import Case, Metric, ResultStatus, empreinte_cas
 from evalab.core.regression import compare, decide
 from evalab.dataset import store as dataset_store
-from evalab.pseudo import Pseudonymiseur
+from evalab.mission import MARQUE_NOMS_ECHUS
+from evalab.pseudo import FICHIER_NOMS, Pseudonymiseur
 from evalab.regression import (
     GateConfig,
     GateSetupError,
@@ -247,6 +248,18 @@ def create_app(cfg: Config) -> FastAPI:
         ) -> Response:
             # Dernier filtre, comme pour les rapports : un identifiant ou une suite enregistrés avant l'ajout
             # d'un nom à noms.txt ne sortent jamais en clair du tableau de bord.
+            dossier = cfg.dossier_mission
+            if (
+                request.url.path.startswith("/api/")
+                and dossier is not None
+                and (dossier / MARQUE_NOMS_ECHUS).is_file()
+                and not (dossier / FICHIER_NOMS).is_file()
+            ):
+                # Liste effacée à son échéance : sans elle, les noms sortiraient en clair (la CLI refuse aussi).
+                return JSONResponse(
+                    {"detail": "Liste de noms échue et effacée : redépose noms.txt dans la mission."},
+                    status_code=409,
+                )
             reponse = await call_next(request)
             if not request.url.path.startswith("/api/") or "json" not in reponse.headers.get(
                 "content-type", ""

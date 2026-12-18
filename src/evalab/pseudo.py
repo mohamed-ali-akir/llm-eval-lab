@@ -2,7 +2,7 @@
 
 Avant tout stockage, tout envoi au juge et toute écriture de rapport, les données personnelles sont
 remplacées par un jeton stable dans la mission (même valeur, même jeton) : adresses e-mail, téléphones
-français et internationaux, IBAN (clé mod 97), numéros de sécurité sociale (clé NIR), cartes bancaires
+français et internationaux, IBAN (clé mod 97), numéros de sécurité sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 »), cartes bancaires
 (clé de Luhn) et noms fournis par le client (`noms.txt` dans l'espace de la mission, un par ligne).
 
 La table de correspondance (`pseudonymes.json`, dans l'espace de la mission) est le seul fichier qui
@@ -15,6 +15,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -144,8 +145,10 @@ DETECTEURS = (
     ),
     Detecteur(
         "NIR",
+        # Sans clé, 13 chiffres collés ne se distinguent pas d'un numéro de commande, d'un horodatage ou d'un
+        # montant : seule la forme en groupes du NIR (1 85 05 78 006 084), un même séparateur partout, est prise.
         re.compile(
-            rf"(?<![\d+])[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}}(?!{SEP}?\d)"
+            rf"(?<![\d+])(?<!\d{SEP})[12]({SEP})\d\d\1\d\d\1(?:\d\d|2[ABab])\1\d{{3}}\1\d{{3}}(?!{SEP}?\d)"
         ),
         lambda v: _mois_nir(_compact(v)[3:5]),
         _compact,
@@ -226,8 +229,28 @@ def ecrire_table(table: Path, jetons: dict[str, Any]) -> None:
 def lire_dates(table: Path) -> dict[str, dict[str, Any]]:
     """Dates de collecte des jetons (« vu ») et plus grand rang donné par nature (« rangs »)."""
     chemin = table.with_name(FICHIER_DATES)
-    brut = json.loads(chemin.read_text(encoding="utf-8")) if chemin.is_file() else {}
-    return {"vu": dict(brut.get("vu") or {}), "rangs": dict(brut.get("rangs") or {})}
+    try:
+        brut = json.loads(chemin.read_text(encoding="utf-8")) if chemin.is_file() else {}
+    except (OSError, ValueError):
+        brut = None
+    if not isinstance(brut, dict) or not all(isinstance(brut.get(k) or {}, dict) for k in ("vu", "rangs")):
+        sys.stderr.write(f"Attention : {chemin} illisible, dates de collecte reprises de la table.\n")
+        brut = {}
+    dates: dict[str, dict[str, Any]] = {
+        "vu": dict(brut.get("vu") or {}),
+        "rangs": dict(brut.get("rangs") or {}),
+    }
+    # Table d'avant les dates (ou dates perdues) : une valeur non datée compte comme collectée au plus tard à la
+    # dernière écriture de la table, pour partir à son échéance comme les autres.
+    if table.is_file():
+        try:
+            jetons = json.loads(table.read_text(encoding="utf-8"))
+        except ValueError:
+            jetons = {}
+        ecrite = datetime.fromtimestamp(table.stat().st_mtime, UTC).date().isoformat()
+        for jeton in jetons.values() if isinstance(jetons, dict) else ():
+            dates["vu"].setdefault(jeton, ecrite)
+    return dates
 
 
 def rang_de(jeton: str) -> tuple[str, int] | None:

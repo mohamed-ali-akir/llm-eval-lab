@@ -312,7 +312,7 @@ contrôlés avant le premier appel, par `run` comme par `resume`. Le refus donne
 (`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le
 juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97, groupes quelconques,
 dont le format RIB), numéros de sécurité
-sociale (clé NIR), cartes bancaires (clé de Luhn), séparés par des espaces, espaces insécables, points ou
+sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 » ; 13 chiffres collés sans clé restent en clair, faute de les distinguer d'un numéro de commande), cartes bancaires (clé de Luhn), séparés par des espaces, espaces insécables, points ou
 tirets, et les noms listés par le client dans `noms.txt` (un par
 ligne, dans l'espace de la mission). Les identifiants de cas, le nom du fichier importé (manifeste), les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
 humaines (envoyés au juge en few-shot) et le libellé de campagne passent par la même pseudonymisation
