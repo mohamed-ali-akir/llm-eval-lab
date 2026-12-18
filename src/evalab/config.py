@@ -98,7 +98,10 @@ class Config:
         if mission is None:
             return
         cible, ici = dossier.resolve(), mission.resolve()
-        if cible.is_relative_to(ici.parent) and not cible.is_relative_to(ici):
+        if not cible.is_relative_to(ici.parent) or cible.is_relative_to(ici):
+            return
+        voisine = ici.parent / cible.relative_to(ici.parent).parts[0]
+        if (voisine / ".evalab-mission").is_file():
             raise JeuAbsent(
                 f"« {dossier.name} » est un jeu d'une autre mission : en mission {mission.name}, seuls ses jeux, "
                 "ceux du projet ou un dossier hors des missions sont lus"
@@ -182,6 +185,10 @@ def load_config(root: Path | None = None) -> Config:
     fichier = root / "evalab.toml"
     try:
         raw = tomllib.loads(fichier.read_text(encoding="utf-8")) if fichier.exists() else {}
+    except UnicodeDecodeError as e:
+        raise ConfigInvalide(
+            f"{fichier.name} n'est pas en UTF-8 ({e.reason}) : réenregistre-le en UTF-8"
+        ) from e
     except tomllib.TOMLDecodeError as e:
         raise ConfigInvalide(
             f"{fichier.name} illisible ({e}) : marqueurs de conflit git, guillemet manquant ?"

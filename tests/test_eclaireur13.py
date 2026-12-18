@@ -37,7 +37,7 @@ def test_mission_inactive_purgee_a_echeance(projet_acme: Path, tmp_path: Path) -
     with sqlite3.connect(base) as c:
         c.execute("UPDATE runs SET created_at = '2020-01-01T00:00:00+00:00'")
     assert _invoque("mission", "init", "beta")[0] == 0
-    assert _invoque("--mission", "beta", "runs")[0] == 0
+    assert _invoque("mission", "list")[0] == 0  # commande hors mission : purge de toutes les missions
     with sqlite3.connect(base) as c:
         assert c.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
 
