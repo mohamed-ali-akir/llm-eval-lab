@@ -35,7 +35,7 @@ from evalab.regression import (
     run_scores,
 )
 from evalab.reporting import case_detail, case_rows, comparison_payload, run_summary, traces_summary
-from evalab.review import pick_for_review
+from evalab.review import pick_for_review, relus_du_tirage
 from evalab.scorer import load_rows
 from evalab.store.db import Store
 
@@ -403,6 +403,7 @@ def create_app(cfg: Config) -> FastAPI:
         items = pick_for_review(
             run_cases_list, reponses, load_rows(store, rid, run_cases_list), judge, deja, n
         )
+        store.marquer_aleatoires(rid, relus_du_tirage(run_cases_list, reponses, deja, items))
         return [
             {
                 "case": i.case.model_dump(),

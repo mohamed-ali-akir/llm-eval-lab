@@ -184,14 +184,16 @@ def decide(cmp: Comparison, t: GateThresholds) -> GateDecision:
     « Significative » : McNemar exact sous le seuil de p-value, ou intervalle bootstrap du gain entièrement
     négatif. Le premier voit les bascules binaires ; le second voit aussi les baisses partielles (1 -> 0,5).
     Exiger la significativité évite de bloquer sur le bruit d'un seul cas ; le seuil de baisse évite de
-    bloquer sur une baisse réelle mais négligeable.
+    bloquer sur une baisse réelle mais négligeable. L'intervalle bootstrap d'une baisse portée par un seul cas
+    est dégénéré ([-100 ; -100] sur un échantillon d'un cas) : il ne prouve rien, seul McNemar compte alors.
     """
     raisons: list[str] = []
     regressees: list[Metric] = []
     for m, c in cmp.metrics.items():
         if c.drop <= t.drop_for(m) + 1e-9:
             continue
-        significative = c.p_adjusted <= t.max_p_value or c.gain_high < 0
+        cas_en_baisse = c.lost + sum(1 for b in cmp.baisses if b.metric == m)
+        significative = c.p_adjusted <= t.max_p_value or (c.gain_high < 0 and cas_en_baisse >= 2)
         if significative:
             regressees.append(m)
             raisons.append(

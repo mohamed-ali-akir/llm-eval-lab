@@ -161,6 +161,8 @@ def bias_tests(
         if candidats:
             return rng.choice(candidats)
         autres = [a for a in sorted(reponses) if par_id[a].suite != case.suite]
+        if not autres:
+            raise SansLeurre(case.id)
         return reponses[rng.choice(autres)]
 
     def ask(case: Case, texte: str, temperature: float = 0.0, seed: int = 0) -> bool:
@@ -194,11 +196,17 @@ def bias_tests(
             try:
                 compteurs[nom][0] += essai(nom, par_id[case_id])
                 compteurs[nom][1] += 1
+            except SansLeurre:
+                continue  # aucune réponse fausse plausible à opposer : l'essai n'a pas lieu
             except Exception:
                 compteurs[nom][2] += 1
     for nom, (bons, testes, erreurs) in compteurs.items():
         out[nom] = _resultat(tests[nom], bons, testes, erreurs)
     return out
+
+
+class SansLeurre(Exception):
+    """Aucune réponse fausse plausible à opposer à ce cas (une seule référence, aucune autre suite)."""
 
 
 def _position(store: Store, run_id: str, judge: Judge, case: Case, juste: str, fausse: str) -> bool:

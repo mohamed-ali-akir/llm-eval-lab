@@ -16,7 +16,7 @@ from evalab.core.models import Metric, ResultStatus, empreinte_cas
 from evalab.dataset.store import dataset_hash
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
-from evalab.review import ask_labels, pick_for_review
+from evalab.review import ask_labels, pick_for_review, relus_du_tirage
 from evalab.scorer import Judge, load_rows
 from evalab.store.db import Store
 
@@ -64,6 +64,7 @@ def review(
     deja = store.relues(run_id)
     judge = (store.run(run_id) or {}).get("judge")
     items = pick_for_review(cases, reponses, load_rows(store, run_id, cases), judge, deja, n)
+    store.marquer_aleatoires(run_id, relus_du_tirage(cases, reponses, deja, items))
     if not items:
         print("Rien à relire : toutes les réponses de cette campagne ont déjà été relues.")
         return
@@ -149,7 +150,7 @@ def labels_import() -> None:
         raise typer.Exit(2)
     for r in lignes:
         store.save_review(
-            r["case_id"],
+            _masque(cfg, r["case_id"]),
             _masque(cfg, r["response"]),
             r["metric"],
             r["value"],
@@ -157,7 +158,7 @@ def labels_import() -> None:
             _masque(cfg, r.get("note", "")),
             r.get("sampling", ""),
             r.get("created_at"),
-            str(r.get("dataset") or ""),
+            _masque(cfg, str(r.get("dataset") or "")),
             str(r.get("empreinte") or ""),
         )
     print(f"{len(lignes)} relectures importées")

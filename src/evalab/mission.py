@@ -149,12 +149,14 @@ def init_mission(
     return mission
 
 
-def charger_mission(nom: str, parent: Path | None = None) -> Mission:
+def charger_mission(nom: str, parent: Path | None = None, verifier_git: bool = True) -> Mission:
+    """Mission prête à servir. `verifier_git=False` : seulement pour appliquer son échéance, que même une
+    mission refusée (dépôt git apparu au-dessus d'elle) doit subir."""
     _verifier_nom(nom)
     dossier = (parent or dossier_missions()).resolve() / nom
     if not (dossier / MARQUEUR).is_file():
         raise MissionError(f"mission introuvable : {dossier} (lancer « evalab mission init {nom} »)")
-    if depot_git_englobant(dossier) is not None:
+    if verifier_git and depot_git_englobant(dossier) is not None:
         raise MissionError(f"refus : la mission {dossier} se trouve dans un dépôt git")
     try:
         conf = tomllib.loads((dossier / "mission.toml").read_text(encoding="utf-8"))
@@ -381,7 +383,7 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path, limite: str | None
     ]
     contenus = (
         [f.read_bytes() for f in fichiers]
-        + [_texte_sqlite(f) for f in fichiers]
+        + [texte_sqlite(f) for f in fichiers]
         + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in mission.dossier.rglob("*")]
     )
     gardes = {
@@ -412,7 +414,7 @@ def _ecrire_table_et_dates(table: Path, jetons: dict[str, str], dates: dict[str,
         table.unlink()
 
 
-def _texte_sqlite(fichier: Path) -> bytes:
+def texte_sqlite(fichier: Path) -> bytes:
     """Texte de toutes les cellules d'une base SQLite (vide si le fichier n'en est pas une) : dans le fichier
     brut, une longue valeur est découpée en pages et un jeton peut y être coupé en deux."""
     try:

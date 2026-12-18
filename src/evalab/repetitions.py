@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from statistics import median
 
 from evalab.core.aggregate import final_scores
+from evalab.core.models import Case
 from evalab.core.stats import percentile
 from evalab.scorer import load_rows
 from evalab.store.db import Store
@@ -43,8 +44,9 @@ def ordre_des_cibles(cibles: Sequence[str], repetition: int) -> list[str]:
     return list(cibles) if repetition % 2 == 0 else list(reversed(cibles))
 
 
-def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
-    """Verdicts et latences par cas, sur les campagnes répétées d'une même cible."""
+def analyser(store: Store, run_ids: Sequence[str], cases: "list[Case] | None" = None) -> list[CasRepete]:
+    """Verdicts et latences par cas, sur les campagnes répétées d'une même cible. `cases` : le jeu, sans quoi
+    les relectures humaines (rattachées aux cas par leur empreinte) ne comptent pas."""
     signatures: dict[str, list[str]] = {}
     exactitude: dict[str, list[float | None]] = {}
     toutes: dict[str, list[dict[str, float]]] = {}
@@ -54,7 +56,7 @@ def analyser(store: Store, run_ids: Sequence[str]) -> list[CasRepete]:
         # règles à motifs écartées quand un juge est désigné, relectures humaines au-dessus de tout.
         juge = (store.run(run_id) or {}).get("judge")
         notes: dict[str, list[tuple[str, float]]] = {}
-        for (cas_id, metrique), ligne in final_scores(load_rows(store, run_id, []), juge).items():
+        for (cas_id, metrique), ligne in final_scores(load_rows(store, run_id, cases or []), juge).items():
             notes.setdefault(cas_id, []).append((metrique, float(ligne.value)))
         for r in store.query("SELECT case_id, status FROM results WHERE run_id=?", (run_id,)):
             cas = r["case_id"]

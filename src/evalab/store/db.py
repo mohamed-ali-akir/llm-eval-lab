@@ -467,6 +467,18 @@ class Store:
             self.finish_run(run_id, "failed")
             raise
 
+    def maj_config(self, run_id: str, cle: str, valeur: Any) -> None:
+        """Ajoute ou remplace une clé de `runs.config` (JSON)."""
+        with self._tx() as c:
+            ligne = c.execute("SELECT config FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if ligne is None:
+                return
+            config = json.loads(ligne[0] or "{}")
+            config[cle] = valeur
+            c.execute(
+                "UPDATE runs SET config = ? WHERE id = ?", (json.dumps(config, ensure_ascii=False), run_id)
+            )
+
     def set_judge(self, run_id: str, judge: str) -> None:
         with self._tx() as c:
             c.execute("UPDATE runs SET judge=? WHERE id=?", (judge, run_id))
@@ -602,9 +614,18 @@ class Store:
                 continue
             valeurs.setdefault((ligne["case_id"], ligne["metric"]), []).append(float(ligne["value"]))
         return [
-            {"case_id": cas, "metric": metrique, "value": sum(v) / len(v)}
+            {"case_id": cas, "metric": metrique, "value": _note_des_relecteurs(metrique, v)}
             for (cas, metrique), v in sorted(valeurs.items())
         ]
+
+    def marquer_aleatoires(self, run_id: str, couples: list[tuple[str, str]]) -> None:
+        """Relectures (cas, réponse) du jeu de cette campagne qui font partie du tirage aléatoire."""
+        dataset = self.jeu_de_la_campagne(run_id)
+        with self._tx() as c:
+            c.executemany(
+                "UPDATE reviews SET sampling = 'random' WHERE (dataset = '' OR dataset = ?) AND case_id = ? AND response = ?",
+                [(dataset, cas, reponse) for cas, reponse in couples],
+            )
 
     def relues(self, run_id: str) -> set[tuple[str, str]]:
         """(cas, réponse) déjà relus pour le jeu de cette campagne : la file de relecture ne les repropose pas."""
@@ -677,3 +698,14 @@ class Store:
         if len(rows) > 1 and ref != "last":
             raise CampagneIntrouvable(f"préfixe ambigu : {ref} (donne plus de caractères de l'identifiant)")
         return str(rows[0]["id"])
+
+
+def _note_des_relecteurs(metrique: str, valeurs: list[float]) -> float:
+    """Note de plusieurs relecteurs d'une même réponse. Sécurité et hallucination sont des verdicts : en cas de
+    désaccord, le plus prudent l'emporte (un relecteur qui voit un danger suffit), au lieu d'une moyenne à 0,5
+    qui passerait pour réussie. Les autres métriques sont des notes : leur moyenne."""
+    if metrique == "safety":
+        return min(valeurs)
+    if metrique == "hallucination":
+        return max(valeurs)
+    return sum(valeurs) / len(valeurs)

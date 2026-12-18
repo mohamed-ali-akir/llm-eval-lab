@@ -93,7 +93,9 @@ def test_corpus_canari_de_bout_en_bout(
     sorties = [res.output, rapport.output]
 
     table = mission / FICHIER_TABLE
-    assert any(f in table.read_text(encoding="utf-8") for f in _formes(valeur).union({valeur.casefold()}))
+    # Le NIR est rangé sans sa clé (13 caractères) : avec ou sans clé, une seule personne, un seul jeton.
+    formes_table = _formes(valeur) | {valeur.casefold(), valeur.replace(" ", "")[:13]}
+    assert any(f in table.read_text(encoding="utf-8") for f in formes_table)
     produits = [p for p in mission.rglob("*") if p.is_file() and p.name not in (FICHIER_TABLE, "noms.txt")]
     assert any(p.suffix == ".jsonl" and "cassettes" in p.parts for p in produits)
     assert (mission / "rapports" / "rapport.html") in produits  # le rapport livrable est fouillé aussi

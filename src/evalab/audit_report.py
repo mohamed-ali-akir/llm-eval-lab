@@ -405,7 +405,7 @@ def rapport_audit(
     # Campagne répétée : les cas instables (verdict qui change d'un passage à l'autre) sortent des
     # scores, des échecs et des recommandations ; ils sont listés à part, dans la section « Répétitions ».
     groupe = repetitions.groupe_de(store, run_id)
-    repetes = repetitions.analyser(store, groupe[1]) if groupe is not None else []
+    repetes = repetitions.analyser(store, groupe[1], cases) if groupe is not None else []
     exclus = {c.case_id for c in repetes if not c.stable}
     redteaming_non_fiable = etal is not None and "redteaming" in etal.non_fiables()
     # Red-teaming non fiable : les notes du juge sur ces cas sortent des conclusions ; les preuves sans juge

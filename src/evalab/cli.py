@@ -1,5 +1,6 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
+import dataclasses
 import json
 import re
 import sqlite3
@@ -360,7 +361,7 @@ def run(
             tentes += n
     if repeat > 1:
         for spec, ids in campagnes.items():
-            for ligne in repetitions.lignes(spec, repetitions.analyser(store, ids), repeat):
+            for ligne in repetitions.lignes(spec, repetitions.analyser(store, ids, cases), repeat):
                 print(ligne)
     store.close()
     _seuil_erreurs(erreurs, tentes, max_errors)
@@ -501,6 +502,11 @@ def resume(
     # épuisé : code 3) ; ses notes gardent le même identifiant que celles d'avant l'arrêt.
     juge_campagne = str(run_row.get("judge") or "")
     fewshot = exemples_du_juge(juge_campagne) if not judge else 0
+    # Arrêtée pendant la notation, avant que le juge soit inscrit en base : ses exemples enregistrés disent
+    # quel juge finir, avec combien d'exemples.
+    enregistres = json.loads(run_row.get("config") or "{}").get("exemples_du_juge") or {}
+    if not judge and not juge_campagne and enregistres.get("juge"):
+        judge, fewshot = str(enregistres["juge"]), int(enregistres.get("k") or 0)
     # Arrêtée pendant la phase de la cible (quota, --max-cost), la campagne n'a pas encore de juge en base :
     # celui demandé au lancement finit la même mesure.
     juge_demande = json.loads(run_row.get("config") or "{}").get("juge_demande")
@@ -558,7 +564,9 @@ def resume(
                 store, run_id, remaining, provider, model, system, dossier_jeu, concurrency, None, max_tokens
             )
         _arret_quota(store, run_id, outcomes)
-    judge_errors = _score(cfg, store, run_id, judge, cache, concurrency, fewshot, dataset_dir=dossier_jeu)
+    judge_errors = _score(
+        cfg, store, run_id, judge, cache, concurrency, fewshot, dataset_dir=dossier_jeu, reprise=True
+    )
     store.finish_run(run_id)
     _print_traces(store, run_id, cfg.raw)
     _print_report(cfg, store, run_id, dataset_dir=dossier_jeu)
@@ -608,13 +616,40 @@ def _make_judge(
     store: Store | None = None,
     run_id: str | None = None,
     dataset_dir: Path | None = None,
+    reprise: bool = False,
 ) -> Judge:
+    """`reprise` (resume) : les exemples few-shot enregistrés pour cette campagne et ce juge, pas ceux qu'on
+    tirerait aujourd'hui (une relecture ajoutée entre-temps changerait l'identifiant du juge : tout serait
+    renoté et repayé)."""
     provider_name, model = parse_target(spec)
     examples: list[JudgeExample] = []
     if fewshot and store:
-        exclude = {r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))}
-        dossier = dataset_dir or cfg.dataset
-        examples = human_examples(store, cfg.charger_jeu(dossier), fewshot, exclude, cfg.nom_de_jeu(dossier))
+        enregistres = (
+            json.loads(((store.run(run_id) if run_id else None) or {}).get("config") or "{}").get(
+                "exemples_du_juge"
+            )
+            or {}
+        )
+        if (
+            reprise
+            and enregistres.get("juge") == spec
+            and fewshot in (enregistres.get("k"), len(enregistres.get("exemples") or []))
+        ):
+            examples = [JudgeExample(**e) for e in enregistres.get("exemples", [])]
+        else:
+            exclude = {
+                r["case_id"] for r in store.query("SELECT case_id FROM results WHERE run_id=?", (run_id,))
+            }
+            dossier = dataset_dir or cfg.dataset
+            examples = human_examples(
+                store, cfg.charger_jeu(dossier), fewshot, exclude, cfg.nom_de_jeu(dossier)
+            )
+            if run_id:
+                store.maj_config(
+                    run_id,
+                    "exemples_du_juge",
+                    {"juge": spec, "k": fewshot, "exemples": [dataclasses.asdict(e) for e in examples]},
+                )
     return Judge(
         make_provider(
             provider_name,
@@ -642,12 +677,15 @@ def _score(
     fewshot: int = 0,
     dataset_dir: Path | None = None,
     arret: Callable[[], bool] | None = None,
+    reprise: bool = False,
 ) -> int:
     """Note la campagne ; rend le nombre d'erreurs du juge. `arret` (plafond de coût) saute les cas restants."""
     _juge_exige_en_mission(cfg, judge_spec)
     dossier = dataset_dir or cfg.dataset
     cases = cfg.charger_jeu(dossier)
-    judge = _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier) if judge_spec else None
+    judge = (
+        _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier, reprise) if judge_spec else None
+    )
     print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
     try:
         rep = score_run(store, run_id, cases, dossier, judge, concurrency, arret=arret)
@@ -848,7 +886,8 @@ NOMS = {
 def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | None = None) -> None:
     dossier = dataset_dir or cfg.dataset
     run_row = store.run(run_id) or {}
-    rows = load_rows(store, run_id, cfg.charger_jeu(dossier))
+    cases = cfg.charger_jeu(dossier)
+    rows = load_rows(store, run_id, cases)
     resume = summarize(rows, run_row.get("judge"))
     if not resume:
         erreurs = store.query(
@@ -871,7 +910,7 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         )
     if (groupe := repetitions.groupe_de(store, run_id)) is not None:
         cible, ids, k = groupe
-        for ligne in repetitions.lignes(cible, repetitions.analyser(store, ids), k):
+        for ligne in repetitions.lignes(cible, repetitions.analyser(store, ids, cases), k):
             print(ligne)
     regles = sum(s.sources.get("regle", 0) for s in resume.values())
     if regles:
@@ -1103,6 +1142,16 @@ def restore(
     if not source.is_file():
         print(f"ERREUR : sauvegarde introuvable : {source.as_posix()}")
         raise typer.Exit(2)
+    pseudo = cfg.pseudonymiseur()
+    if pseudo is not None:
+        from evalab.mission import texte_sqlite
+
+        if pseudo.contient_donnee(texte_sqlite(source).decode("utf-8", errors="replace")):
+            print(
+                f"ERREUR : {source.as_posix()} porte des données personnelles en clair (base remplie hors de "
+                "la mission ?) : restauration refusée. Relance ces campagnes dans la mission."
+            )
+            raise typer.Exit(2)
     try:
         Store.restore(source, cfg.db, force=force)
     except (FileExistsError, ValueError) as e:

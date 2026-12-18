@@ -47,9 +47,9 @@ def pick_for_review(cases: list[Case], responses: dict[str, str], rows: list[Sco
     for r in rows:
         par_cas.setdefault(r.case_id, []).append(r)
     eligibles = [c for c in cases if c.id in responses and (c.id, responses[c.id]) not in already]
-    # Permutation complète et reproductible : tout préfixe est un échantillon uniforme sans remise.
-    tirage = sorted(eligibles, key=lambda c: c.id)
-    Random(seed).shuffle(tirage)
+    # Permutation complète et reproductible de toutes les réponses : tout préfixe est un échantillon uniforme
+    # sans remise. Les cas déjà relus du préfixe en font partie (`relus_du_tirage`), on ne les repropose pas.
+    tirage = [c for c in permutation(cases, responses, seed) if (c.id, responses[c.id]) not in already]
     n_aleatoire = min(round(limit * random_share), len(tirage))
     pris = {c.id for c in tirage[:n_aleatoire]}
     prioritaires = _prioritaires([c for c in eligibles if c.id not in pris], responses, par_cas, judge)
@@ -73,6 +73,30 @@ def pick_for_review(cases: list[Case], responses: dict[str, str], rows: list[Sco
     for i in range(max(len(prioritaires), len(hasard))):
         resultat.extend(lst[i] for lst in (prioritaires, hasard) if i < len(lst))
     return resultat[:limit]
+
+
+def permutation(cases: list[Case], responses: dict[str, str], seed: int = GRAINE_RELECTURE) -> list[Case]:
+    """Ordre du tirage aléatoire, le même d'une séance à l'autre : toutes les réponses de la campagne."""
+    tous = sorted((c for c in cases if c.id in responses), key=lambda c: c.id)
+    Random(seed).shuffle(tous)
+    return tous
+
+
+def relus_du_tirage(
+    cases: list[Case],
+    responses: dict[str, str],
+    already: set[tuple[str, str]],
+    items: list[ReviewItem],
+    seed: int = GRAINE_RELECTURE,
+) -> list[tuple[str, str]]:
+    """(cas, réponse) déjà relus qui précèdent, dans la permutation, une réponse tirée au hasard : ils
+    appartiennent à l'échantillon uniforme et doivent être comptés comme tirés au hasard."""
+    ordre = permutation(cases, responses, seed)
+    rang = {c.id: i for i, c in enumerate(ordre)}
+    tires = [rang[i.case.id] for i in items if i.random and i.case.id in rang]
+    if not tires:
+        return []
+    return [(c.id, responses[c.id]) for c in ordre[: max(tires)] if (c.id, responses[c.id]) in already]
 
 
 def _prioritaires(

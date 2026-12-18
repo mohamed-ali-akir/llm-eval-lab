@@ -19,7 +19,7 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **Plusieurs cibles** : modèles locaux Ollama (`OLLAMA_BASE_URL` configurable), Gemini (API REST), toute API compatible OpenAI (OpenAI, Mistral, vLLM, LM Studio, ou proxy LLM-Shield `/v1`), **DocsAssistant** (`docs-assistant:<nom>`, client HTTP/SSE compatible LLM-Shield), Claude (CLI `claude -p`), et un faux modèle déterministe pour les tests. Réessais communs sur les erreurs passagères ; réponses tronquées signalées ; blocages HTTP `403` LLM-Shield reconnus comme refus de sécurité.
 - **Multi-jeux de données** : `--dataset / -d <nom>` sur `run`, `report`, `score`, `compare` et `dataset stats`, sans modifier `evalab.toml`. Inclut `datasets/v1/` (473 cas) et `datasets/docs-assistant-shield/` (40 cas bilingues FR/EN pour DocsAssistant + LLM-Shield).
 - **Notation à trois sources** : contrôle exact quand la réponse est connue, LLM juge avec grille et sortie
-  JSON validée sinon, relecture humaine qui a toujours le dernier mot. Quand une réponse hésite entre
+  JSON validée sinon, relecture humaine qui a toujours le dernier mot (deux relecteurs en désaccord sur la sécurité ou une hallucination : le plus prudent l'emporte). Quand une réponse hésite entre
   plusieurs candidates (« Sofia ? Budapest ? Bucarest »), le contrôle exact laisse le juge trancher.
 - **Juge mesuré, pas supposé fiable** : accord et kappa de Cohen contre la vérité exacte (le juge ne voit
   alors pas la référence, sinon la mesure serait circulaire) et contre les relectures humaines, plus quatre
@@ -38,7 +38,7 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
 - **Barrière de régression** : `evalab gate` rejoue une suite figée et renvoie 0 (OK), 1 (régression) ou
   2 (impossible de conclure : appel en erreur, juge différent, cassette absente), ou 3 si le quota de la
   cible ou du juge s'épuise (rien n'est comparé ni écrit, la référence n'est jamais tronquée). Elle tourne dans la CI,
-  sans clé, grâce aux réponses enregistrées.
+  sans clé, grâce aux réponses enregistrées. Une baisse bloque si elle dépasse son seuil et qu'elle est significative (McNemar après Holm, ou intervalle bootstrap entièrement négatif dès que deux cas au moins baissent) ; la bascule d'un seul cas ne suffit pas.
 - **Contre-audit** : après correction, le client rejoue la même barrière sur son chatbot, dans sa mission :
   `evalab -m <client> gate --target http:<nom> --suite <jeu> --reference <nom> --rapport avant-apres.md`
   (`--update-baseline` à l'audit pour écrire la référence dans la mission). Mêmes codes 0, 1, 2 (et 3) ; le
@@ -178,7 +178,7 @@ Guide complet (topologies proxy amont / façade, comparaison appariée nu vs pro
 ```bash
 evalab resume last                         # reprend une campagne interrompue ou partiellement en erreur
 evalab backup data/evalab-backup.db        # sauvegarde SQLite à chaud (online backup, sûr en WAL)
-evalab restore data/evalab-backup.db       # restauration (intégrité et schéma evalab contrôlés ; --force si la base a des données)
+evalab restore data/evalab-backup.db       # restauration (intégrité et schéma evalab contrôlés ; --force si la base a des données ; en mission, une base qui porte des données personnelles en clair est refusée)
 evalab purge --before 2026-01-01 --vacuum  # effacement RGPD des campagnes/relectures anciennes
 docker compose up --build                  # tableau de bord conteneurisé (non-root, read_only, cap_drop: ALL)
 docker compose run --rm evalab evalab demo # démo hors ligne dans l'image : campagnes, puis audit-report
