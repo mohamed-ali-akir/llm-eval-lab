@@ -1143,15 +1143,12 @@ def restore(
         print(f"ERREUR : sauvegarde introuvable : {source.as_posix()}")
         raise typer.Exit(2)
     pseudo = cfg.pseudonymiseur()
-    if pseudo is not None:
-        from evalab.mission import texte_sqlite
-
-        if pseudo.contient_donnee(texte_sqlite(source).decode("utf-8", errors="replace")):
-            print(
-                f"ERREUR : {source.as_posix()} porte des données personnelles en clair (base remplie hors de "
-                "la mission ?) : restauration refusée. Relance ces campagnes dans la mission."
-            )
-            raise typer.Exit(2)
+    if pseudo is not None and any(pseudo.contient_donnee(t, noms=False) for t in Store.textes_libres(source)):
+        print(
+            f"ERREUR : {source.as_posix()} porte des données personnelles en clair (base remplie hors de "
+            "la mission ?) : restauration refusée. Relance ces campagnes dans la mission."
+        )
+        raise typer.Exit(2)
     try:
         Store.restore(source, cfg.db, force=force)
     except (FileExistsError, ValueError) as e:

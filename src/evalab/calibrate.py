@@ -30,7 +30,7 @@ from evalab.core.stats import wilson_ci
 from evalab.providers.base import ChatRequest
 from evalab.runner import traced_call
 from evalab.scorer import Judge, ask_judge, load_rows, score_run
-from evalab.store.db import Store
+from evalab.store.db import Store, note_des_relecteurs
 
 
 def human_examples(
@@ -43,11 +43,24 @@ def human_examples(
     par_id = {c.id: c for c in cases}
     # `jeu` (runs.dataset) : seules les relectures de ce jeu (ou d'avant la migration 7) servent d'exemples.
     filtre, params = ("WHERE dataset IN ('', ?)", (jeu,)) if jeu is not None else ("", ())
-    lignes = store.query(
-        "SELECT case_id, response, metric, AVG(value) AS value, MAX(note) AS note, MAX(empreinte) AS empreinte"
-        f" FROM reviews {filtre} GROUP BY case_id, response, metric ORDER BY case_id",
+    brutes = store.query(
+        f"SELECT case_id, response, metric, value, note, empreinte FROM reviews {filtre} ORDER BY case_id, id",
         params,
     )
+    regroupees: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for b in brutes:
+        regroupees.setdefault((b["case_id"], b["response"], b["metric"]), []).append(b)
+    lignes: list[dict[str, Any]] = [
+        {
+            "case_id": cas,
+            "response": reponse,
+            "metric": metrique,
+            "value": note_des_relecteurs(metrique, [float(x["value"]) for x in xs]),
+            "note": max(str(x["note"]) for x in xs),
+            "empreinte": max(str(x["empreinte"]) for x in xs),
+        }
+        for (cas, reponse, metrique), xs in regroupees.items()
+    ]
     groupes: dict[tuple[str, str], dict[str, Any]] = {}
     for ligne in lignes:
         if ligne["case_id"] not in par_id or (exclude and ligne["case_id"] in exclude):

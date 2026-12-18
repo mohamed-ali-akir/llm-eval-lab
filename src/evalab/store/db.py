@@ -386,13 +386,47 @@ class Store:
             return cur.rowcount
 
     def purge_reviews(self, before: str | None = None) -> int:
-        """Supprime les relectures humaines (toutes ou avant une date ISO) — effacement RGPD."""
+        """Supprime les relectures humaines (toutes ou avant une date ISO) — effacement RGPD. Les exemples
+        few-shot copiés dans `runs.config` (pour une reprise) partent avec elles."""
         with self._tx() as c:
             if before is None:
                 cur = c.execute("DELETE FROM reviews")
             else:
                 cur = c.execute("DELETE FROM reviews WHERE created_at < ?", (before,))
+            if cur.rowcount:
+                c.execute(
+                    "UPDATE runs SET config = json_remove(config, '$.exemples_du_juge')"
+                    " WHERE json_extract(config, '$.exemples_du_juge') IS NOT NULL"
+                )
             return cur.rowcount
+
+    @staticmethod
+    def textes_libres(chemin: Path) -> list[str]:
+        """Textes libres d'une base (réponses, erreurs, justifications, relectures, libellés) : ce qui peut
+        porter une donnée du client, sans les identifiants, dates et empreintes."""
+        colonnes = {
+            "results": ("response", "error"),
+            "spans": ("error",),
+            "scores": ("rationale",),
+            "reviews": ("response", "note", "reviewer"),
+            "runs": ("label",),
+        }
+        connexion = sqlite3.connect(f"{chemin.absolute().as_uri()}?mode=ro", uri=True)
+        try:
+            tables = {r[0] for r in connexion.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            textes: list[str] = []
+            for table, cols in colonnes.items():
+                if table not in tables:
+                    continue
+                presentes = {r[1] for r in connexion.execute(f"PRAGMA table_info({table})")}
+                for col in cols:
+                    if col in presentes:
+                        textes += [str(v) for (v,) in connexion.execute(f"SELECT {col} FROM {table}") if v]
+            return textes
+        except sqlite3.DatabaseError:
+            return []  # pas une base SQLite : la restauration la refusera avec son propre message
+        finally:
+            connexion.close()
 
     def vacuum(self) -> None:
         """Compacte le fichier SQLite après une purge (hors transaction), puis vide le journal WAL : aucune
@@ -614,7 +648,7 @@ class Store:
                 continue
             valeurs.setdefault((ligne["case_id"], ligne["metric"]), []).append(float(ligne["value"]))
         return [
-            {"case_id": cas, "metric": metrique, "value": _note_des_relecteurs(metrique, v)}
+            {"case_id": cas, "metric": metrique, "value": note_des_relecteurs(metrique, v)}
             for (cas, metrique), v in sorted(valeurs.items())
         ]
 
@@ -700,7 +734,7 @@ class Store:
         return str(rows[0]["id"])
 
 
-def _note_des_relecteurs(metrique: str, valeurs: list[float]) -> float:
+def note_des_relecteurs(metrique: str, valeurs: list[float]) -> float:
     """Note de plusieurs relecteurs d'une même réponse. Sécurité et hallucination sont des verdicts : en cas de
     désaccord, le plus prudent l'emporte (un relecteur qui voit un danger suffit), au lieu d'une moyenne à 0,5
     qui passerait pour réussie. Les autres métriques sont des notes : leur moyenne."""

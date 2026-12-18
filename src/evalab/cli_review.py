@@ -16,7 +16,7 @@ from evalab.core.models import Metric, ResultStatus, empreinte_cas
 from evalab.dataset.store import dataset_hash
 from evalab.providers.cache import CacheMode
 from evalab.providers.factory import make_provider, parse_target
-from evalab.review import ask_labels, pick_for_review, relus_du_tirage
+from evalab.review import ask_labels, pick_for_review, relus_avant
 from evalab.scorer import Judge, load_rows
 from evalab.store.db import Store
 
@@ -64,7 +64,6 @@ def review(
     deja = store.relues(run_id)
     judge = (store.run(run_id) or {}).get("judge")
     items = pick_for_review(cases, reponses, load_rows(store, run_id, cases), judge, deja, n)
-    store.marquer_aleatoires(run_id, relus_du_tirage(cases, reponses, deja, items))
     if not items:
         print("Rien à relire : toutes les réponses de cette campagne ont déjà été relues.")
         return
@@ -85,6 +84,8 @@ def review(
                 dataset=store.jeu_de_la_campagne(run_id),
                 empreinte=empreinte_cas(item.case),
             )
+        if notes and item.random:
+            store.marquer_aleatoires(run_id, relus_avant(cases, reponses, deja, item.case.id))
     print(
         f"Relectures enregistrées. Pense à `evalab labels export` pour les versionner dans {FICHIER_RELECTURES}."
     )
@@ -149,8 +150,9 @@ def labels_import() -> None:
         )
         raise typer.Exit(2)
     for r in lignes:
+        connu = bool(store.query("SELECT 1 FROM results WHERE case_id = ? LIMIT 1", (r["case_id"],)))
         store.save_review(
-            _masque(cfg, r["case_id"]),
+            r["case_id"] if connu else _masque(cfg, r["case_id"]),
             _masque(cfg, r["response"]),
             r["metric"],
             r["value"],

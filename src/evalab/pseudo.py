@@ -465,15 +465,16 @@ class Pseudonymiseur:
             for i, m in enumerate(morceaux)
         )
 
-    def contient_donnee(self, texte: str) -> bool:
-        """Le texte porte-t-il une donnée que la pseudonymisation remplacerait ? N'écrit rien dans la table."""
+    def contient_donnee(self, texte: str, noms: bool = True) -> bool:
+        """Le texte porte-t-il une donnée que la pseudonymisation remplacerait ? N'écrit rien dans la table.
+        `noms=False` : les détecteurs seulement (un identifiant figé avant l'ajout d'un nom reste légitime)."""
         texte = unicodedata.normalize("NFC", texte)
         for d in DETECTEURS:
             for m in d.motif.finditer(texte):
                 if d.valide(m.group("v") if "v" in m.re.groupindex else m.group(0)):
                     return True
-        noms = self._noms
-        return noms is not None and any(noms.search(m) for m in JETON.split(texte)[::2])
+        liste = self._noms if noms else None
+        return liste is not None and any(liste.search(m) for m in JETON.split(texte)[::2])
 
     def texte(self, texte: str) -> str:
         """Comme l'appel, pour un texte non vide (type plus précis)."""

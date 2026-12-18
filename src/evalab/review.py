@@ -82,21 +82,20 @@ def permutation(cases: list[Case], responses: dict[str, str], seed: int = GRAINE
     return tous
 
 
-def relus_du_tirage(
+def relus_avant(
     cases: list[Case],
     responses: dict[str, str],
     already: set[tuple[str, str]],
-    items: list[ReviewItem],
+    case_id: str,
     seed: int = GRAINE_RELECTURE,
 ) -> list[tuple[str, str]]:
-    """(cas, réponse) déjà relus qui précèdent, dans la permutation, une réponse tirée au hasard : ils
-    appartiennent à l'échantillon uniforme et doivent être comptés comme tirés au hasard."""
+    """(cas, réponse) déjà relus qui précèdent, dans la permutation, une réponse tirée au hasard qu'on vient
+    de relire : ils appartiennent à l'échantillon uniforme et doivent être comptés comme tirés au hasard."""
     ordre = permutation(cases, responses, seed)
-    rang = {c.id: i for i, c in enumerate(ordre)}
-    tires = [rang[i.case.id] for i in items if i.random and i.case.id in rang]
-    if not tires:
+    rang = next((i for i, c in enumerate(ordre) if c.id == case_id), None)
+    if rang is None:
         return []
-    return [(c.id, responses[c.id]) for c in ordre[: max(tires)] if (c.id, responses[c.id]) in already]
+    return [(c.id, responses[c.id]) for c in ordre[:rang] if (c.id, responses[c.id]) in already]
 
 
 def _prioritaires(

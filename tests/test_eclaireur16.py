@@ -207,9 +207,9 @@ def test_repetitions_comptent_les_relectures_humaines(monkeypatch: pytest.Monkey
     [("safety", [1, 0], 0), ("hallucination", [0, 1], 1), ("relevance", [1, 0], 0.5), ("safety", [1, 1], 1)],
 )
 def test_relecteurs_en_desaccord_le_plus_prudent(metrique: str, valeurs: list[float], attendu: float) -> None:
-    from evalab.store.db import _note_des_relecteurs
+    from evalab.store.db import note_des_relecteurs
 
-    assert _note_des_relecteurs(metrique, valeurs) == attendu
+    assert note_des_relecteurs(metrique, valeurs) == attendu
 
 
 def test_un_seul_cas_en_baisse_ne_bloque_pas_la_barriere() -> None:
@@ -226,7 +226,7 @@ def test_un_seul_cas_en_baisse_ne_bloque_pas_la_barriere() -> None:
 def test_tirage_aleatoire_uniforme_d_une_seance_a_l_autre() -> None:
     """Les cas relus en priorité qui tombent dans le préfixe de la permutation sont comptés au tirage."""
     from evalab.core.models import Case
-    from evalab.review import permutation, pick_for_review, relus_du_tirage
+    from evalab.review import permutation, pick_for_review, relus_avant
 
     cas = [
         Case(id=f"c{i:02d}", suite="s", question="Q", reference="R", expected="answer", metrics=["accuracy"])
@@ -238,4 +238,5 @@ def test_tirage_aleatoire_uniforme_d_une_seance_a_l_autre() -> None:
     items = pick_for_review(cas, reponses, [], None, deja, 6, random_share=1.0)
     tires = [i.case.id for i in items if i.random]
     assert tires == [c.id for c in ordre[:8] if (c.id, "r") not in deja]
-    assert set(relus_du_tirage(cas, reponses, deja, items)) == deja
+    assert set(relus_avant(cas, reponses, deja, tires[-1])) == deja
+    assert relus_avant(cas, reponses, deja, ordre[0].id) == []  # rien avant le premier tiré
