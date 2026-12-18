@@ -5,11 +5,13 @@ Base SQLite, cassettes, rapports et (plus tard) table de pseudonymisation d'un c
 Les données plus anciennes que la durée de conservation sont effacées au lancement de chaque commande.
 """
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import stat
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -184,9 +186,10 @@ def purger_mission(nom: str, parent: Path | None = None) -> Path:
     marqueur = mission.dossier / MARQUEUR
     conf = mission.dossier / "mission.toml"
     fichiers = sorted(
-        (f for f in mission.dossier.rglob("*") if f.is_file() and f not in (marqueur, conf)),
+        (f for f in fichiers_de(mission.dossier) if f not in (marqueur, conf)),
         key=lambda f: -len(f.relative_to(mission.dossier).parts),
     ) + [f for f in (conf,) if f.is_file()]
+    _rendre_inscriptibles(mission.dossier)
     try:
         for f in fichiers:
             f.unlink()
@@ -196,11 +199,50 @@ def purger_mission(nom: str, parent: Path | None = None) -> Path:
             f"serve » ouvert ?). Ferme-le puis relance « evalab mission purge {nom} --yes »."
         ) from e
     marqueur.unlink()
+    for lien in _liens_de(mission.dossier):  # le lien part, pas ce qu'il désigne
+        try:
+            lien.unlink()
+        except OSError:
+            os.rmdir(lien)  # jonction ou lien de dossier sous Windows
     shutil.rmtree(mission.dossier)
     return mission.dossier
 
 
 MARQUE_NOMS_ECHUS = "noms.txt.echu"
+
+
+def _est_lien(p: Path) -> bool:
+    return p.is_symlink() or p.is_junction()
+
+
+def fichiers_de(dossier: Path) -> list[Path]:
+    """Fichiers d'un dossier de la mission, sans jamais suivre un lien ou une jonction : un dossier du client
+    relié dans la mission n'est ni purgé, ni modifié, ni lu."""
+    fichiers: list[Path] = []
+    for racine, dossiers, noms in os.walk(dossier, followlinks=False):
+        base = Path(racine)
+        dossiers[:] = [d for d in dossiers if not _est_lien(base / d)]
+        fichiers += [base / n for n in noms if not _est_lien(base / n) and (base / n).is_file()]
+    return fichiers
+
+
+def _liens_de(dossier: Path) -> list[Path]:
+    liens: list[Path] = []
+    for racine, dossiers, noms in os.walk(dossier, followlinks=False):
+        base = Path(racine)
+        liens += [base / n for n in [*dossiers, *noms] if _est_lien(base / n)]
+        dossiers[:] = [d for d in dossiers if not _est_lien(base / d)]
+    return liens
+
+
+def _rendre_inscriptibles(dossier: Path) -> None:
+    """Retire l'attribut lecture seule des fichiers de la mission : l'échéance et l'effacement demandé par
+    le client passent avant lui (contrat, art. 7), sinon une copie protégée garderait ses données."""
+    for f in fichiers_de(dossier):
+        if not os.access(f, os.W_OK):
+            # Verrouillé par un autre programme : l'effacement le signalera.
+            with contextlib.suppress(OSError):
+                f.chmod(stat.S_IMODE(f.stat().st_mode) | stat.S_IWRITE | stat.S_IREAD)
 
 
 def noms_echus(mission: Mission) -> str | None:
@@ -214,6 +256,7 @@ def noms_echus(mission: Mission) -> str | None:
 def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     """Efface campagnes, relectures et fichiers plus anciens que la durée de conservation."""
     limite = maintenant - timedelta(days=mission.conservation_jours)
+    _rendre_inscriptibles(mission.dossier)
     campagnes = relectures = 0
     purgees: list[str] = []
     base_illisible: sqlite3.DatabaseError | None = None
@@ -254,7 +297,7 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # Contrat, art. 7 : un jeu part à l'échéance de sa collecte (son import), même si une campagne plus récente
     # l'utilise ; le rapport de cette campagne ne peut alors plus être regénéré.
     for sous in mission.sous_dossiers:
-        for f in sous.rglob("*"):
+        for f in fichiers_de(sous) if sous.is_dir() else []:
             if f.is_file() and f.stat().st_mtime < limite.timestamp():
                 f.unlink()
                 fichiers += 1
@@ -376,15 +419,14 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path, limite: str | None
             return 1
     fichiers = [
         f
-        for f in mission.dossier.rglob("*")
-        if f.is_file()
-        and f.name not in (FICHIER_TABLE, FICHIER_NOMS, FICHIER_DATES)
+        for f in fichiers_de(mission.dossier)
+        if f.name not in (FICHIER_TABLE, FICHIER_NOMS, FICHIER_DATES)
         and not f.name.startswith(".pseudonymes-")
     ]
     contenus = (
         [f.read_bytes() for f in fichiers]
         + [texte_sqlite(f) for f in fichiers]
-        + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in mission.dossier.rglob("*")]
+        + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in fichiers_de(mission.dossier)]
     )
     gardes = {
         valeur: jeton

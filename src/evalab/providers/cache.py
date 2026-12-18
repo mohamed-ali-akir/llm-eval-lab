@@ -36,7 +36,12 @@ def _tour_par_tour(provider: ChatProvider, base: ChatRequest, turns: list[str]) 
     historique: list[tuple[str, str]] = []
     reponses: list[ChatResponse] = []
     for message in turns:
-        r = provider.generate(replace(base, user=message, history=tuple(historique)))
+        try:
+            r = provider.generate(replace(base, user=message, history=tuple(historique)))
+        except Exception as e:
+            # Les tours déjà obtenus ont été facturés : l'appelant en garde la trace (coût, jetons, plafond).
+            e.reponses_obtenues = list(reponses)  # type: ignore[attr-defined]
+            raise
         reponses.append(r)
         historique += [("user", message), ("assistant", r.text)]
     return reponses

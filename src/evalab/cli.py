@@ -16,7 +16,7 @@ from typer.core import TyperGroup
 
 from evalab import __version__, cli_mission, cli_review, estimation, repetitions
 from evalab.calibrate import human_examples
-from evalab.config import Config, load_config, resolve_dataset
+from evalab.config import Config, JeuAbsent, load_config, resolve_dataset
 from evalab.core.aggregate import summarize
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.judge import JudgeExample, exemples_du_juge, spec_du_juge
@@ -852,7 +852,7 @@ def audit_report(
     store.close()
     if cfg.dossier_mission is not None:
         # En mission, le rapport reste dans l'espace du client, comme toutes ses données.
-        out = cfg.dossier_mission / "rapports" / out.name
+        out = cfg.dossier_mission / "rapports" / cfg.nom_de_fichier(out.name)
     out.parent.mkdir(parents=True, exist_ok=True)
     if pseudo is not None:
         html_rapport = pseudo.livrable(html_rapport)
@@ -1116,7 +1116,8 @@ def backup(
     la base du client ne sort jamais de son espace."""
     cfg = _cfg()
     if cfg.dossier_mission is not None:
-        dest = cfg.dossier_mission / "sauvegardes" / dest.name  # purgé avec la mission (purger_echues)
+        # Purgé avec la mission (purger_echues).
+        dest = cfg.dossier_mission / "sauvegardes" / cfg.nom_de_fichier(dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
     store = Store(cfg.db)
     store.backup(dest)
@@ -1136,12 +1137,23 @@ def restore(
     """Restaure une sauvegarde dans la base configurée (celle de la mission avec --mission)."""
     cfg = _cfg()
     if cfg.dossier_mission is not None and source.name == str(source):
-        de_la_mission = cfg.dossier_mission / "sauvegardes" / source.name  # symétrique de backup
+        sauvegardes = cfg.dossier_mission / "sauvegardes"
+        # Comme backup (nom pseudonymisé) ; ou tel que tapé : sauvegarde écrite avant l'ajout du nom à noms.txt.
+        candidates = [sauvegardes / cfg.nom_de_fichier(source.name), sauvegardes / source.name]
+        de_la_mission = next((c for c in candidates if c.is_file()), candidates[0])
         if de_la_mission.is_file() or not source.is_file():
             source = de_la_mission
     if not source.is_file():
         print(f"ERREUR : sauvegarde introuvable : {source.as_posix()}")
         raise typer.Exit(2)
+    try:
+        cfg.exiger_hors_autre_mission(source)
+    except JeuAbsent as e:
+        print(
+            f"ERREUR : {source.name} est une sauvegarde d'une autre mission (ses jetons viennent d'une autre "
+            "table et son échéance est la sienne) : restauration refusée."
+        )
+        raise typer.Exit(2) from e
     pseudo = cfg.pseudonymiseur()
     if pseudo is not None and any(pseudo.contient_donnee(t, noms=False) for t in Store.textes_libres(source)):
         print(

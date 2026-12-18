@@ -5,11 +5,13 @@ import hmac
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -18,13 +20,14 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from evalab.config import Config, JeuIntrouvable
 from evalab.core.models import Case, Metric, ResultStatus, empreinte_cas
 from evalab.core.regression import compare, decide
 from evalab.dataset import store as dataset_store
-from evalab.mission import MARQUE_NOMS_ECHUS
+from evalab.mission import MARQUE_NOMS_ECHUS, MissionError, charger_mission, purger_echues
 from evalab.pseudo import FICHIER_NOMS, Pseudonymiseur
 from evalab.regression import (
     GateConfig,
@@ -241,6 +244,22 @@ def create_app(cfg: Config) -> FastAPI:
     rate_limiter = SlidingWindowRateLimiter(max_per_minute=limite_debit)
 
     if pseudo is not None:
+        verrou_echeance = threading.Lock()
+
+        def appliquer_echeance() -> None:
+            dossier = cfg.dossier_mission
+            if dossier is None or not verrou_echeance.acquire(blocking=False):
+                return  # une autre requête l'applique déjà
+            try:
+                mission = charger_mission(dossier.name, dossier.parent, verifier_git=False)
+                if purger_echues(mission, datetime.now(UTC)).fichiers:
+                    # Un jeu échu a pu partir : ses questions ne doivent plus être servies depuis la mémoire.
+                    dataset_cache.clear()
+                    dataset_cache[cfg.dataset.name] = default_cases
+            except (MissionError, OSError, sqlite3.Error):
+                pass  # la requête répond quand même ; la CLI signalera le problème
+            finally:
+                verrou_echeance.release()
 
         @app.middleware("http")
         async def masquer_les_noms(
@@ -249,6 +268,9 @@ def create_app(cfg: Config) -> FastAPI:
             # Dernier filtre, comme pour les rapports : un identifiant ou une suite enregistrés avant l'ajout
             # d'un nom à noms.txt ne sortent jamais en clair du tableau de bord.
             dossier = cfg.dossier_mission
+            if request.url.path.startswith("/api/"):
+                # Contrat, art. 7 : un tableau de bord ouvert des semaines ne garde rien au-delà de l'échéance.
+                await run_in_threadpool(appliquer_echeance)
             if (
                 request.url.path.startswith("/api/")
                 and dossier is not None

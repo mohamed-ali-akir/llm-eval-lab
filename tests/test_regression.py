@@ -169,7 +169,7 @@ def test_wilson_ne_s_ecrase_pas_a_zero() -> None:
 def test_intervalle_selon_le_type_de_note() -> None:
     assert mean_ci([0.0] * 34) == wilson_ci(0, 34)
     low, high = mean_ci([0.5, 1.0, 0.5, 1.0])
-    assert 0.5 <= low <= high <= 1.0
+    assert low < 0.75 < high <= 1.0  # 4 notes partielles : intervalle large (plancher de Wilson)
 
 
 def test_holm_bonferroni_controle_les_tests_multiples() -> None:

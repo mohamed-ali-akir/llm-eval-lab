@@ -40,7 +40,20 @@ def mean_ci(values: list[float], level: float = 0.95) -> tuple[float, float]:
         raise ValueError("liste vide")
     if all(v in (0.0, 1.0) for v in values):
         return wilson_ci(round(sum(values)), len(values), level)
-    return bootstrap_ci(values, level=level)
+    bas, haut = bootstrap_ci(values, level=level)
+    if all(0.0 <= v <= 1.0 for v in values):
+        # Notes partielles égales (30 fois 0,5) : le bootstrap rend [0,5 ; 0,5], une certitude que 30 cas ne
+        # donnent pas. L'intervalle de Wilson de la même moyenne sert de plancher de largeur.
+        w_bas, w_haut = _wilson_moyenne(sum(values) / len(values), len(values), level)
+        bas, haut = min(bas, w_bas), max(haut, w_haut)
+    return bas, haut
+
+
+def _wilson_moyenne(p: float, n: int, level: float) -> tuple[float, float]:
+    z = NormalDist().inv_cdf(1 - (1 - level) / 2)
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    marge = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, centre - marge), min(1.0, centre + marge)
 
 
 def bootstrap_ci(

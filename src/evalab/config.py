@@ -48,6 +48,12 @@ class Config:
         dossier = self.dossier_mission
         return pour_mission(dossier) if dossier else None
 
+    def nom_de_fichier(self, nom: str) -> str:
+        """En mission, un nom de fichier choisi par l'auditeur (« rapport-dupont.html ») est pseudonymisé comme
+        un texte : le nom d'un client ne s'écrit ni dans l'espace ni dans la console."""
+        pseudo = self.pseudonymiseur()
+        return pseudo.texte(nom) if pseudo is not None else nom
+
     def charger_jeu(self, dossier: Path) -> "list[Case]":
         """Cas d'un jeu ; en mission, pseudonymisés comme les réponses (jeu du projet passé par -d compris)."""
         cases = dataset_store.load(dossier)

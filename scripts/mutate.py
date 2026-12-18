@@ -45,6 +45,7 @@ MODULES: dict[str, list[str]] = {
         "tests/test_puissance.py",
         "tests/test_scoring.py",
         "tests/test_rigueur.py",
+        "tests/test_eclaireur17.py",
     ],
     "pseudo.py": [
         "tests/test_pseudonymisation.py",
@@ -55,6 +56,9 @@ MODULES: dict[str, list[str]] = {
         "tests/test_revue_diff15.py",
         "tests/test_eclaireur16.py",
         "tests/test_revue_diff16.py",
+        "tests/test_banc_invariants.py",
+        "tests/test_eclaireur17.py",
+        "tests/test_revue_diff17.py",
         "tests/test_failles_passage5.py",
         "tests/test_failles_passage6.py",
         "tests/test_rigueur.py",

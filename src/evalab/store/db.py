@@ -3,6 +3,7 @@
 import ctypes
 import json
 import os
+import re
 import socket
 import sqlite3
 import sys
@@ -405,12 +406,15 @@ class Store:
         """Textes libres d'une base (réponses, erreurs, justifications, relectures, libellés) : ce qui peut
         porter une donnée du client, sans les identifiants, dates et empreintes."""
         colonnes = {
-            "results": ("response", "error"),
-            "spans": ("error",),
-            "scores": ("rationale",),
-            "reviews": ("response", "note", "reviewer"),
-            "runs": ("label",),
+            "results": ("case_id", "response", "error"),
+            "spans": ("case_id", "error"),
+            "scores": ("case_id", "rationale"),
+            "reviews": ("case_id", "dataset", "response", "note", "reviewer"),
+            "human_labels": ("case_id", "note", "reviewer"),
+            "runs": ("label", "dataset", "config"),
+            "calibrations": ("report",),
         }
+        json_colonnes = {("runs", "config"), ("calibrations", "report")}
         connexion = sqlite3.connect(f"{chemin.absolute().as_uri()}?mode=ro", uri=True)
         try:
             tables = {r[0] for r in connexion.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -420,8 +424,15 @@ class Store:
                     continue
                 presentes = {r[1] for r in connexion.execute(f"PRAGMA table_info({table})")}
                 for col in cols:
-                    if col in presentes:
-                        textes += [str(v) for (v,) in connexion.execute(f"SELECT {col} FROM {table}") if v]
+                    if col not in presentes:
+                        continue
+                    for (v,) in connexion.execute(f"SELECT {col} FROM {table}"):
+                        if not v:
+                            continue
+                        if (table, col) in json_colonnes:
+                            textes += _textes_json(str(v))
+                        else:
+                            textes.append(str(v))
             return textes
         except sqlite3.DatabaseError:
             return []  # pas une base SQLite : la restauration la refusera avec son propre message
@@ -732,6 +743,31 @@ class Store:
         if len(rows) > 1 and ref != "last":
             raise CampagneIntrouvable(f"préfixe ambigu : {ref} (donne plus de caractères de l'identifiant)")
         return str(rows[0]["id"])
+
+
+# Valeurs techniques d'un JSON (empreintes, identifiants de campagne, dates) : pas des textes du client.
+_TECHNIQUE = re.compile(r"[0-9a-fA-F-]{8,}|[0-9T:.+-]{8,}|\d+(?:\.\d+)?")
+
+
+def _textes_json(brut: str) -> list[str]:
+    """Chaînes d'un document JSON (clés comprises), sans ses valeurs techniques ; le texte entier s'il n'est
+    pas du JSON."""
+    try:
+        doc = json.loads(brut)
+    except ValueError:
+        return [brut]
+    textes: list[str] = []
+    pile: list[Any] = [doc]
+    while pile:
+        x = pile.pop()
+        if isinstance(x, dict):
+            textes += [str(k) for k in x]
+            pile += list(x.values())
+        elif isinstance(x, list):
+            pile += x
+        elif isinstance(x, str) and not _TECHNIQUE.fullmatch(x):
+            textes.append(x)
+    return textes
 
 
 def note_des_relecteurs(metrique: str, valeurs: list[float]) -> float:
