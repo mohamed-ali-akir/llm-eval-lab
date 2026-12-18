@@ -35,7 +35,7 @@ from evalab.regression import (
     run_scores,
 )
 from evalab.reporting import case_detail, case_rows, comparison_payload, run_summary, traces_summary
-from evalab.review import pick_for_review
+from evalab.review import pick_for_review, relus_avant
 from evalab.scorer import load_rows
 from evalab.store.db import Store
 
@@ -471,6 +471,29 @@ def create_app(cfg: Config) -> FastAPI:
             dataset=jeu,
             empreinte=empreinte_cas(cas),
         )
+        if review.sampling == "random":
+            # Relecture du tirage : les relectures déjà faites qui la précèdent dans la permutation en font partie.
+            rid = run_id(review.run) if review.run else None
+            rid = rid or next(
+                (
+                    r["run_id"]
+                    for r in store.query(
+                        "SELECT run_id FROM results WHERE case_id=? AND response=? LIMIT 1",
+                        (review.case_id, review.response),
+                    )
+                ),
+                None,
+            )
+            if rid:
+                reponses = {
+                    r["case_id"]: r["response"]
+                    for r in store.query(
+                        "SELECT case_id, response FROM results WHERE run_id=? AND status=?",
+                        (rid, ResultStatus.OK),
+                    )
+                }
+                deja = store.relues(rid) - {(review.case_id, review.response)}
+                store.marquer_aleatoires(rid, relus_avant(cases_for_run(rid), reponses, deja, review.case_id))
         return {"status": "ok"}
 
     @app.get("/api/reviews")

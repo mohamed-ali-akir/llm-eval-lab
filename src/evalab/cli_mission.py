@@ -1,5 +1,6 @@
 """Commandes `evalab mission …` et activation de l'option globale `--mission`."""
 
+import contextlib
 import sqlite3
 import sys
 from datetime import UTC, datetime
@@ -32,6 +33,7 @@ def activer(nom: str | None) -> None:
     try:
         mission = charger_mission(nom)
     except MissionError as e:
+        _purger_malgre_le_refus(nom)
         print(f"ERREUR : {e}")
         raise typer.Exit(2) from e
     bilan = purger_echues(mission, datetime.now(UTC))
@@ -105,6 +107,13 @@ def purge(
     print(f"Mission {nom} effacée : {dossier}")
 
 
+def _purger_malgre_le_refus(nom: str) -> None:
+    """Mission refusée (dépôt git au-dessus d'elle) : ses données échues partent quand même à leur date."""
+    # Mission introuvable ou illisible : le message de refus suffit.
+    with contextlib.suppress(MissionError, OSError, sqlite3.Error, ValueError):
+        purger_echues(charger_mission(nom, verifier_git=False), datetime.now(UTC))
+
+
 def _purger_les_autres() -> None:
     """Échéance de toutes les missions, lancée par une commande hors mission."""
     parent = dossier_missions()
@@ -113,7 +122,7 @@ def _purger_les_autres() -> None:
     for marqueur in sorted(parent.glob("*/.evalab-mission")):
         nom = marqueur.parent.name
         try:
-            bilan = purger_echues(charger_mission(nom), datetime.now(UTC))
+            bilan = purger_echues(charger_mission(nom, verifier_git=False), datetime.now(UTC))
         except (MissionError, OSError, sqlite3.Error, ValueError) as e:
             print(f"ATTENTION : échéance de la mission {nom} non appliquée : {e}", file=sys.stderr)
             continue

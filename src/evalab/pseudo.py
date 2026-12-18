@@ -91,6 +91,11 @@ def nir_valide(nir: str) -> bool:
     return 97 - int(corps) % 97 == int(cle)
 
 
+def _corps_nir(valeur: str) -> str:
+    """Les 13 caractères du NIR, sans sa clé (juste, fausse ou absente) : une seule personne, un seul jeton."""
+    return _compact(valeur)[:13]
+
+
 def _mois_nir(mois: str) -> bool:
     """Mois de naissance d'un NIR : 01 à 12, ou 20 à 42 et 50 à 99 (mois inconnu, cas particuliers INSEE)."""
     return mois.isdigit() and (1 <= int(mois) <= 12 or 20 <= int(mois) <= 42 or int(mois) >= 50)
@@ -141,17 +146,18 @@ DETECTEURS = (
         "NIR",
         re.compile(rf"(?<!\d)[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{8}}(?!\d)"),
         nir_valide,
-        _compact,
+        _corps_nir,  # avec ou sans sa clé, le même NIR a le même jeton
+        cle_ancienne=_compact,  # jeton donné à la forme avec clé par une version précédente
     ),
     Detecteur(
         "NIR",
         # Sans clé, 13 chiffres collés ne se distinguent pas d'un numéro de commande, d'un horodatage ou d'un
         # montant : seule la forme en groupes du NIR (1 85 05 78 006 084), un même séparateur partout, est prise.
         re.compile(
-            rf"(?<![\d+])(?<!\d{SEP})[12]({SEP})\d\d\1\d\d\1(?:\d\d|2[ABab])\1\d{{3}}\1\d{{3}}(?!{SEP}?\d)"
+            rf"(?<![\d+])(?<!\d{SEP})[12]({SEP})\d\d\1\d\d\1(?:\d\d|2[ABab])\1\d{{3}}\1\d{{3}}(?:\1\d\d)?(?!{SEP}?\d)"
         ),
         lambda v: _mois_nir(_compact(v)[3:5]),
-        _compact,
+        _corps_nir,
     ),
     Detecteur(
         "NIR",
@@ -162,10 +168,10 @@ DETECTEURS = (
             # Entre le mot et le numéro : ponctuation et mots de liaison seulement (« NIR inconnu, commande … »
             # n'annonce pas de NIR).
             r"(?i:[\s:=#°.,()«»\"'-]|\b(?:est|de|du|mon|n°|no|num[ée]ro|num)\b){0,8}"
-            rf"(?<![\d+])(?P<v>[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}})(?!{SEP}?\d)"
+            rf"(?<![\d+])(?P<v>[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}}(?:{SEP}?\d\d)?)(?!{SEP}?\d)"
         ),
         lambda v: _mois_nir(_compact(v)[3:5]),
-        _compact,
+        _corps_nir,
     ),
     Detecteur(
         "TEL",
@@ -458,6 +464,17 @@ class Pseudonymiseur:
             m if i % 2 else noms.sub(lambda t: self._jeton("NOM", self._cle_nom(t.group(0))), m)
             for i, m in enumerate(morceaux)
         )
+
+    def contient_donnee(self, texte: str, noms: bool = True) -> bool:
+        """Le texte porte-t-il une donnée que la pseudonymisation remplacerait ? N'écrit rien dans la table.
+        `noms=False` : les détecteurs seulement (un identifiant figé avant l'ajout d'un nom reste légitime)."""
+        texte = unicodedata.normalize("NFC", texte)
+        for d in DETECTEURS:
+            for m in d.motif.finditer(texte):
+                if d.valide(m.group("v") if "v" in m.re.groupindex else m.group(0)):
+                    return True
+        liste = self._noms if noms else None
+        return liste is not None and any(liste.search(m) for m in JETON.split(texte)[::2])
 
     def texte(self, texte: str) -> str:
         """Comme l'appel, pour un texte non vide (type plus précis)."""
