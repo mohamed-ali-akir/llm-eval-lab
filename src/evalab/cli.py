@@ -867,7 +867,7 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
         sources = ", ".join(f"{k} {v}" for k, v in sorted(s.sources.items()))
         sens = "  plus bas = mieux" if s.lower_is_better else ""
         print(
-            f"  {NOMS[m]:<15} {barre:<30} {pourcent(s.mean):>6}  [{pourcent(s.low)} - {pourcent(s.high)}]  n={s.n:<4} ({sources}){sens}"
+            f"  {NOMS[m]:<15} {barre:<30} {pourcent(s.mean, ''):>4}  [{pourcent(s.low, '')}-{pourcent(s.high, '')}]  n={s.n:<4} ({sources}){sens}"
         )
     if (groupe := repetitions.groupe_de(store, run_id)) is not None:
         cible, ids, k = groupe

@@ -108,7 +108,7 @@ def rapport_avant_apres(
     ]
     for m, c in cmp.metrics.items():
         lignes.append(
-            f"| {NOMS[m]} | {c.n} | {pourcent(c.mean_a)} | {pourcent(c.mean_b)} | {c.gain * 100:+.1f} | "
+            f"| {NOMS[m]} | {c.n} | {pourcent(c.mean_a, '')} | {pourcent(c.mean_b, '')} | {c.gain * 100:+.1f} | "
             f"[{c.gain_low * 100:+.1f} ; {c.gain_high * 100:+.1f}] | {c.lost} | {c.gained} | {c.p_adjusted:.3g} |"
         )
     degrades = (

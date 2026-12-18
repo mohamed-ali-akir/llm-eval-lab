@@ -154,6 +154,20 @@ DETECTEURS = (
         _compact,
     ),
     Detecteur(
+        "NIR",
+        # Annoncé (« NIR : », « n° de sécu », « sécurité sociale ») : un NIR sans clé, même collé, est un NIR.
+        # Seul le numéro (groupe « v ») est remplacé, le mot qui l'annonce reste.
+        re.compile(
+            rf"(?i:\b(?:NIR|INSEE|s[ée]cu(?:rit[ée]{SEP}sociale)?|n°{SEP}?SS|num[ée]ro{SEP}SS))\b"
+            # Entre le mot et le numéro : ponctuation et mots de liaison seulement (« NIR inconnu, commande … »
+            # n'annonce pas de NIR).
+            r"(?i:[\s:=#°.,()«»\"'-]|\b(?:est|de|du|mon|n°|no|num[ée]ro|num)\b){0,8}"
+            rf"(?<![\d+])(?P<v>[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}})(?!{SEP}?\d)"
+        ),
+        lambda v: _mois_nir(_compact(v)[3:5]),
+        _compact,
+    ),
+    Detecteur(
         "TEL",
         re.compile(
             rf"(?<![\d+])(?:(?:\(\+33\)|\(0033\)|(?:\+|00)33){SEP}?(?:\(0\){SEP}?)?|0)[1-9](?:{SEP}?\d{{2}}){{4}}(?!\d)"
@@ -370,7 +384,12 @@ class Pseudonymiseur:
             for d in DETECTEURS:
 
                 def remplace(m: re.Match[str], d: Detecteur = d) -> str:
-                    valeur = m.group(0)
+                    if "v" in m.re.groupindex:  # seul le numéro est remplacé, pas le mot qui l'annonce
+                        debut = m.group(0)[: m.start("v") - m.start()]
+                        return debut + remplace_valeur(m.group("v"), d)
+                    return remplace_valeur(m.group(0), d)
+
+                def remplace_valeur(valeur: str, d: Detecteur = d) -> str:
                     if d.valide(valeur):
                         cle = d.cle(valeur)
                         if (

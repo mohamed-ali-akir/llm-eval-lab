@@ -148,4 +148,4 @@ def test_rapport_avant_apres_cas_qui_basculent(mission: Path, monkeypatch: pytes
         assert f"| {cas} | support | exactitude | 0 | 1 |" in texte
     assert "## Cas dégradés (réussi → raté) : 1" in texte
     assert "| capitale-009 | support | exactitude | 1 | 0 |" in texte
-    assert "| exactitude | 10 | 70 % | 90 % | +20.0 |" in texte
+    assert "| exactitude | 10 | 70% | 90% | +20.0 |" in texte

@@ -105,3 +105,14 @@ def test_dates_abimees_avertissent_et_repartent_de_la_table(tmp_path: Path, caps
     (tmp_path / FICHIER_DATES).write_text('{"vu": {}, "rangs": {}}', encoding="utf-8")
     lire_dates(table)
     assert capsys.readouterr().err == ""  # type: ignore[attr-defined]
+
+
+def test_nir_colle_annonce_masque_sans_le_mot(tmp_path: Path) -> None:
+    """« Mon NIR : 1850578006084 » restait en clair (13 chiffres collés, sans clé) ; annoncé, il est masqué,
+    le mot qui l'annonce reste, et un numéro de commande voisin d'un mot sans lien reste intact."""
+    pseudo = Pseudonymiseur(tmp_path / FICHIER_TABLE)
+    assert pseudo.texte("Mon NIR : 1850578006084. Merci") == "Mon NIR : [NIR-1]. Merci"
+    assert pseudo.texte("N° de sécu 2850578006084") == "N° de sécu [NIR-2]"
+    assert pseudo.texte("Ma sécurité sociale est 1850578006084") == "Ma sécurité sociale est [NIR-1]"
+    for texte in ("NIR inconnu, commande 2412180001234", "Commande 2412180001234", "NIR : 1851378006084"):
+        assert pseudo.texte(texte) == texte
