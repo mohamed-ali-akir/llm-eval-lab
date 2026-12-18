@@ -327,7 +327,7 @@ class Pseudonymiseur:
             if propres
             else None
         )
-        self._canon = {_sans_accents(_cle_normale(n.casefold())): _cle_normale(n.casefold()) for n in propres}
+        self._canon = {_cle_souple(_cle_normale(n.casefold())): _cle_normale(n.casefold()) for n in propres}
         self._lu = self._etat_fichiers()
 
     def _etat_fichiers(self) -> tuple[tuple[int, int] | None, ...]:
@@ -400,9 +400,7 @@ class Pseudonymiseur:
         if f"NOM:{brute}" in self._jetons:
             return brute
         cle = _cle_normale(brute)
-        if not any(c.islower() for c in trouve):
-            return self._canon.get(_sans_accents(cle), cle)
-        return cle
+        return self._canon.get(_cle_souple(cle), cle)
 
     def _enregistre(self) -> None:
         ecrire_table(self._table, self._jetons)
@@ -568,13 +566,18 @@ _verrou_instances = threading.Lock()
 
 _APOSTROPHES = "'\u2019\u02bc\u2018`\u00b4"
 _ESPACES = " \u00a0\u202f\u2009\t"
+_TIRETS = "-\u2010\u2011"
+_SEPARATEUR = r"[\s\u00a0\u202f\u2009\-\u2010\u2011]+"
 
 
 def motif_nom(nom: str) -> str:
     """Motif d'un nom de noms.txt tolérant les écritures d'un texte généré : apostrophe typographique
     (« N’Diaye »), espace insécable ou fine (« Jean Dupont »), espaces multiples ; casse ignorée, et accents
     aussi pour un nom tout en capitales (« HELENE LEFEVRE » pour « Hélène Lefèvre » ; « aime » reste un verbe
-    face à « Aimé »)."""
+    face à « Aimé »). Un nom de plusieurs mots est assez précis pour être pris aussi sans accents en casse
+    ordinaire et avec n'importe quel séparateur (« Helene Lefevre », « Jean Pierre » ou « Jean‑Pierre » pour
+    « Jean-Pierre ») : seul un mot isolé garde ses accents."""
+    souple = _motif_souple(nom)
     exact, capitales = [], []
     for car in unicodedata.normalize("NFC", nom):
         if car in _APOSTROPHES:
@@ -587,7 +590,37 @@ def motif_nom(nom: str) -> str:
             exact.append(re.escape(car))
             variantes = "".join(v for v in _VARIANTES.get(_base(car), "") if v.isupper())
             capitales.append("[" + re.escape(variantes) + "]" if variantes else re.escape(car.upper()))
-    return "(?:" + "".join(exact) + "|(?-i:" + "".join(capitales) + "))"
+    return (
+        "(?:" + "".join(exact) + "|(?-i:" + "".join(capitales) + ")" + (f"|{souple}" if souple else "") + ")"
+    )
+
+
+def _motif_souple(nom: str) -> str | None:
+    """Motif sans accents ni séparateur fixe d'un nom de plusieurs mots ; None pour un mot isolé."""
+    mots = [
+        m
+        for m in re.split("[" + re.escape(_ESPACES + _TIRETS) + "]+", unicodedata.normalize("NFC", nom))
+        if m
+    ]
+    if len(mots) < 2:
+        return None
+    morceaux = []
+    for mot in mots:
+        lettres = []
+        for car in mot:
+            if car in _APOSTROPHES:
+                lettres.append("[" + re.escape(_APOSTROPHES) + "]")
+            elif variantes := _VARIANTES.get(_base(car)):
+                lettres.append("[" + re.escape(variantes) + "]")
+            else:
+                lettres.append(re.escape(car))
+        morceaux.append("".join(lettres))
+    return _SEPARATEUR.join(morceaux)
+
+
+def _cle_souple(cle: str) -> str:
+    """Clé d'un nom sans accents ni séparateur fixe : toutes ses écritures donnent le même jeton."""
+    return re.sub(" +", " ", "".join(" " if c in _TIRETS else c for c in _sans_accents(cle)))
 
 
 def _cle_normale(brute: str) -> str:

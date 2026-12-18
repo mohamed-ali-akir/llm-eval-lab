@@ -1,15 +1,17 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
 import dataclasses
+import io
 import json
 import re
 import sqlite3
 import subprocess
+import sys
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TextIO
 
 import typer
 from typer.core import TyperGroup
@@ -114,8 +116,44 @@ def _juge_exige_en_mission(cfg: Config, judge: str | None) -> None:
         raise typer.Exit(2)
 
 
+class SortieMasquee(io.TextIOBase):
+    """Flux de la console en mission : les noms de noms.txt masqués comme dans les livrables (filtre final),
+    une ligne à la fois. Ce qui n'est pas une donnée du client reste intact pour être recopié : une cible ou un
+    juge (« mock:claude », « http:… »), un chemin absolu, et le nom de la mission dans ses chemins et options."""
+
+    def __init__(self, flux: TextIO, cfg: Config, mission: str) -> None:
+        self._flux, self._cfg = flux, cfg
+        nom = re.escape(mission)
+        self._intact = re.compile(
+            r"(?<![\w\[])[A-Za-z][\w.+-]*:[^\s,;»)\]]+"  # provider:modèle, C:\…, http://…
+            + rf"|missions?[/\\ ]{nom}\b|--mission[ =]{nom}\b|-m {nom}\b"
+        )
+
+    def write(self, texte: str) -> int:
+        gardes: list[str] = []
+
+        def garde(m: re.Match[str]) -> str:
+            gardes.append(m.group(0))
+            return f"\x00{len(gardes) - 1}\x00"
+
+        masque = self._cfg.console(self._intact.sub(garde, texte))
+        self._flux.write(re.sub("\x00(\\d+)\x00", lambda m: gardes[int(m.group(1))], masque))
+        return len(texte)
+
+    def flush(self) -> None:
+        self._flux.flush()
+
+    def isatty(self) -> bool:
+        return self._flux.isatty()
+
+    @property
+    def encoding(self) -> str:  # type: ignore[override]
+        return self._flux.encoding
+
+
 @app.callback()
 def principal(
+    ctx: typer.Context,
     mission: Annotated[
         str | None,
         typer.Option(
@@ -125,6 +163,13 @@ def principal(
 ) -> None:
     """Évaluer des chatbots : jeux de questions, LLM juge, régressions, observabilité."""
     cli_mission.activer(mission)
+    if mission is not None:
+        cfg = load_config(None)
+        if cfg.pseudonymiseur() is not None:
+            for nom_flux in ("stdout", "stderr"):
+                ancien = getattr(sys, nom_flux)
+                setattr(sys, nom_flux, SortieMasquee(ancien, cfg, mission))
+                ctx.call_on_close(lambda n=nom_flux, a=ancien: setattr(sys, n, a))
 
 
 @app.command()
@@ -1006,6 +1051,9 @@ def _print_traces(store: Store, run_id: str, brut: dict[str, Any]) -> None:
         for s in spans:
             par_modele.setdefault((s["provider"], s["model"]), []).append(s)
         cout = sum(estimation.cout_appels(p, m, groupe, table) for (p, m), groupe in par_modele.items())
+        inconnus = [
+            f"{p}:{m}" for (p, m), g in par_modele.items() if estimation.tarif_inconnu(p, m, g, table)
+        ]
         lat = [s["latency_ms"] for s in spans if not s["cached"] and s["status"] == "ok"]
         erreurs = sum(1 for s in spans if s["status"] == "error")
         cache = sum(1 for s in spans if s["cached"])
@@ -1015,6 +1063,11 @@ def _print_traces(store: Store, run_id: str, brut: dict[str, Any]) -> None:
             f"  [{kind}] {len(spans)} appels, {erreurs} erreurs, {cache} rejoués ; latence p50 {p50} ms, "
             f"p95 {p95} ms ; tokens {sum(s['input_tokens'] for s in spans)} entrée / "
             f"{sum(s['output_tokens'] for s in spans)} sortie ; coût estimé ${cout:.4f}"
+            + (
+                f' hors {", ".join(inconnus)} (tarif inconnu : déclare-le dans evalab.toml, [tarifs."…"])'
+                if inconnus
+                else ""
+            )
         )
 
 

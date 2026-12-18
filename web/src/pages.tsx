@@ -228,6 +228,7 @@ function CaseDrawer({ runId, caseId, fermer }: { runId: string; caseId: string; 
           {d.result?.response && (
             <FormulaireRelecture
               item={{ case: d.case, response: d.result.response, reason: "relecture manuelle", priority: 0, sampling: "" }}
+              run={runId}
               fait={recharger}
             />
           )}
@@ -237,7 +238,7 @@ function CaseDrawer({ runId, caseId, fermer }: { runId: string; caseId: string; 
   );
 }
 
-function FormulaireRelecture({ item, fait }: { item: ReviewItem; fait: () => void }) {
+function FormulaireRelecture({ item, run, fait }: { item: ReviewItem; run: string; fait: () => void }) {
   const [valeurs, setValeurs] = useState<Partial<Record<Metric, number>>>({});
   const [note, setNote] = useState("");
   const [relecteur, setRelecteur] = useState(localStorage.getItem("relecteur") ?? "");
@@ -246,7 +247,7 @@ function FormulaireRelecture({ item, fait }: { item: ReviewItem; fait: () => voi
     localStorage.setItem("relecteur", relecteur);
     try {
       for (const [metric, value] of Object.entries(valeurs)) {
-        await api.addReview({ case_id: item.case.id, response: item.response, metric: metric as Metric, value, reviewer: relecteur, note, sampling: item.sampling });
+        await api.addReview({ case_id: item.case.id, response: item.response, metric: metric as Metric, value, reviewer: relecteur, note, sampling: item.sampling, run });
       }
       setMessage("Relecture enregistrée.");
       setValeurs({});
@@ -328,7 +329,7 @@ export function Relecture({ runId }: { runId: string | null }) {
               <b>Attendu.</b> {it.case.expected} — {it.case.reference ?? "—"}
             </p>
             <p className="reponse">{it.response}</p>
-            <FormulaireRelecture item={it} fait={recharger} />
+            <FormulaireRelecture item={it} run={id ?? ""} fait={recharger} />
           </section>
         ))
       )}
@@ -443,7 +444,7 @@ export function TracesTable({ groupes }: { groupes: import("./api").TraceGroup[]
             <td className="nombre">
               {g.tokens_entree}→{g.tokens_sortie}
             </td>
-            <td className="nombre">${g.cout_usd.toFixed(4)}</td>
+            <td className="nombre">{g.tarif_inconnu ? "tarif inconnu" : `$${g.cout_usd.toFixed(4)}`}</td>
           </tr>
         ))}
       </tbody>

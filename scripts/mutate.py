@@ -33,6 +33,7 @@ MODULES: dict[str, list[str]] = {
         "tests/test_redteam.py",
         "tests/test_mesure.py",
         "tests/test_rigueur.py",
+        "tests/test_eclaireur19.py",
     ],
     "core/regression.py": [
         "tests/test_regression.py",
@@ -62,6 +63,7 @@ MODULES: dict[str, list[str]] = {
         "tests/test_banc_chiffres.py",
         "tests/test_eclaireur18.py",
         "tests/test_revue_diff18.py",
+        "tests/test_eclaireur19.py",
         "tests/test_failles_passage5.py",
         "tests/test_failles_passage6.py",
         "tests/test_rigueur.py",

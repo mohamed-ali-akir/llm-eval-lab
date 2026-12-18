@@ -174,6 +174,26 @@ def _incompatibilites(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     return ecarts
 
 
+def _masquer_json(corps: str, pseudo: Pseudonymiseur) -> str:
+    """Filtre final des réponses JSON : chaque chaîne décodée passe par les noms de noms.txt. Sur le texte
+    sérialisé, un retour à la ligne devenu « \\n » collait son « n » au nom suivant et le laissait en clair."""
+    try:
+        donnees = json.loads(corps)
+    except ValueError:
+        return pseudo.livrable(corps, balisage=False)
+
+    def masque(v: Any) -> Any:
+        if isinstance(v, str):
+            return pseudo.livrable(v, balisage=False)
+        if isinstance(v, list):
+            return [masque(x) for x in v]
+        if isinstance(v, dict):
+            return {masque(k): masque(x) for k, x in v.items()}
+        return v
+
+    return json.dumps(masque(donnees), ensure_ascii=False, separators=(",", ":"))
+
+
 def create_app(cfg: Config) -> FastAPI:
     store = Store(cfg.db)
     default_cases: list[Case] = cfg.charger_jeu(cfg.dataset)
@@ -290,7 +310,7 @@ def create_app(cfg: Config) -> FastAPI:
             corps = b"".join([morceau async for morceau in reponse.body_iterator])  # type: ignore[attr-defined]
             en_tetes = {k: v for k, v in reponse.headers.items() if k.lower() != "content-length"}
             return Response(
-                pseudo_a_jour().livrable(corps.decode("utf-8"), balisage=False).encode("utf-8"),
+                _masquer_json(corps.decode("utf-8"), pseudo_a_jour()).encode("utf-8"),
                 status_code=reponse.status_code,
                 headers=en_tetes,
             )

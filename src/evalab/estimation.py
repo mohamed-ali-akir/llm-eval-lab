@@ -145,6 +145,18 @@ def cout_appels(provider: str, model: str, spans: Sequence[dict[str, Any]], tabl
     return max(rapporte, estime)
 
 
+def tarif_inconnu(
+    provider: str, model: str, spans: Sequence[dict[str, Any]], table: dict[str, Tarif]
+) -> bool:
+    """Appels réels d'un modèle sans tarif déclaré ni coût rapporté : leur coût est inconnu, pas nul."""
+    reels = [s for s in spans if not s["cached"]]
+    return (
+        bool(reels)
+        and tarif_de(f"{provider}:{model}", table) is None
+        and not any(float(s["cost_usd"] or 0.0) for s in reels)
+    )
+
+
 def depense(store: Store, run_id: str, brut: dict[str, Any]) -> float:
     """Dépense d'une campagne : coût rapporté par le fournisseur, ou jetons × tarif s'il est plus élevé."""
     table = table_tarifs(brut)
