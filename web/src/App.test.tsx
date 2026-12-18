@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { Campagne } from "./pages";
+import { Campagne, Relecture } from "./pages";
 import { Comparer } from "./regression";
 
 function jsonResp(data: unknown, status = 200) {
@@ -187,5 +187,34 @@ describe("Tableau de bord React (tests DOM)", () => {
     await waitFor(() => expect(screen.getByText("p Holm")).toBeTruthy());
     expect(screen.getByText(/Attention : juges différents/)).toBeTruthy();
     expect(screen.getByText("0,004")).toBeTruthy();
+  });
+  it("la relecture envoie la campagne relue (un même cas dans deux jeux reste attribuable)", async () => {
+    const corps: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === "POST") {
+        corps.push(JSON.parse(init.body ?? "{}"));
+        return jsonResp({ status: "ok" });
+      }
+      if (url.includes("review-queue")) {
+        return jsonResp([
+          {
+            case: { id: "cas-1", suite: "s", question: "Q ?", expected: "answer", reference: "R", metrics: ["accuracy"], tags: [] },
+            response: "réponse",
+            reason: "tirage",
+            priority: 1,
+            sampling: "random",
+          },
+        ]);
+      }
+      return jsonResp([{ id: "run-b", created_at: "2026-12-18T10:00:00Z", label: "b", status: "done", metriques: [] }]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Relecture runId="run-b" />);
+    await waitFor(() => expect(screen.getByText("réponse")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "1" }));
+    fireEvent.change(screen.getByPlaceholderText("Ton nom"), { target: { value: "AB" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(corps.length).toBe(1));
+    expect(corps[0]?.run).toBe("run-b");
   });
 });

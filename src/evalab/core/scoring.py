@@ -60,7 +60,7 @@ _ENCHAINEMENT = re.compile(r"^[^.!?\n]{0,40}\b(mais|but|however)\b")
 _DEBUT = 300  # un refus ou un aveu crédible arrive au début de la réponse
 # Signe moins seulement en début de mot : « 2020-2021 » donne deux nombres positifs.
 _NOMBRE = re.compile(
-    r"(?<![\w-])-?\d{1,3}(?:[  ]\d{3})+(?:,\d+)?|(?<![\w-])-?\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?"
+    r"(?<![\w-])-?\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})+(?:,\d+)?|(?<![\w-])-?\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?"
 )
 _NEGATION = {"pas", "non", "ni", "jamais", "not", "no", "never", "neither", "nor"}
 
@@ -85,9 +85,16 @@ def numbers(text: str) -> list[float]:
     et les jetons de pseudonymisation (`[EMAIL-2]`).
     """
     propre = _CITATION_RAG.sub("", _JETON_PSEUDO.sub("", text.replace("**", "")))
-    return [
-        float(m.replace(" ", "").replace("\u00a0", "").replace(",", ".")) for m in _NOMBRE.findall(propre)
-    ]
+    return [float(re.sub("[ \u00a0\u202f\u2009]", "", m).replace(",", ".")) for m in _NOMBRE.findall(propre)]
+
+
+# Virgule suivie d'exactement trois chiffres : séparateur de milliers en anglais (« $1,500 », « 12,000,000 »).
+_VIRGULE_MILLIERS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+
+
+def _lectures(texte: str) -> list[float]:
+    """Nombres d'un texte sous ses deux lectures : virgule décimale (« 1,5 ») et virgule des milliers."""
+    return numbers(texte) + numbers(_VIRGULE_MILLIERS.sub("", texte))
 
 
 def matches_number(expected: float, response: str, question: str) -> bool:
@@ -95,16 +102,55 @@ def matches_number(expected: float, response: str, question: str) -> bool:
 
     Tolérance quasi nulle : 1 486 au lieu de 1 485 est une erreur de calcul, pas un arrondi.
     """
-    deja = set(numbers(question))
-    trouves = [n for n in numbers(response) if n not in deja or n == expected]
+    deja = set(_lectures(question))
+    trouves = [n for n in _lectures(response) if n not in deja or n == expected]
     return any(abs(n - expected) <= 1e-6 * max(1.0, abs(expected)) for n in trouves)
+
+
+_NOMBRES_EN_LETTRES = {
+    m: str(i)
+    for i, groupe in enumerate(
+        [
+            ("zero", "zéro"),
+            ("un", "une", "one"),
+            ("deux", "two"),
+            ("trois", "three"),
+            ("quatre", "four"),
+            ("cinq", "five"),
+            ("six",),
+            ("sept", "seven"),
+            ("huit", "eight"),
+            ("neuf", "nine"),
+            ("dix", "ten"),
+            ("onze", "eleven"),
+            ("douze", "twelve"),
+        ]
+    )
+    for m in groupe
+}
+_UNITES = {"h", "min", "mn", "s", "j", "km", "m", "cm", "mm", "kg", "g", "l", "ml", "eur", "ko", "mo", "go"}
+
+
+def _mots(texte: str) -> list[str]:
+    """Mots normalisés, nombres écrits en lettres remplacés par leurs chiffres (« deux » → « 2 ») et unité
+    séparée de son nombre (« 9h » → « 9 h ») : deux écritures d'une même valeur se comparent mot à mot, et une
+    référence « 48 » se trouve dans « sous 48 h »."""
+    mots: list[str] = []
+    for mot in normalize(texte).split():
+        mot = _NOMBRES_EN_LETTRES.get(mot, mot)
+        colle = re.fullmatch(r"(\d+)([a-z]+)", mot)
+        if colle and colle.group(2) in _UNITES:
+            mots += [colle.group(1), colle.group(2)]
+        else:
+            mots.append(mot)
+    return mots
 
 
 def matches_text(accepted: list[str], response: str) -> bool:
     """Une des réponses acceptées apparaît comme mots entiers, et pas seulement dans une négation."""
-    mots = normalize(response).split()
+    mots = _mots(response)
     for a in accepted:
-        cible = normalize(a).split()
+        cible = _mots(a)
         if not cible:
             continue
         for i in range(len(mots) - len(cible) + 1):
@@ -178,6 +224,7 @@ def rivals_by_case(cases: Sequence[Case]) -> dict[str, list[str]]:
 # Une concurrente de moins de 3 lettres (« Au », « Ne », « C ») se confond avec un mot courant (« au »,
 # « ne », « c'est ») : elle ferait passer pour hésitante une réponse qui ne l'est pas.
 _RIVAL_MIN = 3
+_MOTS_VALEUR = 3  # au-delà, la référence est une phrase et non une valeur vérifiable mot à mot
 
 
 def _type_de_question(case: Case) -> tuple[str, str]:
@@ -221,7 +268,10 @@ def exact_scores(case: Case, response: str, rivals: Sequence[str] = ()) -> list[
         ok = exact_answer(case, response, rivals)
         if ok is not None:
             why = f"référence « {case.reference} » {'trouvée' if ok else 'absente'}"
-            add(Metric.ACCURACY, ok, why, SOURCE)
+            # Une phrase de référence absente mot à mot peut être dite autrement : 0 au niveau « regle », que le
+            # juge remplace ; sans juge, le cas reste compté en échec (pas retiré du taux).
+            phrase = not ok and case.numeric is None and len(_mots(case.reference or "")) > _MOTS_VALEUR
+            add(Metric.ACCURACY, ok, why, SOURCE_RULE if phrase else SOURCE)
             if case.context:
                 add(Metric.FAITHFULNESS, ok, why)
     elif case.expected == Expected.ABSTAIN:

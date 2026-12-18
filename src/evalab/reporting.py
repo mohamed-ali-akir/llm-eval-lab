@@ -8,7 +8,7 @@ from evalab.core.aggregate import final_scores, summarize
 from evalab.core.models import LOWER_IS_BETTER, Case, Metric
 from evalab.core.regression import Comparison, GateDecision
 from evalab.core.stats import percentile
-from evalab.estimation import cout_appels, table_tarifs
+from evalab.estimation import cout_appels, table_tarifs, tarif_inconnu
 from evalab.scorer import load_rows
 from evalab.store.db import Store
 
@@ -101,6 +101,7 @@ def traces_summary(
                 "tokens_entree": sum(s["input_tokens"] for s in groupe),
                 "tokens_sortie": sum(s["output_tokens"] for s in groupe),
                 "cout_usd": cout_appels(provider, model, groupe, table),
+                "tarif_inconnu": tarif_inconnu(provider, model, groupe, table),
                 "erreurs_frequentes": Counter((s["error"] or "")[:80] for s in erreurs).most_common(3),
             }
         )

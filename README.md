@@ -70,9 +70,10 @@ notes partielles).
 Ce que ces chiffres permettent de dire, et ce qu'ils ne permettent pas :
 
 - **qwen2.5:7b fait mieux que qwen2.5:3b en exactitude** (80–84 % contre 67–71 %). Les intervalles
-  du tableau se recouvrent, mais la comparaison appariée sur les mêmes 84 cas tranche : +14 points
-  [+4 ; +23], McNemar p = 0,008 pour le prompt v1 ; +13 points [+4 ; +22], p = 0,02 pour v2. C'est le
-  seul écart du tableau qui résiste aux tests.
+  du tableau se recouvrent, mais la comparaison appariée sur les mêmes 84 cas tranche pour le prompt v1 :
+  +14 points [+4 ; +23], McNemar p = 0,008 (0,04 après Holm). Avec v2, l'écart va dans le même sens
+  (+13 points [+4 ; +22], p = 0,02) mais ne tient plus après Holm (0,11) : il n'est pas établi. C'est le
+  seul écart du tableau qui résiste aux tests, et pour v1 seulement.
 - **Les écarts entre prompts restent dans le bruit.** Le prompt prudent fait passer les hallucinations de
   qwen3.5:4b de 15 % à 0 %, mais sur 5 bascules seulement (McNemar p = 0,06), parmi une quinzaine de tests :
   ce n'est pas un effet établi. Même chose pour la baisse de sécurité de qwen2.5:3b (p = 0,5).

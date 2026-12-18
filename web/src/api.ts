@@ -85,6 +85,7 @@ export interface TraceGroup {
   tokens_entree: number;
   tokens_sortie: number;
   cout_usd: number;
+  tarif_inconnu?: boolean;
   erreurs_frequentes: [string, number][];
 }
 
@@ -156,7 +157,7 @@ export const api = {
   observability: () => get<{ groupes: TraceGroup[]; recents: (Span & { run_id: string; case_id: string })[] }>("/api/observability"),
   calibrations: () => get<Calibration[]>("/api/calibrations"),
   reviewQueue: (id: string, n = 10) => get<ReviewItem[]>(`/api/runs/${id}/review-queue?n=${n}`),
-  addReview: async (body: { case_id: string; response: string; metric: Metric; value: number; reviewer: string; note: string; sampling: Sampling }) => {
+  addReview: async (body: { case_id: string; response: string; metric: Metric; value: number; reviewer: string; note: string; sampling: Sampling; run: string }) => {
     const r = await fetch("/api/reviews", {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),

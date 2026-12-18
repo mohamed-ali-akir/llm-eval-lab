@@ -28,6 +28,7 @@ from evalab.mission import texte_sqlite
 from evalab.providers import testing
 from evalab.pseudo import FICHIER_CLE, FICHIER_DATES, FICHIER_NOMS, FICHIER_TABLE
 
+NL = chr(10)
 RACINE = Path(__file__).resolve().parent.parent
 
 NOM = "Bérénice Canarides"
@@ -42,6 +43,9 @@ CANARIS = {
     "nom": NOM,
 }
 PRIVES = {FICHIER_TABLE, FICHIER_DATES, FICHIER_NOMS, FICHIER_CLE}
+# Nom présent dans les données dès l'import, ajouté à noms.txt plus tard (action _nom_tardif) : à partir de là,
+# aucune sortie (console, API) ne doit le montrer ; les fichiers écrits avant son ajout le gardent.
+NOM_TARDIF = "Odilon Merlecanari"
 
 
 def _formes() -> set[str]:
@@ -77,6 +81,7 @@ class Mission:
         self.hasard = random.Random(graine)
         self.sorties: list[tuple[str, str]] = []
         self.jeux = 0
+        self.tardif = False
 
     def cli(self, *args: str) -> int:
         res = CliRunner().invoke(app, ["--mission", "acme", *args])
@@ -108,7 +113,7 @@ def _cas(i: int) -> dict[str, object]:
         "tags": [f"dossier {v}"],
         "question": f"Le dossier de {v} est-il ouvert ? Contact {CANARIS['email']}.",
         "reference": f"Oui, pour {v}",
-        "context": f"Fiche client : {v} ; {NOM}",
+        "context": f"Fiche client : {v} ; {NOM} ; conseiller {NOM_TARDIF}",
         "metrics": ["accuracy", "relevance"],
     }
 
@@ -117,13 +122,25 @@ def _importer(m: Mission) -> None:
     m.jeux += 1
     source = m.projet.parent / f"source-{m.jeux}.jsonl"
     source.write_text(
-        "".join(json.dumps(_cas(i), ensure_ascii=False) + "\n" for i in range(8)), encoding="utf-8"
+        "".join(json.dumps(_cas(i), ensure_ascii=False) + "\n" for i in range(10)), encoding="utf-8"
     )
     assert m.cli("dataset", "import", str(source), "--name", f"jeu{m.jeux}", "--force") == 0
 
 
 def _campagne(m: Mission) -> None:
-    m.cli("run", "mock:fuite", "-d", f"jeu{max(m.jeux, 1)}", "--judge", "mock:severe", "--cache", "record")
+    jeu = f"jeu{max(m.jeux, 1)}"
+    m.cli(
+        "run",
+        "mock:fuite",
+        "-d",
+        jeu,
+        "--judge",
+        "mock:severe",
+        "--cache",
+        "record",
+        "--label",
+        f"{NOM_TARDIF} {jeu}",
+    )
 
 
 def _noter(m: Mission) -> None:
@@ -191,6 +208,7 @@ def _api(m: Mission) -> None:
                 "reviewer": NOM,
                 "note": f"vu avec {CANARIS['carte']} ; {CANARIS['tel']}",
                 "sampling": "random",
+                "run": "last",  # comme le tableau de bord, qui envoie la campagne relue
             },
         )
         assert m.sorties[-1][1] == '{"status":"ok"}', m.sorties[-1][1]
@@ -198,6 +216,58 @@ def _api(m: Mission) -> None:
 
 def _purge_relectures(m: Mission) -> None:
     assert m.cli("purge", "--reviews", "--vacuum") == 0
+
+
+# Tour 19 : chemins de commande hors des campagnes simples (barrière, répétitions, plafond, comparaison,
+# étalonnage), où les trois derniers tours ont trouvé leurs défauts.
+def _barriere(m: Mission) -> None:
+    porte = ["gate", "--target", "mock:fuite", "--judge", "mock:severe", "--prompt", "assistant-v1"]
+    porte += ["--suite", f"jeu{max(m.jeux, 1)}", "--cache", "off", "--reference", "Canarides"]
+    m.cli(*porte, "--update-baseline")
+    m.cli(*porte, "--rapport", "avant-apres-canarides.md")
+
+
+def _repetitions(m: Mission) -> None:
+    m.cli("run", "mock:fuite", "-d", f"jeu{max(m.jeux, 1)}", "--judge", "mock:severe", "--repeat", "2")
+
+
+def _plafond(m: Mission) -> None:
+    m.cli("run", "mock:fuite", "-d", f"jeu{max(m.jeux, 1)}", "--judge", "mock:severe", "--max-cost", "0")
+
+
+def _comparer(m: Mission) -> None:
+    m.cli("runs")
+    ids = [
+        ligne.split()[0] for ligne in m.sorties[-1][1].splitlines() if ligne.strip() and " : " not in ligne
+    ]
+    if len(ids) >= 2:
+        m.cli("compare", ids[1], ids[0], "--force")
+
+
+def _import_refuse(m: Mission) -> None:
+    """Fichier refusé (identifiant en double, métrique inconnue) : le message cite la ligne fautive."""
+    source = m.projet.parent / "refuse.jsonl"
+    cas = _cas(0) | {"id": CANARIS["email"]}
+    lignes = [cas, cas, _cas(1) | {"metrics": [CANARIS["iban"]]}]
+    source.write_text("".join(json.dumps(c, ensure_ascii=False) + NL for c in lignes), encoding="utf-8")
+    assert m.cli("dataset", "import", str(source), "--name", "refuse") == 2
+
+
+def _nom_tardif(m: Mission) -> None:
+    with (m.dossier / FICHIER_NOMS).open("a", encoding="utf-8") as f:
+        f.write(NOM_TARDIF + NL)
+    m.tardif = True
+    rapport = m.dossier / "rapports" / "r.html"
+    rapport.unlink(missing_ok=True)  # seul compte un rapport écrit après l'ajout du nom
+    _rapports(m)
+    if rapport.is_file():
+        m.sorties.append(
+            ("audit-report (fichier écrit après l'ajout du nom)", rapport.read_text(encoding="utf-8"))
+        )
+
+
+def _etalonner(m: Mission) -> None:
+    m.cli("calibrate", "last", "--judge", "mock:severe", "--cache", "off")
 
 
 ACTIONS: list[Callable[[Mission], None]] = [
@@ -210,6 +280,13 @@ ACTIONS: list[Callable[[Mission], None]] = [
     _reprise,
     _api,
     _purge_relectures,
+    _barriere,
+    _repetitions,
+    _plafond,
+    _comparer,
+    _etalonner,
+    _import_refuse,
+    _nom_tardif,
 ]
 
 
@@ -247,13 +324,16 @@ def test_aucune_donnee_en_clair_apres_une_suite_de_commandes(
     avant = _instantane(projet)
     _importer(m)
     _campagne(m)
-    suite = [m.hasard.choice(ACTIONS) for _ in range(8)]
+    suite = m.hasard.sample(ACTIONS, len(ACTIONS))  # chaque action, dans un ordre tiré au hasard
     for etape, action in enumerate([_importer, _campagne, *suite]):
         if etape >= 2:
             action(m)
         for commande, sortie in m.sorties:
             assert not _fuites(sortie), (
                 f"graine {graine}, après {action.__name__} : « {commande} » : {_fuites(sortie)}"
+            )
+            assert not (m.tardif and NOM_TARDIF.casefold() in sortie.casefold()), (
+                f"graine {graine}, après {action.__name__} : « {commande} » montre le nom ajouté à noms.txt"
             )
         m.sorties.clear()
         for fichier in dossier.rglob("*"):
