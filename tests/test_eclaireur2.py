@@ -52,9 +52,12 @@ def projet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return racine
 
 
-def test_jeu_du_projet_en_mission_reference_pseudonymisee(projet: Path, tmp_path: Path) -> None:
+def test_jeu_du_projet_en_mission_reference_pseudonymisee(
+    projet: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Un jeu du projet passé par -d en mission : sa référence restait en clair. La réponse juste, devenue
     « [EMAIL-1] », était notée fausse par le contrôle exact, et la justification écrivait l'adresse en base."""
+    monkeypatch.setitem(testing.COMPORTEMENTS, "echo", lambda r: f"C'est {ADRESSE}.")
     jeu = tmp_path / "jeu-projet"
     jeu.mkdir()
     cas = {

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from evalab.core.models import Case, Expected, Metric
-from evalab.core.scoring import exact_answer
+from evalab.core.scoring import exact_scores
 from evalab.mission import init_mission, purger_echues
 from evalab.providers.base import ChatRequest, ProviderError
 from evalab.providers.cache import CachedProvider, CacheMode
@@ -91,7 +91,8 @@ def test_rang_d_un_jeton_pas_lu_comme_un_nombre(reponse: str, attendu: bool) -> 
         reference="2",
         numeric=2,
     )
-    assert exact_answer(cas, reponse) is attendu
+    (score,) = exact_scores(cas, reponse)
+    assert score.value == attendu
 
 
 def test_deux_processus_sur_la_meme_table_gardent_des_jetons_distincts(tmp_path: Path) -> None:

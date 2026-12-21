@@ -109,6 +109,17 @@ class Config:
         et sa purge l'ignorerait ici. Un jeu du projet ou d'ailleurs reste utilisable."""
         mission = self.dossier_mission
         if mission is None:
+            from evalab.mission import dossier_missions
+
+            missions = dossier_missions()
+            cible = dossier.resolve()
+            if cible.is_relative_to(missions) and cible != missions:
+                espace = missions / cible.relative_to(missions).parts[0]
+                if (espace / ".evalab-mission").is_file():
+                    raise JeuAbsent(
+                        f"« {dossier.name} » est rangé dans la mission {espace.name} : ses données ne se lisent qu'en "
+                        f"mission (--mission {espace.name}), sinon elles sortiraient de son espace et de sa purge"
+                    )
             return
         cible, ici = dossier.resolve(), mission.resolve()
         if not cible.is_relative_to(ici.parent) or cible.is_relative_to(ici):

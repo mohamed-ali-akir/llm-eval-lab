@@ -457,6 +457,9 @@ def rapport_audit(
         for r in retenues
         if Metric(r.metric) in non_fiables and not retenue(r.case_id, r.source, r.metric)
     }
+    # Ce qui reste sans le juge n'est pas un échantillon : le contrôle exact ne se prononce que sur les réponses
+    # les plus simples, presque toutes justes. Leur moyenne passerait pour celle de la campagne.
+    resume = {m: s for m, s in resume.items() if m not in juge_ecarte}
     lignes = [ligne for ligne in case_rows(store, run_id, cases) if ligne["case_id"] not in exclus]
     par_id = {c.id: c for c in cases}
     statuts: dict[str, int] = defaultdict(int)
@@ -523,7 +526,8 @@ def rapport_audit(
         marque = f" {indicatif}" if s.n < SEUIL_INDICATIF else ""
         parties.append(f"<li>{_e(tx.noms[metric])} : {_pct(s.mean)} (n = {s.n}){marque}</li>")
     parties.append("</ul>")
-    # Métriques dont des notes du juge ont été écartées (juge non fiable) : seules leurs preuves sans juge restent.
+    # Métriques dont des notes du juge ont été écartées (juge non fiable) : pas de moyenne, les échecs prouvés
+    # sans juge restent listés.
     exclues = [tx.noms[m] for m in sorted(juge_ecarte, key=str) if m in tx.noms]
     if exclues:
         parties.append(

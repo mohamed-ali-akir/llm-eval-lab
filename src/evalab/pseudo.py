@@ -63,19 +63,56 @@ def luhn_valide(chiffres: str) -> bool:
     return total % 10 == 0
 
 
-# Séparateurs d'écriture des numéros : espace, espaces insécables, fines et de chiffre (U+00A0, U+202F,
-# U+2007, U+2009, U+200A, U+3000), point, tirets (dont U+2010, U+2011 insécable).
-SEP = "[ \u00a0\u202f\u2007\u2009\u200a\u3000.\u2010\u2011-]"
+# Séparateurs d'écriture des numéros : espaces (dont insécable, fine, de chiffre : U+00A0, U+202F, U+2007,
+# U+2009, U+200A, U+3000), tirets (dont U+2010, insécable U+2011, demi-cadratin U+2013) et point.
+_ESPACE = "[ \u00a0\u202f\u2007\u2009\u200a\u3000]"
+_TIRET = "[\u2010\u2011\u2013-]"
+SEP = "[ \u00a0\u202f\u2007\u2009\u200a\u3000.\u2010\u2011\u2013-]"
+_COUPE = re.compile(r"\W|(?=BIC)", re.IGNORECASE)  # « …0189BICAGRIFRPP » : cellules collées
+
+
+def _groupes(modele: str, *separateurs: str) -> str:
+    """Motif d'un numéro écrit en groupes, « § » étant partout le même genre de séparateur."""
+    genres = separateurs or (_ESPACE, _TIRET, r"\.")
+    return "(?:" + "|".join(modele.replace("§", f"(?:{s})") for s in genres) + ")"
 
 
 def _compact(texte: str) -> str:
     """Retire les séparateurs d'écriture et met en majuscules."""
-    return re.sub(SEP, "", texte).upper()
+    return re.sub(r"[\W_]", "", texte).upper()
+
+
+# Longueur d'un IBAN par pays (registre ISO 13616) : elle dit où il s'arrête quand un autre numéro le suit.
+_IBAN_LONGUEURS = {
+    pays: longueur
+    for longueur, liste in {
+        15: "NO",
+        16: "BE",
+        18: "DK FK FI FO GL NL SD",
+        19: "MK SI",
+        20: "AT BA EE KZ LT LU MN XK",
+        21: "CH HR LI LV",
+        22: "BG BH CR DE GB GE IE ME RS VA",
+        23: "AE GI IL IQ OM SO TL",
+        24: "AD CZ ES MD PK RO SA SE SK TN VG",
+        25: "LY PT ST",
+        26: "IS TR",
+        27: "BI DJ FR GF GP GR IT MC MQ MR NC PF PM RE SM TF WF YT",
+        28: "AL AZ BY CY DO GT HN HU LB NI PL SV",
+        29: "BR EG PS QA UA",
+        30: "JO KW MU YE",
+        31: "MT SC",
+        32: "LC",
+        33: "RU",
+    }.items()
+    for pays in liste.split()
+}
 
 
 def iban_valide(iban: str) -> bool:
     compact = _compact(iban)
-    if not 15 <= len(compact) <= 34:
+    # Un IBAN porte au moins dix chiffres : « de 12 personnes et… » n'en est pas un.
+    if len(compact) != _IBAN_LONGUEURS.get(compact[:2]) or sum(c.isdigit() for c in compact) < 10:
         return False
     deplace = compact[4:] + compact[:4]
     nombre = "".join(str(int(c, 36)) for c in deplace)
@@ -96,13 +133,37 @@ def _corps_nir(valeur: str) -> str:
     return _compact(valeur)[:13]
 
 
-def _mois_nir(mois: str) -> bool:
+def _mois_nir(valeur: str) -> bool:
     """Mois de naissance d'un NIR : 01 à 12, ou 20 à 42 et 50 à 99 (mois inconnu, cas particuliers INSEE)."""
+    mois = _compact(valeur)[3:5]
     return mois.isdigit() and (1 <= int(mois) <= 12 or 20 <= int(mois) <= 42 or int(mois) >= 50)
 
 
 def _chiffres(texte: str) -> str:
     return re.sub(r"\D", "", texte)
+
+
+# Début et longueur des numéros de carte par émetteur : un SIRET, un code-barres ou un horodatage valides au
+# sens de Luhn (un nombre sur dix) ne sont pas des cartes.
+_EMETTEURS = re.compile(
+    r"4(?:\d{12}|\d{15}|\d{18})"  # Visa
+    r"|(?:5[1-5]|2[2-7])\d{14}"  # Mastercard
+    r"|3[47]\d{13}"  # American Express
+    r"|3(?:0[0-59]|[689]\d)\d{11}"  # Diners
+    r"|35\d{14}(?:\d{3})?"  # JCB
+    r"|(?:50|5[6-9]|6\d)\d{14,17}"  # Maestro, Discover, UnionPay
+)
+
+
+def carte_valide(valeur: str) -> bool:
+    chiffres = _chiffres(valeur)
+    return _EMETTEURS.fullmatch(chiffres) is not None and luhn_valide(chiffres)
+
+
+def _cle_tel(valeur: str) -> str:
+    """« +33 6… », « 0033 6… » et « 06… » : une seule clé. Ailleurs, « +44 (0)20 » vaut « +44 20 »."""
+    chiffres = _chiffres(re.sub(r"\(\W*0\W*\)", "", valeur)).removeprefix("00")
+    return "0" + chiffres[-9:] if re.fullmatch(r"(?:33|0)[1-9]\d{8}", chiffres) else "+" + chiffres
 
 
 @dataclass(frozen=True)
@@ -113,58 +174,82 @@ class Detecteur:
     cle: Callable[[str], str]  # forme normalisée : même valeur écrite autrement -> même jeton
     # Forme normalisée d'une version précédente : si elle est déjà en table, elle garde son jeton.
     cle_ancienne: Callable[[str], str] | None = None
-    # Le motif peut avaler un mot qui suit (« … 189 ou ») : on essaie alors les débuts plus courts,
-    # coupés aux séparateurs, et le reste redevient du texte ordinaire.
+    # Le motif peut avaler ce qui suit (« … 189 ou », cryptogramme, date d'expiration) : on essaie alors les
+    # débuts plus courts, coupés aux séparateurs.
     raccourcir: bool = False
-    # Forme qu'un numéro doit avoir pour être cherché à l'intérieur d'une suite de chiffres qui le précède
-    # (« réf. 123 456 4111 1111 1111 1111 ») : sans elle, seuls les débuts de la suite sont essayés.
-    fenetre: re.Pattern[str] | None = None
+
+    def trouve(self, texte: str, depart: int = 0) -> tuple[int, int] | None:
+        """Bornes de la première valeur à partir de `depart`, ou None. Un motif refusé (clé fausse) n'avale
+        rien : la recherche reprend au caractère suivant, car une vraie valeur a pu commencer dedans."""
+        while (m := self.motif.search(texte, depart)) is not None:
+            # Groupe « v » : seul le numéro est pris, pas le mot qui l'annonce.
+            debut, fin = m.span("v" if "v" in self.motif.groupindex else 0)
+            if self.valide(texte[debut:fin]):
+                return debut, fin
+            if self.raccourcir:
+                for coupe in reversed([c.start() for c in _COUPE.finditer(texte, debut, fin)]):
+                    if self.valide(texte[debut:coupe]):
+                        return debut, coupe
+            depart = m.start() + 1
+        return None
 
 
-# L'ordre compte : les numéros longs (IBAN, carte, NIR) passent avant les téléphones, qui en sont des morceaux.
+# Caractères de la partie locale d'une adresse e-mail (contenu d'une classe de caractères).
+_LOCALE = r"\w.%+'\u2019!&-"
+# Indicatif français, avec ou sans « (0) », ou le zéro du numéro national. « 33 6… » a perdu son « + ».
+_INDICATIF = rf"(?:(?:\(\+33\)|\(0033\)|\+{_ESPACE}?33|0033|33(?={SEP}?[67])){SEP}?(?:\({_ESPACE}?0{_ESPACE}?\){SEP}?)?|\(?0)"
+# « 05-12-2024 10 h » : une date suivie d'une heure n'est pas un téléphone.
+_PAS_UNE_DATE = rf"(?!\d\d{SEP}\d\d{SEP}(?:19|20)\d\d(?!\d))"
+_SEPARATEURS_TEL = (rf"{_ESPACE}{{1,2}}", rf"{_ESPACE}?{_TIRET}{_ESPACE}?", r"\.", rf"{_ESPACE}?/{_ESPACE}?")
+# « 2 005 000 000 », « +150 000 000 » et « +1 250 300 € » : des montants, pas des téléphones.
+_PAS_UN_MONTANT = (
+    rf"(?!00\d(?:{_ESPACE}\d{{3}})+(?!{_ESPACE}?\d))"
+    rf"(?!\+\d{{1,3}}(?:{_ESPACE}\d{{3}})*{_ESPACE}000(?!{_ESPACE}?\d))"
+    rf"(?!\+\d{{1,3}}(?:[ \u00a0\u202f.]\d{{3}})+{_ESPACE}?(?:[€$£%]|euros?\b|dollars?\b|[kM]€))"
+)
+
+# L'ordre compte : la clé la plus sûre d'abord (mod 97 pour l'IBAN et le NIR, puis Luhn, vraie une fois sur
+# dix par hasard), les téléphones en dernier, car les numéros longs en contiennent.
 DETECTEURS = (
     Detecteur(
         "EMAIL",
-        re.compile(r"[\w.%+-][\w.%+'\u2019!&-]*@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"),
+        # La partie locale n'est lue que depuis son début : repartir de chacun de ses caractères coûtait le
+        # carré de sa longueur (88 s pour une cellule de 160 000 caractères sans espace).
+        re.compile(
+            rf"(?<![{_LOCALE}])['\u2019!&]*+(?P<v>[\w.%+-][{_LOCALE}]*+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{{2,}})"
+        ),
         lambda _: True,
         str.lower,
     ),
     Detecteur(
         "IBAN",
-        re.compile(rf"\b[A-Z]{{2}}\d{{2}}(?:{SEP}?[A-Z0-9]{{1,11}}){{2,8}}\b", re.IGNORECASE),
+        # Collé à son étiquette (« IBANFR76… ») quand les balises d'une page ont été retirées ; coupé par un
+        # retour à la ligne dans un texte mis en page.
+        re.compile(
+            rf"(?:\b|(?<=IBAN))[A-Z]{{2}}{_ESPACE}?\d{{2}}(?:(?:{SEP}|\r?\n){{0,2}}[A-Z0-9]){{11,30}}(?:\b|(?=BIC))",
+            re.IGNORECASE,
+        ),
         iban_valide,
         _compact,
         raccourcir=True,
     ),
     Detecteur(
-        "CARTE",
-        # Émetteurs de cartes : 2 (Mastercard), 3 (Amex, Diners, JCB), 4 (Visa), 5 (Mastercard), 6 (Discover, CUP) ;
-        # un SIRET (7…) ou un autre numéro valide au sens de Luhn n'est pas une carte.
-        re.compile(rf"(?<![\d.-])(?:\d{SEP}?){{12,24}}\d(?![\d-]|\.\d)"),
-        lambda v: 13 <= len(_chiffres(v)) <= 19 and _chiffres(v)[0] in "23456" and luhn_valide(_chiffres(v)),
-        _chiffres,
-        raccourcir=True,  # carte suivie de son cryptogramme ou de sa date d'expiration
-        # Écrite en groupes de carte (4-4-4-4, 4-6-5 pour Amex), même après d'autres chiffres.
-        fenetre=re.compile(
-            rf"\d{{4}}(?:({SEP})\d{{4}}(?:\1\d{{4}}){{1,2}}(?:\1\d{{1,3}})?|({SEP})\d{{6}}\2\d{{5}})"
-        ),
-    ),
-    Detecteur(
         "NIR",
-        re.compile(rf"(?<!\d)[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{8}}(?!\d)"),
-        nir_valide,
+        # En groupes (1 85 05 78 006 084), un même séparateur partout, avec ou sans clé. Sans clé, 13 chiffres
+        # collés ne se distinguent pas d'un numéro de commande, d'un horodatage ou d'un montant.
+        re.compile(
+            r"(?<![\d+])" + _groupes(r"[12]§\d\d§\d\d§(?:\d\d|2[ABab])§\d{3}§\d{3}(?:§\d\d)?") + r"(?!\d)"
+        ),
+        _mois_nir,
         _corps_nir,  # avec ou sans sa clé, le même NIR a le même jeton
         cle_ancienne=_compact,  # jeton donné à la forme avec clé par une version précédente
     ),
     Detecteur(
         "NIR",
-        # Sans clé, 13 chiffres collés ne se distinguent pas d'un numéro de commande, d'un horodatage ou d'un
-        # montant : seule la forme en groupes du NIR (1 85 05 78 006 084), un même séparateur partout, est prise.
-        re.compile(
-            rf"(?<![\d+])(?<!\d{SEP})[12]({SEP})\d\d\1\d\d\1(?:\d\d|2[ABab])\1\d{{3}}\1\d{{3}}(?:\1\d\d)?(?!{SEP}?\d)"
-        ),
-        lambda v: _mois_nir(_compact(v)[3:5]),
+        re.compile(rf"(?<!\d)[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{8}}(?!\d)"),
+        nir_valide,
         _corps_nir,
+        cle_ancienne=_compact,
     ),
     Detecteur(
         "NIR",
@@ -177,24 +262,65 @@ DETECTEURS = (
             r"(?i:[\s:=#°.,()«»\"'-]|\b(?:est|de|du|mon|n°|no|num[ée]ro|num)\b){0,8}"
             rf"(?<![\d+])(?P<v>[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}}(?:{SEP}?\d\d)?)(?!{SEP}?\d)"
         ),
-        lambda v: _mois_nir(_compact(v)[3:5]),
+        _mois_nir,
         _corps_nir,
     ),
     Detecteur(
-        "TEL",
+        "CARTE",
+        # Écrite comme une carte (collée, 4-4-4-4, 4-6-5 pour Amex), même après d'autres chiffres.
         re.compile(
-            rf"(?<![\d+])(?:(?:\(\+33\)|\(0033\)|(?:\+|00)33){SEP}?(?:\(0\){SEP}?)?|0)[1-9](?:{SEP}?\d{{2}}){{4}}(?!\d)"
+            r"(?<!\d)(?:(?<!\d[.,])\d{13,19}(?!\.\d)|"
+            + _groupes(r"\d{4}§\d{4}§\d{4}§\d{4}(?:§\d{3})?|\d{4}§\d{6}§\d{4,5}")
+            + r")(?!\d)"
+        ),
+        carte_valide,
+        _chiffres,
+        raccourcir=True,  # carte suivie de son cryptogramme
+    ),
+    Detecteur(
+        "CARTE",
+        # Autres groupes : seulement au début d'une suite de chiffres. Des groupes de trois sont un montant.
+        re.compile(
+            rf"(?<![\d.+-])(?<!\d{SEP})(?!\d{{1,3}}(?:{_ESPACE}\d{{3}})+(?!{_ESPACE}?\d))"
+            rf"(?:\d{SEP}?){{12,24}}\d(?![\d-]|\.\d)"
+        ),
+        carte_valide,
+        _chiffres,
+        raccourcir=True,
+    ),
+    Detecteur(
+        "TEL",
+        # Bien formé (collé, par paires ou par trois) : passe avant l'écriture libre, qui prendrait la fin du
+        # numéro précédent (« commande 041587 06 96 91 93 75 »).
+        re.compile(
+            rf"(?<![\d+]){_PAS_UNE_DATE}(?:{_INDICATIF}[1-9]\)?(?:\d{{8}}|"
+            + _groupes(r"§\d\d§\d\d§\d\d§\d\d", *_SEPARATEURS_TEL)
+            + ")|"
+            + _groupes(r"0[1-79]\d\d§\d{3}§\d{3}|0[1-79]§\d{3}§\d{3}§\d\d", *_SEPARATEURS_TEL)
+            + r")(?!\d)"
         ),
         lambda _: True,
-        lambda v: "0" + _chiffres(v)[-9:],
+        _cle_tel,
+    ),
+    Detecteur(
+        "TEL",
+        # Écriture libre (« 0612 34 56 78 »), sauf collée à des lettres (« dossier AB04 5856 7519 »).
+        re.compile(
+            rf"(?<![\w+]){_PAS_UNE_DATE}{_INDICATIF}[1-9]\)?"
+            + _groupes(r"§?\d\d§?\d\d§?\d\d§?\d\d", *_SEPARATEURS_TEL)
+            + r"(?!\d)"
+        ),
+        lambda _: True,
+        _cle_tel,
     ),
     Detecteur(
         "TEL",
         re.compile(
-            rf"(?<![\d+])(?:\+|00)[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?(?:{SEP}?\d){{6,13}}(?!\d)"
+            rf"(?<![\d+]){_PAS_UN_MONTANT}(?:\+|00){_ESPACE}?[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?"
+            rf"(?:{SEP}?\d){{6,12}}(?!\d)"
         ),
-        lambda _: True,
-        lambda v: "+" + _chiffres(v.replace("(0)", "")).removeprefix("00"),  # « +44 (0)20 » = « +44 20 »
+        lambda v: len(_chiffres(v).removeprefix("00")) >= 8,
+        _cle_tel,
         cle_ancienne=lambda v: "+" + _chiffres(v).removeprefix("00"),
     ),
 )
@@ -202,28 +328,6 @@ DETECTEURS = (
 JETON = re.compile(
     r"(\[(?:" + "|".join(sorted({d.nature for d in DETECTEURS} | {"NOM"})) + r")-\d+\]|\[ID-[0-9a-f]{10}\])"
 )
-
-
-def _morceau(d: Detecteur, valeur: str) -> tuple[int, int] | None:
-    """Bornes d'une valeur valide dans un motif qui en a avalé trop (« … 189 ou », cryptogramme après la carte,
-    chiffres avant elle), ou None."""
-    if not d.raccourcir:
-        return None
-    coupes = [c.start() for c in re.finditer(SEP, valeur)]
-    for fin in reversed(coupes):
-        if d.valide(valeur[:fin]):
-            return 0, fin
-    if d.fenetre is not None:
-        for m in re.finditer(SEP, valeur):
-            for fin in [len(valeur), *reversed(coupes)]:
-                morceau = valeur[m.end() : fin]
-                if fin > m.end() and d.fenetre.fullmatch(morceau) and d.valide(morceau):
-                    return m.end(), fin
-    return None
-
-
-def _morceau_valide(d: Detecteur, valeur: str) -> bool:
-    return d.valide(valeur) or _morceau(d, valeur) is not None
 
 
 def _stat(chemin: Path | None) -> os.stat_result | None:
@@ -302,6 +406,24 @@ def lire_dates(table: Path) -> dict[str, dict[str, Any]]:
     return dates
 
 
+# Écritures d'une page web ou d'un lien : espace insécable et arobase codés, caractères invisibles.
+_CODES = (
+    (re.compile(r"&(?:nbsp|thinsp|#160|#8239|#x0*a0|#x0*202f);", re.IGNORECASE), "\u00a0"),
+    (re.compile(r"&(?:commat|#64|#x0*40);", re.IGNORECASE), "@"),
+    (re.compile(r"(?<=\w)%40(?=[\w-]+\.[^\W\d_]{2})"), "@"),
+    (re.compile("[\u00ad\u200b\u2060\ufeff]"), ""),
+)
+
+
+def _lisible(texte: str) -> str:
+    """Texte tel qu'il s'affiche, comparable aux motifs et aux noms : forme composée (« e » + accent combinant
+    devient « é »), caractères codés décodés, caractères invisibles retirés."""
+    texte = unicodedata.normalize("NFC", texte)
+    for motif, remplacement in _CODES:
+        texte = motif.sub(remplacement, texte)
+    return texte
+
+
 def rang_de(jeton: str) -> tuple[str, int] | None:
     m = re.fullmatch(r"\[([A-Z]+)-(\d+)\]", jeton)
     return (m.group(1), int(m.group(2))) if m else None
@@ -349,6 +471,11 @@ class Pseudonymiseur:
                 )
             noms = texte.splitlines()
         return cls(dossier / FICHIER_TABLE, noms, fichier_noms)
+
+    def _jeton_de(self, d: Detecteur, valeur: str) -> str:
+        ancienne = d.cle_ancienne(valeur) if d.cle_ancienne is not None else None
+        garde = ancienne is not None and f"{d.nature}:{ancienne}" in self._jetons
+        return self._jeton(d.nature, ancienne if garde and ancienne is not None else d.cle(valeur))
 
     def _jeton(self, nature: str, cle: str) -> str:
         entree = f"{nature}:{cle}"
@@ -410,34 +537,17 @@ class Pseudonymiseur:
     def __call__(self, texte: str | None) -> str | None:
         if not texte:
             return texte
-        # Un texte généré peut être décomposé (« e » + accent combinant) : sous sa forme composée, il se
-        # compare aux noms de la liste et aux motifs.
-        texte = unicodedata.normalize("NFC", texte)
+        texte = _lisible(texte)
         with self._verrou:
             for d in DETECTEURS:
-
-                def remplace(m: re.Match[str], d: Detecteur = d) -> str:
-                    if "v" in m.re.groupindex:  # seul le numéro est remplacé, pas le mot qui l'annonce
-                        debut = m.group(0)[: m.start("v") - m.start()]
-                        return debut + remplace_valeur(m.group("v"), d)
-                    return remplace_valeur(m.group(0), d)
-
-                def remplace_valeur(valeur: str, d: Detecteur = d) -> str:
-                    if d.valide(valeur):
-                        cle = d.cle(valeur)
-                        if (
-                            d.cle_ancienne is not None
-                            and f"{d.nature}:{d.cle_ancienne(valeur)}" in self._jetons
-                        ):
-                            cle = d.cle_ancienne(valeur)
-                        return self._jeton(d.nature, cle)
-                    if (bornes := _morceau(d, valeur)) is not None:
-                        debut, fin = bornes
-                        jeton = self._jeton(d.nature, d.cle(valeur[debut:fin]))
-                        return valeur[:debut] + jeton + valeur[fin:]
-                    return valeur
-
-                texte = d.motif.sub(remplace, texte)
+                depart = 0
+                while (bornes := d.trouve(texte, depart)) is not None:
+                    debut, fin = bornes
+                    jeton = self._jeton_de(d, texte[debut:fin])
+                    # Le jeton prend la place de la valeur avant de lire la suite : deux numéros côte à côte
+                    # ne forment plus une seule suite de chiffres.
+                    texte = texte[:debut] + jeton + texte[fin:]
+                    depart = debut + len(jeton)
             if self._noms is not None:
                 texte = self._hors_jetons(texte)
         return texte
@@ -495,11 +605,9 @@ class Pseudonymiseur:
         """Le texte porte-t-il une donnée que la pseudonymisation remplacerait ? N'écrit rien dans la table.
         `noms=False` : les détecteurs seulement (un identifiant figé avant l'ajout d'un nom reste légitime)."""
         # Un jeton posé par l'outil (« [ID-0612345678] ») n'est pas une donnée : il est retiré avant la détection.
-        texte = JETON.sub("\x1f", unicodedata.normalize("NFC", texte))
-        for d in DETECTEURS:
-            for m in d.motif.finditer(texte):
-                if _morceau_valide(d, m.group("v") if "v" in m.re.groupindex else m.group(0)):
-                    return True
+        texte = JETON.sub("\x1f", _lisible(texte))
+        if any(d.trouve(texte) is not None for d in DETECTEURS):
+            return True
         liste = self._noms if noms else None
         return liste is not None and any(liste.search(m) for m in JETON.split(texte)[::2])
 

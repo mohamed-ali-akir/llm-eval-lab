@@ -140,7 +140,7 @@ def _cible_qui_rate(monkeypatch: pytest.MonkeyPatch, question: str) -> None:
     from evalab.providers import testing
 
     def cible(r: Any) -> str:
-        return "rien" if question in r.user else str(r.user)
+        return "Je ne sais pas." if question in r.user else str(r.user)
 
     monkeypatch.setitem(testing.COMPORTEMENTS, "echo", cible)
 

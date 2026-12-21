@@ -126,9 +126,22 @@ class SortieMasquee(io.TextIOBase):
         self._flux, self._cfg = flux, cfg
         nom = re.escape(mission)
         fournisseurs = "|".join(re.escape(f) for f in FOURNISSEURS)
+        # Chemins de l'outil (projet, mission, dossier courant) : ceux qu'il affiche pour être recopiés. Un chemin
+        # ou un lien cité dans une réponse du chatbot (« C:\\Clients\\Dupont », « http://…/Dupont ») est masqué.
+        racines = sorted(
+            {
+                str(p)
+                for d in (cfg.root, cfg.dossier_mission, Path.cwd())
+                if d
+                for p in (d.resolve(), d.resolve().as_posix())
+            },
+            key=len,
+            reverse=True,
+        )
+        chemins = "|".join(re.escape(r) for r in racines)
         self._intact = re.compile(
-            rf"(?<![\w\[])(?:{fournisseurs}):[^\s,;»)\]]+"  # cible ou juge : mock:claude, http:sav
-            + r"|(?<![\w/\\])[A-Za-z]:[/\\][^\s,;»)\]]*"  # chemin absolu Windows
+            rf"(?<![\w\[])(?:{fournisseurs}):(?!//)[^\s,;»)\]]+"  # cible ou juge : mock:claude, http:sav
+            + (rf"|(?:{chemins})[^\s,;»)\]]*" if chemins else "")
             + rf"|missions?[/\\ ]{nom}\b|--mission[ =]{nom}\b|-m {nom}\b"
         )
         self._local = threading.local()
@@ -258,6 +271,11 @@ def dataset_import(
     dossier = cfg.dossier_jeux / cfg.nom_enregistre(name)
     if dossier.resolve() == cfg.dataset.resolve():
         raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
+    try:
+        cfg.exiger_hors_autre_mission(fichier)
+    except JeuAbsent as e:
+        print(f"Import refusé : {e}")
+        raise typer.Exit(2) from e
     pseudo = cfg.pseudonymiseur()
     try:
         cases = importer.parse_cases(fichier, name)
@@ -998,7 +1016,8 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
     regles = sum(s.sources.get("regle", 0) for s in resume.values())
     if regles:
         print(
-            f"  {regles} note(s) viennent des seules règles à motifs (refus, aveu d'ignorance) : fragiles. "
+            f"  {regles} note(s) viennent des seules règles à motifs (référence repérée dans une phrase, refus, "
+            "aveu d'ignorance) : fragiles. "
             "Ajoute un juge (-j) pour les remplacer."
         )
     statuts = {

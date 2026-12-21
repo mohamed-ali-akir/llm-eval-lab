@@ -68,7 +68,7 @@ def _projet(projet: Path, effectifs: dict[str, int], per_suite: int) -> None:
     lignes = [c.model_dump_json() for s, n in effectifs.items() for c in _cas(s, n)]
     (projet / "datasets" / "v1" / "cases.jsonl").write_text("\n".join(lignes) + "\n", encoding="utf-8")
     (projet / "evalab.toml").write_text(
-        'db = "data/evalab.db"\ndataset = "datasets/v1"\n[gate]\ntarget = "mock:echo"\nprompt = "assistant-v1"\n'
+        'db = "data/evalab.db"\ndataset = "datasets/v1"\n[gate]\ntarget = "mock:ignorant"\nprompt = "assistant-v1"\n'
         f'judge = "mock:echo"\nper_suite = {per_suite}\nseed = 0\n',
         encoding="utf-8",
     )
