@@ -313,15 +313,15 @@ contrôlés avant le premier appel, par `run` comme par `resume`. Le refus donne
 (`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le
 juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97, groupes quelconques,
 dont le format RIB), numéros de sécurité
-sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 » ; 13 chiffres collés sans clé seulement annoncés, dans les 60 caractères qui précèdent, par « NIR », « NSS », « n° de sécu » ou « sécurité sociale », sinon ils restent en clair, faute de les distinguer d'un numéro de commande), cartes bancaires (clé de Luhn, préfixe et longueur de l'émetteur), séparés par des espaces, espaces insécables, points ou
+sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 » ; 13 chiffres collés sans clé seulement annoncés, peu avant (60 caractères environ), par « NIR », « NSS », « n° de sécu », « sécurité sociale » ou un autre NIR de la même liste, sinon ils restent en clair, faute de les distinguer d'un numéro de commande), cartes bancaires (clé de Luhn, préfixe et longueur de l'émetteur), séparés par des espaces, espaces insécables, points ou
 tirets (barres obliques aussi pour un téléphone), côte à côte ou au milieu d'autres numéros, y compris codés pour le web (`&nbsp;`, `%40`), et les noms listés par le client dans `noms.txt` (un par
-ligne, dans l'espace de la mission ; « Jean Dupont » couvre « DUPONT Jean » et `jean.dupont`, mais un nom d'un seul mot écrit sans ses accents n'est reconnu qu'en capitales). Les identifiants de cas, le nom du fichier importé (manifeste), les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
+ligne, dans l'espace de la mission ; « Jean Dupont » couvre « DUPONT, Jean », `jean.dupont` et les cellules voisines d'un tableau, mais un nom d'un seul mot écrit sans ses accents n'est reconnu qu'en capitales). Les identifiants de cas, le nom du fichier importé (manifeste), les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
 humaines (envoyés au juge en few-shot) et le libellé de campagne passent par la même pseudonymisation
 (le filtre `-s` tapé en clair retrouve la suite pseudonymisée) ; le rapport masque
 avant de tronquer. La table de correspondance `pseudonymes.json` est le seul fichier qui
 garde les valeurs ; elle et `noms.txt` suivent la durée de conservation de la mission (effacés à échéance), et
 `mission purge` les efface. `dataset build` et `demo` sont refusés en mission. Limite : la détection est par motifs ; un nom absent de
-`noms.txt`, un numéro étranger sans son indicatif, un RIB sans « FR76 », un numéro dont les chiffres sont séparés par des tabulations, des barres de tableau ou
+`noms.txt`, un prénom et un nom séparés par d'autres mots, un numéro étranger sans son indicatif, un RIB sans « FR76 », un numéro dont les chiffres sont séparés par des tabulations, des barres de tableau ou
 (sauf IBAN) un retour à la ligne, ou une donnée d'un autre type (adresse postale, numéro de client) passe en clair. Mode de
 preuve : simulé (`tests/test_pseudonymisation.py`, corpus canari de bout en bout, fournisseur `mock` ;
 `tests/test_banc_voisins.py`, plus de 10 000 valeurs tirées au hasard et placées côte à côte).

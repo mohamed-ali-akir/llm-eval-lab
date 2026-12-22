@@ -39,6 +39,7 @@ DELAI_TEMOINS = 5
 # Module (relatif à src/evalab) -> tests qui le couvrent.
 MODULES: dict[str, list[str]] = {
     "core/scoring.py": [
+        "tests/test_revue_diff20.py",
         "tests/test_scoring.py",
         "tests/test_redteam.py",
         "tests/test_mesure.py",
@@ -50,6 +51,7 @@ MODULES: dict[str, list[str]] = {
         "tests/test_banc_ecritures.py",
     ],
     "core/lecture.py": [
+        "tests/test_revue_diff20.py",
         "tests/test_banc_ecritures.py",
         "tests/test_scoring.py",
         "tests/test_scoring_limites.py",
@@ -57,6 +59,7 @@ MODULES: dict[str, list[str]] = {
         "tests/test_mesure.py",
     ],
     "core/nombres.py": [
+        "tests/test_revue_diff20.py",
         "tests/test_banc_ecritures.py",
         "tests/test_scoring.py",
         "tests/test_scoring_limites.py",

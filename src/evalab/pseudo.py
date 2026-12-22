@@ -22,11 +22,12 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import unquote
 
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.texte import lire as lire_fichier_client
@@ -45,6 +46,8 @@ FICHIER_TABLE = "pseudonymes.json"
 # art. 7), sans qu'un nouveau jeton reprenne jamais le rang d'un jeton effacé. Clés : jetons, jamais de valeur.
 FICHIER_DATES = "pseudonymes-dates.json"
 FICHIER_NOMS = "noms.txt"
+PROVISOIRE = ".pseudonymes-"
+VERROU = ".pseudonymes-verrou"
 
 
 class NomsIllisibles(FauteUtilisateur):
@@ -142,10 +145,9 @@ def _nir_ancien(valeur: str) -> str:
     return compact if len(compact) == 15 else compact[:13] + _cle_nir(compact[:13])
 
 
-def _mois_nir(valeur: str) -> bool:
+def _mois(sep: str) -> str:
     """Mois de naissance d'un NIR : 01 à 12, ou 20 à 42 et 50 à 99 (mois inconnu, cas particuliers INSEE)."""
-    mois = _compact(valeur)[3:5]
-    return mois.isdigit() and (1 <= int(mois) <= 12 or 20 <= int(mois) <= 42 or int(mois) >= 50)
+    return f"(?:0{sep}[1-9]|1{sep}[0-2]|[235-9]{sep}\\d|4{sep}[0-2])"
 
 
 def _chiffres(texte: str) -> str:
@@ -256,11 +258,14 @@ class Detecteur:
 # Caractères de la partie locale d'une adresse e-mail (contenu d'une classe de caractères).
 _LOCALE = r"\w.%+'\u2019!&-"
 # Indicatif français, avec ou sans « (0) », ou le zéro du numéro national. « 33 6… » a perdu son « + ».
-_INDICATIF = rf"(?:(?:\(\+33\)|\(0033\)|\+{_ESPACE}?33|0033|33(?={SEP}?[67])){SEP}?(?:\({_ESPACE}?0{_ESPACE}?\){SEP}?)?|\(0\){SEP}?|\(?0)"
+_INDICATIF = rf"(?:(?:\(\+33\)|\(0033\)|\+{_ESPACE}?33|0033|33(?={SEP}?[67]))(?:{_ESPACE}{{2}}|{SEP}?)(?:\({_ESPACE}?0{_ESPACE}?\){SEP}?)?|\(0\){SEP}?|\(?0)"
 # « 05-12-2024 10 h » : une date suivie d'une heure n'est pas un téléphone.
 _PAS_UNE_DATE = rf"(?!\d\d{SEP}\d\d{SEP}(?:19|20)\d\d(?!\d))"
+# « 09.00-12.00 14.00-18.00 » : des horaires d'ouverture.
+_HEURE_POINT = r"(?:[01]\d|2[0-3])\.[0-5]\d"
+_PAS_UN_HORAIRE = rf"(?!{_HEURE_POINT}{_ESPACE}?{_TIRET}{_ESPACE}?{_HEURE_POINT}(?!\.?\d))"
 # « 17:09:09 06 46… » : les secondes d'une heure ne commencent pas un numéro.
-_AVANT_TEL = rf"(?<![\d+])(?<!\d\d:\d\d:){_PAS_UNE_DATE}"
+_AVANT_TEL = rf"(?<![\d+])(?<!\d\d:\d\d:)(?<!\d\d\.){_PAS_UNE_DATE}{_PAS_UN_HORAIRE}"
 _SEPARATEURS_TEL = (
     *(rf"{_ESPACE}{{1,2}}", _TIRET, f"{_ESPACE}{_TIRET}{_ESPACE}", r"\.", rf"\.{_ESPACE}", "/"),
     *(f"{_ESPACE}/{_ESPACE}", "_", "\u00b7", r"\+"),
@@ -278,15 +283,20 @@ _AUTRE_NUMERO = (
     r"(?i:commande|dossier|factur|r[ée]f|ticket|colis|suivi|inconnu|absent|contrat|montant|sire[nt]|horodat"
     r"|transaction|\blot\b|order|invoice)"
 )
+# Un petit nombre peut séparer l'annonce du numéro (« né le 12/05/1985 », « 13; »), et un NIR déjà remplacé annonce le
+# suivant : une liste ou une colonne n'écrit « NIR » qu'une fois.
 _ANNONCE_NIR = (
-    rf"(?i:(?<![^\W_])(?:NIR|NSS|INSEE|s[ée]cu(?:rit[ée](?:{SEP}{{1,2}}|_)sociale)?"
-    rf"|(?:n°|n[o°]|num[ée]ro|num){SEP}?(?:de{SEP})?SS)(?![^\W_]))"
-    rf"(?:(?!{_AUTRE_NUMERO})\D|1[35](?={SEP}?chiffres)){{0,60}}"
+    rf"(?:(?i:(?<![^\W_])(?:NIR|NSS|INSEE|s[ée]cu(?:rit[ée](?:{SEP}{{1,2}}|_)sociale)?"
+    rf"|(?:n°|n[o°]|num[ée]ro|num){SEP}?(?:de{SEP})?SS)(?![^\W_]))|\[NIR-\d+\])"
+    rf"(?:(?!{_AUTRE_NUMERO})(?:\D|(?<!\d)\d{{1,8}}(?!\d))){{0,60}}?"
 )
 # Une clé qui commence un téléphone (« 1 22 01 62 779 907 07 03 71 38 71 ») n'est pas une clé.
-_PAS_UN_TEL = rf"(?!{SEP}{{1,2}}0[1-9](?:{SEP}?\d\d){{4}}(?!{SEP}?\d))"
-_CORPS_NIR = rf"[12](?:{SEP}?\d){{4}}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}}"
-_SEP_IBAN = rf"(?:{SEP}|\r?\n[ \t>]{{0,8}}|{_MISE_EN_PAGE}|_)"
+_PAS_UN_TEL = rf"(?!(?:{SEP}|[(/]){{1,2}}0[1-9](?:{SEP}?\d\d){{4}}(?!{SEP}?\d))"
+_CORPS_NIR = rf"[12](?:{SEP}?\d){{2}}{SEP}?{_mois(SEP + '?')}{SEP}?(?:\d{SEP}?\d|2[ABab])(?:{SEP}?\d){{6}}"
+_NIR_COLLE = rf"[12]\d\d{_mois('')}(?:\d\d|2[ABab])\d{{6}}"
+# Ce qui suit un numéro n'est pas sa clé : « 12/05/2024 », « 39 ans ».
+_PAS_UNE_CLE = r"(?!/\d|\s?(?:ans?\b|€|%))"
+_SEP_IBAN = rf"(?:{SEP}|\r?\n[ \t>]{{0,8}}|{_MISE_EN_PAGE}|[_*])"
 
 # L'ordre compte : la clé la plus sûre d'abord (mod 97 pour l'IBAN et le NIR, puis Luhn, vraie une fois sur
 # dix par hasard), les téléphones en dernier, car les numéros longs en contiennent.
@@ -321,7 +331,7 @@ DETECTEURS = (
             rf"(?<!\d){_CORPS_NIR}{_PAS_UN_TEL}"
             rf"(?:{SEP}?|{_ESPACE}?(?:/|{_TIRET}){_ESPACE}?|{_ESPACE}?\(|{_ESPACE}?\(?(?i:cl[ée])\W{{0,3}})\d{SEP}?\d(?!\d)"
         ),
-        lambda v: _mois_nir(v) and nir_valide(v),
+        nir_valide,
         _corps_nir,  # avec ou sans sa clé, le même NIR a le même jeton
         cle_ancienne=_nir_ancien,
     ),
@@ -331,10 +341,13 @@ DETECTEURS = (
         # 13 chiffres collés ne se distinguent pas d'un numéro de commande, d'un horodatage ou d'un montant.
         re.compile(
             r"(?<![\d+])"
-            + _groupes(rf"[12]§\d\d§\d\d§(?:\d\d|2[ABab])§\d{{3}}§\d{{3}}(?:§\d\d(?!\d|{SEP}{{1,2}}\d))?")
+            + _groupes(
+                rf"[12]§\d\d§{_mois('')}§(?:\d\d|2[ABab])§\d{{3}}§\d{{3}}"
+                rf"(?:§\d\d(?!\d|{SEP}{{1,2}}\d){_PAS_UNE_CLE})?"
+            )
             + r"(?!\d)"
         ),
-        _mois_nir,
+        lambda _: True,
         _corps_nir,
         cle_ancienne=_nir_ancien,
     ),
@@ -342,8 +355,12 @@ DETECTEURS = (
         "NIR",
         # Annoncé (« NIR : », « n° de sécu », « sécurité sociale ») : un NIR sans clé, même collé, est un NIR.
         # Seul le numéro (groupe « v ») est remplacé, le mot qui l'annonce reste.
-        re.compile(rf"{_ANNONCE_NIR}(?<![\d+])(?P<v>{_CORPS_NIR}(?:{SEP}?\d\d)?)(?!{SEP}?\d)"),
-        _mois_nir,
+        # Collé, il finit à son treizième chiffre, quoi qui le suive (« 1850578006084 75008 Paris »).
+        re.compile(
+            rf"{_ANNONCE_NIR}(?<![\d+])(?P<v>{_NIR_COLLE}(?:{SEP}?\d\d(?!{SEP}?\d){_PAS_UNE_CLE})?(?!\d)"
+            rf"|{_CORPS_NIR}(?:{SEP}?\d\d)?(?!{SEP}?\d))"
+        ),
+        lambda _: True,
         _corps_nir,
         cle_ancienne=_nir_ancien,
     ),
@@ -402,8 +419,8 @@ DETECTEURS = (
     Detecteur(
         "TEL",
         re.compile(
-            rf"(?<![\d+]){_PAS_UN_MONTANT}(?:\+(?!\d{{1,3}}\.\d+(?!{SEP}?\d))|(?<!\d{_ESPACE})\+{_ESPACE}|00{_ESPACE}?)[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?"
-            rf"(?:{SEP}?\d){{6,12}}(?!\d)"
+            rf"(?<![\d+]){_PAS_UN_MONTANT}(?:\+(?!\d{{1,3}}\.\d+(?!{SEP}?\d))|(?<!\d{_ESPACE})\+{_ESPACE}|(?<!\d\d[.:h])00{_ESPACE}?)[1-9]\d{{0,2}}{SEP}?(?:\(\d{{1,4}}\){SEP}?)?"
+            rf"(?:\d{{1,4}}/)?(?:(?:{_ESPACE}{{2}}|{SEP}?)\d){{6,12}}(?!\d)"
         ),
         lambda v: len(_chiffres(v).removeprefix("00")) >= 8,
         _cle_tel,
@@ -431,19 +448,22 @@ VERROU_PERIME = 30.0
 def verrou_table(table: Path, attente: float = 10.0) -> Iterator[None]:
     """Verrou entre processus sur la table de correspondance (fichier créé en exclusif) : `run` et `serve`
     sur la même mission ne doivent ni donner le même jeton à deux valeurs ni effacer l'ajout de l'autre."""
-    verrou = table.with_name(".pseudonymes-verrou")
+    verrou = table.with_name(VERROU)
     verrou.parent.mkdir(parents=True, exist_ok=True)
     fin = time.monotonic() + attente
     while True:
         try:
             fd = os.open(verrou, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError) as e:  # Windows refuse un verrou en cours d'effacement
             s = _stat(verrou)
             if s is not None and time.time() - s.st_mtime > VERROU_PERIME:
-                verrou.unlink(missing_ok=True)
+                with suppress(PermissionError):
+                    verrou.unlink(missing_ok=True)
                 continue
             if time.monotonic() > fin:
+                if isinstance(e, PermissionError):
+                    raise
                 raise TableVerrouillee(
                     f"table de pseudonymisation verrouillée par une autre commande evalab ({verrou.name}) : "
                     "attends qu'elle finisse, puis relance"
@@ -456,20 +476,61 @@ def verrou_table(table: Path, attente: float = 10.0) -> Iterator[None]:
         verrou.unlink(missing_ok=True)
 
 
+# Sous Windows, un fichier ouvert par un autre programme ne se remplace pas, et un fichier en cours de
+# remplacement ne s'ouvre pas : l'opération est refaite pendant ce délai.
+ATTENTE_FICHIER = 3.0
+
+
+def _avec_patience[T](operation: Callable[[], T]) -> T:
+    fin = time.monotonic() + ATTENTE_FICHIER
+    while True:
+        try:
+            return operation()
+        except PermissionError:
+            if time.monotonic() > fin:
+                raise
+            time.sleep(0.01)
+
+
+def _lire_json(chemin: Path) -> Any:
+    """Contenu du fichier, ou None s'il n'existe pas."""
+    try:
+        return json.loads(_avec_patience(lambda: chemin.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return None
+
+
 def ecrire_table(table: Path, jetons: dict[str, Any]) -> None:
-    """Écrit la table de correspondance (ou ses dates) d'un coup (fichier provisoire puis remplacement)."""
+    """Écrit la table de correspondance (ou ses dates) d'un coup (fichier provisoire puis remplacement). Un échec
+    laisse l'ancienne table intacte, et aucun fichier provisoire : il porterait les valeurs en clair."""
     table.parent.mkdir(parents=True, exist_ok=True)
-    fd, provisoire = tempfile.mkstemp(dir=table.parent, prefix=".pseudonymes-")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(jetons, f, ensure_ascii=False, indent=0, sort_keys=True)
-    os.replace(provisoire, table)
+    fd, provisoire = tempfile.mkstemp(dir=table.parent, prefix=PROVISOIRE)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(jetons, f, ensure_ascii=False, indent=0, sort_keys=True)
+        _avec_patience(lambda: os.replace(provisoire, table))
+    except BaseException as e:
+        Path(provisoire).unlink(missing_ok=True)
+        if isinstance(e, PermissionError):
+            raise TableVerrouillee(
+                f"{table.name} est ouvert par un autre programme : ferme-le, puis relance"
+            ) from e
+        raise
+
+
+def effacer_provisoires(dossier: Path) -> None:
+    """Tables provisoires d'un processus tué pendant l'écriture : elles portent des valeurs en clair."""
+    for reste in dossier.glob(f"{PROVISOIRE}*"):
+        s = _stat(reste)
+        if reste.name != VERROU and s is not None and time.time() - s.st_mtime > VERROU_PERIME:
+            reste.unlink(missing_ok=True)
 
 
 def lire_dates(table: Path) -> dict[str, dict[str, Any]]:
     """Dates de collecte des jetons (« vu ») et plus grand rang donné par nature (« rangs »)."""
     chemin = table.with_name(FICHIER_DATES)
     try:
-        brut = json.loads(chemin.read_text(encoding="utf-8")) if chemin.is_file() else {}
+        brut = _lire_json(chemin) if chemin.is_file() else {}
     except (OSError, ValueError):
         brut = None
     if not isinstance(brut, dict) or not all(isinstance(brut.get(k) or {}, dict) for k in ("vu", "rangs")):
@@ -483,7 +544,7 @@ def lire_dates(table: Path) -> dict[str, dict[str, Any]]:
     # dernière écriture de la table, pour partir à son échéance comme les autres.
     if table.is_file():
         try:
-            jetons = json.loads(table.read_text(encoding="utf-8"))
+            jetons = _lire_json(table)
         except ValueError:
             jetons = {}
         ecrite = datetime.fromtimestamp(table.stat().st_mtime, UTC).date().isoformat()
@@ -494,12 +555,34 @@ def lire_dates(table: Path) -> dict[str, dict[str, Any]]:
 
 # Écritures d'une page web ou d'un lien : caractères codés (« &nbsp; », « &#64; », « %40 »), invisibles.
 _ENTITE = re.compile(r"&(?:#\d{1,6}|#x[0-9a-f]{1,5}|[a-z]{2,8});", re.IGNORECASE)
-_CODES = (
+# Valeur d'un paramètre de lien (« ?q=Jean+Dupont ») : là seulement, « + » est un espace.
+_PARAMETRE = re.compile(r"(?<=[?&])([\w.\[\]-]{1,40}=\+?)([^\s&#\"'<>]+)")
+_POURCENT = re.compile(r"(?:%[0-9a-f]{2})+", re.IGNORECASE)
+_CODES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
+    # « \u00e9 » d'un JSON brut : une lettre ou une espace insécable.
+    (
+        re.compile(r"\\u(00[a-f]\d|00[a-f][a-f]|01[0-7][0-9a-f]|20(?:19|2f))", re.I),
+        lambda m: chr(int(m[1], 16)),
+    ),
+    (_PARAMETRE, lambda m: m[1] + _decode_valeur(m[2])),
     (re.compile(r"(?<=\w)%40(?=[\w-]+\.[^\W\d_]{2})"), "@"),
-    (re.compile(r"(?<=[\dA-Z])%20(?=[\dA-Z])"), "\u00a0"),
+    # Lettre accentuée : deux octets, qu'aucun pourcentage ordinaire n'imite.
+    (re.compile(r"%C[3-5]%[89AB][0-9A-F]", re.IGNORECASE), lambda m: _decode_lien(m)),
+    (re.compile(r"(?<=\w)%20(?=\w)"), "\u00a0"),
     (re.compile(r"%2B(?=\d)", re.IGNORECASE), "+"),
     (re.compile("[\u00ad\u200b\u2060\ufeff]"), ""),
 )
+
+
+def _decode_valeur(valeur: str) -> str:
+    """« prenom.nom+suivi%40acme.fr » : dans une adresse, « + » reste un plus."""
+    return _POURCENT.sub(_decode_lien, valeur if re.search("@|%40", valeur) else valeur.replace("+", " "))
+
+
+def _decode_lien(m: re.Match[str]) -> str:
+    """Caractères codés d'un lien ; ceux qui le découpent, ou du balisage, restent codés."""
+    clair = unquote(m[0], errors="replace")
+    return clair if clair.isprintable() and not set(clair) & set("<>&\"'#\ufffd") else m[0]
 
 
 def _decode(m: re.Match[str]) -> str:
@@ -511,10 +594,10 @@ def _decode(m: re.Match[str]) -> str:
 def _lisible(texte: str) -> str:
     """Texte tel qu'il s'affiche, comparable aux motifs et aux noms : forme composée (« e » + accent combinant
     devient « é »), caractères codés décodés, caractères invisibles retirés."""
-    texte = unicodedata.normalize("NFC", _ENTITE.sub(_decode, texte))
+    texte = _ENTITE.sub(_decode, texte)
     for motif, remplacement in _CODES:
         texte = motif.sub(remplacement, texte)
-    return texte
+    return unicodedata.normalize("NFC", texte)
 
 
 def rang_de(jeton: str) -> tuple[str, int] | None:
@@ -530,13 +613,23 @@ class Pseudonymiseur:
         self._fichier_noms = fichier_noms
         self._verrou = threading.RLock()  # réentrant : la console masquée relit les noms
         self._jetons: dict[str, str] = {}
-        if table.is_file():
-            self._jetons = json.loads(table.read_text(encoding="utf-8"))
-        self._dates = lire_dates(table)
-        donnes = {n.strip() for n in (noms or []) if len(n.strip()) >= 2}
-        # « Dupont Jean » pour « Jean Dupont » : l'ordre des formulaires et des annuaires.
-        inverses = {" ".join([mots[-1], *mots[:-1]]): n for n in donnes if len(mots := n.split()) > 1}
-        propres = sorted(donnes | inverses.keys(), key=len, reverse=True)
+        # Plus grand rang vu ou donné par nature, pour toute la vie de l'instance : après un élagage ou un
+        # effacement de la table, un nouveau jeton ne reprend jamais un rang encore utilisé.
+        self._rangs: dict[str, int] = {}
+        self._lu: tuple[tuple[int, int] | None, ...] = (None, *self._etat_fichiers()[1:])
+        self._recharge()
+        self._relit_les_dates()
+        # Triés : deux noms qui se lisent pareil (« Rene », « René ») donnent le même jeton à chaque commande.
+        donnes = sorted({n.strip() for n in (noms or []) if len(n.strip()) >= 2})
+        # « Dupont Jean », « Le Goff Jean-Pierre » : l'ordre des formulaires et des annuaires, où que s'arrête le
+        # prénom.
+        inverses = {
+            " ".join(mots[k:] + mots[:k]): n
+            for n in donnes
+            if len(mots := n.split()) <= MOTS_INVERSES
+            for k in range(1, len(mots))
+        }
+        propres = sorted(inverses.keys() | set(donnes), key=lambda n: (-len(n), n))
         self._noms = (
             re.compile(
                 r"(?<![^\W_])(?:" + "|".join(motif_nom(n) for n in propres) + r")(?![^\W_])",
@@ -549,11 +642,8 @@ class Pseudonymiseur:
             _cle_souple(_cle_normale(ecrit.casefold())): _cle_normale(n.casefold())
             for ecrit, n in [*inverses.items(), *((n, n) for n in donnes)]
         }
-        self._lu = self._etat_fichiers()
         self._lot: ExitStack[bool | None] | None = None
-        self._table_relue = False
-        self._deja_vus: list[str] = []
-        self._rangs_lus: set[str] = set()  # natures dont le plus grand rang est connu pour ce lot
+        self._table_relue = self._ajouts = False
 
     def _etat_fichiers(self) -> tuple[tuple[int, int] | None, ...]:
         """Date et taille de la table et de la liste de noms, pour voir qu'elles ont changé sur le disque."""
@@ -587,65 +677,57 @@ class Pseudonymiseur:
         if self._lot is not None:
             yield
             return
+        self._recharge()
         with ExitStack() as pile:
-            self._lot, self._table_relue = pile, False
+            self._lot, self._table_relue, self._ajouts = pile, False, False
             try:
                 yield
             finally:
                 self._lot = None
                 if self._table_relue:
                     self._enregistre()
-                    ecrire_table(self._table.with_name(FICHIER_DATES), self._dates)
 
-    def _relit_la_table(self) -> None:
-        """Au premier ajout d'un lot : un autre processus a pu écrire la table, le disque fait foi."""
-        assert self._lot is not None
-        self._lot.enter_context(verrou_table(self._table))
-        self._deja_vus = list(self._jetons.values())
-        if self._etat_fichiers()[0] != self._lu[0]:
-            self._jetons = (
-                json.loads(self._table.read_text(encoding="utf-8")) if self._table.is_file() else {}
-            )
+    def _recharge(self) -> None:
+        """Le disque fait foi : une table écrite, élaguée ou effacée par un autre processus est relue."""
+        etat = self._etat_fichiers()[
+            0
+        ]  # avant la lecture : une écriture entre les deux se verra au tour suivant
+        if etat == self._lu[0]:
+            return
+        self._jetons = _lire_json(self._table) or {}
+        self._lu = (etat, *self._lu[1:])
+        for nature, rang in filter(None, map(rang_de, self._jetons.values())):
+            self._rangs[nature] = max(self._rangs.get(nature, 0), rang)
+
+    def _relit_les_dates(self) -> None:
         self._dates = lire_dates(self._table)
-        self._rangs_lus = set()
-        self._table_relue = True
+        for nature, rang in self._dates["rangs"].items():
+            self._rangs[nature] = max(self._rangs.get(nature, 0), int(rang))
+        self._dates["rangs"] = self._rangs
+
+    def _prend_la_table(self) -> None:
+        """À la première écriture d'un lot : verrou jusqu'à sa fin, table et dates relues."""
+        assert self._lot is not None
+        if not self._table_relue:
+            self._lot.enter_context(verrou_table(self._table))
+            self._recharge()
+            self._relit_les_dates()
+            self._table_relue = True
 
     def _jeton(self, nature: str, cle: str) -> str:
         entree = f"{nature}:{cle}"
-        if entree in self._jetons:
-            self._collecte(self._jetons[entree])
-            return self._jetons[entree]
-        with self._en_lot():
-            if not self._table_relue:
-                self._relit_la_table()
-            if entree not in self._jetons:
-                # Le plus grand rang + 1 (et non le nombre de jetons), y compris parmi les jetons déjà donnés
-                # par cette instance : après élagage, un nouveau jeton ne reprend jamais un rang encore utilisé.
-                rangs = self._dates["rangs"]
-                if nature not in self._rangs_lus:
-                    connus = [rang_de(j) for j in [*self._jetons.values(), *self._deja_vus]]
-                    rangs[nature] = max(
-                        [int(rangs.get(nature, 0)), *(k[1] for k in connus if k and k[0] == nature)]
-                    )
-                    self._rangs_lus.add(nature)
-                rangs[nature] += 1
-                self._jetons[entree] = f"[{nature}-{rangs[nature]}]"
-            self._dates["vu"][self._jetons[entree]] = datetime.now(UTC).date().isoformat()
-        return self._jetons[entree]
-
-    def _collecte(self, jeton: str) -> None:
-        """La valeur de ce jeton vient d'être vue en clair : sa conservation repart d'aujourd'hui (une écriture
-        par jeton et par jour au plus)."""
         aujourd_hui = datetime.now(UTC).date().isoformat()
-        if self._dates["vu"].get(jeton) == aujourd_hui:
-            return
-        if self._lot is not None and self._table_relue:  # verrou déjà tenu, écriture à la fin du lot
-            self._dates["vu"][jeton] = aujourd_hui
-            return
-        with verrou_table(self._table):
-            self._dates = lire_dates(self._table)
-            self._dates["vu"][jeton] = aujourd_hui
-            ecrire_table(self._table.with_name(FICHIER_DATES), self._dates)
+        with self._en_lot():
+            jeton = self._jetons.get(entree)
+            # La valeur vue en clair repart pour une durée de conservation : une écriture par jour au plus.
+            if jeton is None or self._dates["vu"].get(jeton) != aujourd_hui:
+                self._prend_la_table()
+                if (jeton := self._jetons.get(entree)) is None:
+                    self._rangs[nature] = self._rangs.get(nature, 0) + 1
+                    jeton = self._jetons[entree] = f"[{nature}-{self._rangs[nature]}]"
+                    self._ajouts = True
+                self._dates["vu"][jeton] = aujourd_hui
+            return jeton
 
     def _cle_nom(self, trouve: str) -> str:
         """« N’Diaye », « n'diaye » et « Jean Dupont » (espace insécable) : une seule clé, donc un seul jeton.
@@ -657,9 +739,18 @@ class Pseudonymiseur:
         return self._canon.get(_cle_souple(cle), cle)
 
     def _enregistre(self) -> None:
-        ecrire_table(self._table, self._jetons)
-        # Seul l'état de la table change : une liste de noms modifiée doit encore rendre l'instance périmée.
-        self._lu = (self._etat_fichiers()[0], *self._lu[1:])
+        try:
+            if self._ajouts:
+                ecrire_table(self._table, self._jetons)
+                # Seul l'état de la table change : une liste de noms modifiée doit encore rendre l'instance périmée.
+                self._lu = (self._etat_fichiers()[0], *self._lu[1:])
+            ecrire_table(self._table.with_name(FICHIER_DATES), self._dates)
+        except BaseException:
+            # Rien de ce lot n'est sûr d'être sur le disque : l'oublier, sinon la reprise rendrait un jeton
+            # jamais enregistré, qu'une autre commande donnerait à quelqu'un d'autre.
+            self._jetons, self._lu = {}, (None, *self._lu[1:])
+            self._dates["vu"] = {}
+            raise
 
     def __call__(self, texte: str | None) -> str | None:
         if not texte:
@@ -674,7 +765,7 @@ class Pseudonymiseur:
                     # Le jeton prend la place de la valeur avant de lire la suite : deux numéros côte à côte
                     # ne forment plus une seule suite de chiffres.
                     texte = texte[:debut] + jeton + texte[fin:]
-                    depart = debut + len(jeton)
+                    depart = debut  # un NIR remplacé annonce le suivant (liste, colonne d'un tableau)
             if self._noms is not None:
                 texte = self._hors_jetons(texte)
         return texte
@@ -731,8 +822,7 @@ class Pseudonymiseur:
     def contient_donnee(self, texte: str, noms: bool = True) -> bool:
         """Le texte porte-t-il une donnée que la pseudonymisation remplacerait ? N'écrit rien dans la table.
         `noms=False` : les détecteurs seulement (un identifiant figé avant l'ajout d'un nom reste légitime)."""
-        # Un jeton posé par l'outil (« [ID-0612345678] ») n'est pas une donnée : il est retiré avant la détection.
-        texte = JETON.sub("\x1f", _lisible(texte))
+        texte = _lisible(texte)
         if any(d.trouve(texte) is not None for d in DETECTEURS):
             return True
         liste = self._noms if noms else None
@@ -802,8 +892,15 @@ _verrou_instances = threading.RLock()
 _APOSTROPHES = "'\u2019\u02bc\u2018`\u00b4"
 _ESPACES = " \u00a0\u202f\u2009\t"
 _TIRETS = "-\u2010\u2011"
-_AUTRES_LIENS = "_.*"  # « jean.dupont », « rib_jean_dupont.pdf », « **Jean** **Dupont** »
-_SEPARATEUR = r"[\s\u00a0\u202f\u2009\-\u2010\u2011_.*]{1,6}"
+# Entre deux mots d'un nom : « jean.dupont », « **Jean** **Dupont** », « DUPONT, Jean », les cellules d'un tableau
+# (« Dupont;Jean », « | Dupont | Jean | », « <td>Dupont</td><td>Jean</td> ») et les étiquettes d'un formulaire
+# (« Nom : Dupont, prénom : Jean »).
+_SEPARATEUR = (
+    r"(?:[\s\u00a0\u202f\u2009\-\u2010\u2011_.*,;:|/\"«»]|</?[a-z]{1,6}>"
+    r"|(?<![^\W_])(?:pr[ée]noms?|noms?|(?:first|last)[ _]?name|name)(?![^\W_])){1,24}"
+)
+_LIEN_NOM = re.compile(_SEPARATEUR, re.IGNORECASE)
+MOTS_INVERSES = 5  # au-delà, c'est une raison sociale : son ordre ne change pas
 
 
 def motif_nom(nom: str) -> str:
@@ -862,8 +959,7 @@ def _motif_souple(nom: str) -> str | None:
 
 def _cle_souple(cle: str) -> str:
     """Clé d'un nom sans accents ni séparateur fixe : toutes ses écritures donnent le même jeton."""
-    lisse = "".join(" " if c in _TIRETS + _AUTRES_LIENS else c for c in _sans_accents(cle))
-    return re.sub(" +", " ", lisse.replace("œ", "oe"))
+    return _LIEN_NOM.sub(" ", _sans_accents(cle).replace("œ", "oe"))
 
 
 def _cle_normale(brute: str) -> str:

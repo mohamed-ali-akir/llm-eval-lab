@@ -55,8 +55,12 @@ def _chatbot(monkeypatch: pytest.MonkeyPatch, fautes: set[str]) -> None:
         cible, transport=httpx.MockTransport(serveur), retry=RetryPolicy(sleep=lambda _: None)
     )
     monkeypatch.setattr(factory, "HttpProvider", fabrique)
-    # Juge simulé : la note exacte (référence trouvée ou non) l'emporte sur la sienne.
-    monkeypatch.setitem(testing.COMPORTEMENTS, "juge_ok", lambda r: '{"raisonnement": "ok", "accuracy": 1}')
+    # Juge simulé : un aveu à la place de la capitale est faux.
+    monkeypatch.setitem(
+        testing.COMPORTEMENTS,
+        "juge_ok",
+        lambda r: json.dumps({"raisonnement": "ok", "accuracy": int("Je ne sais pas." not in r.user)}),
+    )
 
 
 @pytest.fixture

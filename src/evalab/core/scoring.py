@@ -6,6 +6,7 @@ Chaque fonction renvoie un score pour une métrique, ou None quand le contrôle 
 
 import re
 from collections.abc import Sequence
+from itertools import zip_longest
 
 from evalab.core.lecture import commence_ici, meme_nombre, mots_et_propositions, parties, verdict_certain
 from evalab.core.models import Case, Expected, Metric, Score
@@ -106,7 +107,7 @@ def _lectures(texte: str, question: str) -> list[list[float]]:
     pourcentage = any(unite(x.forme) == "%" for x in jetons(question))
     mots, _ = mots_et_propositions(texte)
     out: list[list[float]] = []
-    for x, suivant in zip(mots, [*mots[1:], None], strict=True):
+    for x, suivant in zip_longest(mots, mots[1:]):
         if x.est_nombre:
             taux = suivant is not None and suivant.forme == "%" and not pourcentage
             out.append([*x.valeurs, *(v / 100 for v in x.valeurs if taux)])
@@ -240,7 +241,13 @@ def exact_answer(case: Case, response: str) -> bool | None:
     if not _verifiable(case):
         return None
     verdict = verdict_certain(case.question_notee, case.accepted_answers(), case.numeric, response)
-    return False if verdict is None and normalize(response) in _AVEUX_NUS else verdict
+    if verdict is None and normalize(response) in _AVEUX_NUS:
+        # Face à une valeur chiffrée seulement : « Je ne sais pas » vaut « Cette information n'est pas disponible ».
+        chiffree = case.numeric is not None or all(
+            numbers(a) and len(a.split()) <= 3 for a in case.accepted_answers()
+        )
+        return False if chiffree else None
+    return verdict
 
 
 def _reperee(case: Case, response: str, rivals: Sequence[str]) -> bool | None:

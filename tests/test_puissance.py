@@ -24,7 +24,7 @@ def _cas(suite: str, n: int) -> list[Case]:
             suite=suite,
             question=f"Q {suite} {i} ?",
             expected=Expected.ANSWER,
-            reference="Paris",
+            reference="42",
             metrics=[Metric.ACCURACY],
         )
         for i in range(n)

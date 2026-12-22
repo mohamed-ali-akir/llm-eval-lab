@@ -104,7 +104,7 @@ def test_scores_exacts_selon_le_comportement_attendu() -> None:
         numeric=12.0,
         metrics=[Metric.ACCURACY, Metric.RELEVANCE],
     )
-    assert [(s.metric, s.value, s.source) for s in exact_scores(numerique, "Il reste 12 œufs.")] == [
+    assert [(s.metric, s.value, s.source) for s in exact_scores(numerique, "C'est 12 œufs.")] == [
         (Metric.ACCURACY, 1.0, "exact")
     ]
     piege = _case(expected=Expected.ABSTAIN, metrics=[Metric.ACCURACY, Metric.HALLUCINATION])

@@ -39,7 +39,7 @@ _NETTOYAGE: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] =
     (re.compile(r"(?<![\w$])\$(?=\S)([^$\n]*[^$\s])\$(?!\d)"), r"\1"),
     # Markdown, sans perdre une multiplication (« 7*15 »).
     (re.compile(r"(?<=\d) ?\* ?(?=\d)"), "×"),
-    (re.compile(r"[*`]|(?<!\w)_+|_+(?!\w)|^#+ ", re.MULTILINE), ""),
+    (re.compile(r"[*`]|(?<!\w)_++|(?<!_)_++(?!\w)|^#+ ", re.MULTILINE), ""),
     (re.compile(r"[’ʼ]"), "'"),
     (re.compile(r"n't\b", re.IGNORECASE), " not"),
     (re.compile(r"\b(it|that|what|there|here|who|where)'s\b", re.IGNORECASE), r"\1 is"),
@@ -78,11 +78,13 @@ def sans_accents(texte: str) -> str:
 
 
 def _en_chiffres(brut: str) -> tuple[float, ...]:
-    """Lectures d'un nombre écrit en chiffres."""
+    """Lectures d'un nombre écrit en chiffres ; aucune pour un code (« 01.234.567 »)."""
     signe = -1.0 if brut[0] in _MOINS else 1.0
     chiffres = re.sub(f"[{ESPACES}]", "", brut.lstrip(_MOINS))
     m = _GROUPES.fullmatch(chiffres)
     if m is None or m.group(1).startswith("0"):
+        if len(re.findall("[.,']", chiffres)) > 1 or "'" in chiffres:
+            return ()
         return (signe * float(chiffres.replace(",", ".")),)
     milliers = signe * float(m.group(1) + m.group(3).replace(m.group(2), "") + "." + (m.group(4) or "0"))
     if m.group(2) == "'" or m.group(4) or len(m.group(3)) > 3:
@@ -240,8 +242,8 @@ _UNITES = {
         "g": "g gramme grammes gram grams",
         "tonne": "t tonne tonnes ton tons",
         "l": "l litre litres liter liters",
-        "go": "go gb",
-        "mo": "mo mb",
+        "go": "go",
+        "mo": "mo",
         "°": "° degre degres degree degrees",
     }.items()
     for forme in formes.split()
@@ -303,11 +305,13 @@ def _bruts(texte: str) -> list[Jeton]:
                 Jeton("", minutes, (float(minutes),)),
             ]
         elif m.group("nombre"):
-            out.append(Jeton("", brut, _en_chiffres(brut)))
+            valeurs = _en_chiffres(brut)
+            out.append(Jeton("" if valeurs else brut, brut, valeurs))
         elif m.lastgroup == "barre":
-            parts = [int(p) for p in brut.split("/")]
-            fraction = (parts[0] / parts[1],) if len(parts) == 2 and parts[1] else ()
-            out.append(Jeton("/".join(map(str, parts)), brut, fraction))
+            parts = [p.lstrip("0") or "0" for p in brut.split("/")]
+            lisible = len(parts) == 2 and parts[1] != "0" and len(brut) < 40
+            fraction = (int(parts[0]) / int(parts[1]),) if lisible else ()
+            out.append(Jeton("/".join(parts), brut, fraction))
         else:
             out.append(Jeton(sans_accents(brut), brut))
     return out

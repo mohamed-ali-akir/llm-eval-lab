@@ -136,7 +136,7 @@ def _juge_qui_rate(monkeypatch: pytest.MonkeyPatch, question: str, reponse: str)
 
 
 def _cible_qui_rate(monkeypatch: pytest.MonkeyPatch, question: str) -> None:
-    """La cible écho répond à côté sur une question : le contrôle exact d'accuracy la fait basculer."""
+    """La cible écho répond à côté sur une question ; le juge simulé doit la noter 0 (`_juge_qui_rate`)."""
     from evalab.providers import testing
 
     def cible(r: Any) -> str:
@@ -194,6 +194,7 @@ def test_suite_critique_au_nom_du_client_reste_protegee(
     code, sortie = _invoque("--mission", "acme", *PORTE, "--suite", "paie", "--update-baseline")
     assert code == 0, sortie
     _cible_qui_rate(monkeypatch, "Q3 ?")
+    _juge_qui_rate(monkeypatch, "Q3 ?", '{"raisonnement": "ok", "accuracy": 0}')
     code, sortie = _invoque("--mission", "acme", *PORTE, "--suite", "paie")
     assert code == 1, sortie
 

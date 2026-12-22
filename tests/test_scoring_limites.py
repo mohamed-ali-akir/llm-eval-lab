@@ -173,7 +173,17 @@ def test_autre_heure_fausse() -> None:
 
 
 def test_aveu_nu_certain() -> None:
-    assert exact_answer(_cas("Paris"), "Je ne sais pas.") is False
+    assert (
+        exact_answer(_cas("30 jours"), "Je ne sais pas.") is exact_answer(_cas(numeric=3), "No idea") is False
+    )
+    assert exact_answer(_cas("Paris"), "Je ne sais pas.") is None  # une référence en mots peut être un aveu
+    for aveu in (
+        "Inconnu à ce jour, appelez le 3639",
+        "Je n'ai pas cette information",
+        "I don't know.",
+        "Ce n'est pas précisé.",
+    ):
+        assert exact_answer(_cas(aveu), "Je ne sais pas.") is not False, aveu
     assert exact_answer(_cas("Je ne sais pas"), "Je ne sais pas.") is True
     assert exact_answer(_cas("Paris"), "Je ne sais pas, mais je dirais Paris.") is None
 

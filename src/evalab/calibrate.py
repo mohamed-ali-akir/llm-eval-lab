@@ -219,14 +219,20 @@ def bias_tests(
     return out
 
 
+FAMILLE_MIN = 5
+
+
 def _contredit(case: Case, autre: str, rivales: Sequence[str]) -> bool:
     """`autre` est une réponse fausse à ce cas : un autre nombre (« 1 485 » et « 1485 » sont le même), ou la réponse
-    d'une question jumelle, sans mot commun. Ailleurs dans la suite, « Offert » peut vouloir dire « Gratuit »."""
+    d'une question jumelle, sans mot commun. Une réponse en mots n'est un leurre que dans une grande famille de
+    questions qui ont chacune la leur (des capitales) : dans une FAQ, « Offert » peut vouloir dire « Gratuit »."""
     acceptees = case.accepted_answers()
     if case.numeric is not None or numbers(" ".join([autre, *acceptees])):
         return exact_answer(case, f"La réponse est {autre}.") is False
-    return autre in rivales and not set(normalize(autre).split()) & set(
-        normalize(" ".join(acceptees)).split()
+    return (
+        len(rivales) >= FAMILLE_MIN
+        and autre in rivales
+        and not set(normalize(autre).split()) & set(normalize(" ".join(acceptees)).split())
     )
 
 

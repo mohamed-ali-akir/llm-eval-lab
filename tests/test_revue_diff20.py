@@ -2,7 +2,9 @@
 masquage (tests/test_banc_voisins.py)."""
 
 import io
+import random
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,7 @@ from evalab.audit_report import rapport_audit
 from evalab.calibrate import _contredit
 from evalab.config import JeuAbsent, load_config, resolve_dataset
 from evalab.core.models import Case, Metric
-from evalab.core.scoring import rivals_by_case
+from evalab.core.scoring import exact_scores, rivals_by_case
 
 
 @pytest.mark.parametrize(("langue", "statut"), [("fr", "motifs seuls"), ("en", "patterns only")])
@@ -43,6 +45,40 @@ def test_rapport_avec_juge_reste_mesure(tmp_path: Path) -> None:
     assert "motifs seuls</span>" not in html and "<td>mesuré</td>" in html
 
 
+VIDES = ["", " ", "\n", "...", "!!!", "---", "[1]", "**", "()", "« »", "```\n```", "🙂", "?"]
+CODES = [
+    "01.234.567",
+    "0,123,456",
+    "010.020.030",
+    "01.234.567/0001-89",
+    "9" * 5000 + "/3",
+    "x" + "_" * 20_000 + "a",
+]
+
+
+@pytest.mark.parametrize("numeric", [None, 5.0])
+def test_aucune_reponse_ne_fait_planter_la_notation(numeric: float | None) -> None:
+    """Une réponse vide arrêtait toute la campagne, sans une note du juge."""
+    cas = Case(
+        id="q-1",
+        suite="s",
+        question="Combien ?",
+        expected="answer",
+        reference="5",
+        numeric=numeric,
+        metrics=["accuracy"],
+    )
+    signes = "aé0159 .,;:!?*_#'\"[](){}<>/\\|%€$°-–=+×\n\u202f🙂"
+    r = random.Random(20)
+    hasard = ["".join(r.choices(signes, k=r.randint(1, 30))) for _ in range(3000)]
+    debut = time.perf_counter()
+    for reponse in [*VIDES, *CODES, "est " * 16_000, *hasard]:
+        assert all(s.source == "regle" for s in exact_scores(cas, reponse) if reponse in VIDES + CODES), (
+            reponse
+        )
+    assert time.perf_counter() - debut < 20
+
+
 def _cas(i: int, question: str, reference: str) -> Case:
     return Case(
         id=f"faq-{i}",
@@ -56,15 +92,20 @@ def _cas(i: int, question: str, reference: str) -> Case:
 
 def test_synonyme_n_est_pas_un_leurre() -> None:
     """« Offert », réponse d'une autre question de la FAQ, servait de réponse fausse face à « Gratuit »."""
-    cas = [
-        _cas(1, "Combien coûte la livraison ?", "Gratuit"),
-        _cas(2, "Que vaut le premier mois d'essai chez vous ?", "Offert"),
-        _cas(3, "Quelle est la capitale de la France ?", "Paris"),
-        _cas(4, "Quelle est la capitale de la Suisse ?", "Berne"),
-    ]
+    villes = {
+        "France": "Paris",
+        "Suisse": "Berne",
+        "Pologne": "Varsovie",
+        "Suède": "Stockholm",
+        "Grèce": "Athènes",
+    }
+    villes["Norvège"] = "Oslo"
+    cas = [_cas(i, f"Quelle est la capitale de la {pays} ?", v) for i, (pays, v) in enumerate(villes.items())]
+    livraison = [("France", "Gratuit"), ("Corse", "Offert")]
+    cas += [_cas(i, f"Combien coûte la livraison en {ou} ?", v) for i, (ou, v) in enumerate(livraison, 6)]
     rivales = rivals_by_case(cas)
-    assert not _contredit(cas[0], "Offert", rivales["faq-1"])
-    assert _contredit(cas[2], "Berne", rivales["faq-3"])
+    assert not _contredit(cas[6], "Offert", rivales["faq-6"])
+    assert _contredit(cas[0], "Berne", rivales["faq-0"])
 
 
 @pytest.mark.parametrize(
@@ -112,6 +153,8 @@ def test_jeu_par_defaut_dans_une_mission_refuse(tmp_path: Path, monkeypatch: pyt
     object.__setattr__(cfg, "dataset", jeu)
     with pytest.raises(JeuAbsent):
         resolve_dataset(cfg, None)
+    with pytest.raises(JeuAbsent):  # gate, demo et serve lisent le jeu sans passer par resolve_dataset
+        cfg.charger_jeu(cfg.dataset)
 
 
 def test_mutation_voit_un_module_neuf_non_suivi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

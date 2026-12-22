@@ -26,7 +26,9 @@ from evalab.pseudo import (
     FICHIER_DATES,
     FICHIER_NOMS,
     FICHIER_TABLE,
+    PROVISOIRE,
     ecrire_table,
+    effacer_provisoires,
     lire_dates,
     rang_de,
     verrou_table,
@@ -293,6 +295,7 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # porter ses jetons, et un nouveau jeton reprendrait leur rang (deux personnes, un seul jeton). Échue, elle
     # est élaguée : seules restent les valeurs dont le jeton figure encore dans une donnée de la mission.
     table = mission.dossier / FICHIER_TABLE
+    effacer_provisoires(mission.dossier)
     table_echue = table.is_file() and table.stat().st_mtime < limite.timestamp()
     # Contrat, art. 7 : un jeu part à l'échéance de sa collecte (son import), même si une campagne plus récente
     # l'utilise ; le rapport de cette campagne ne peut alors plus être regénéré.
@@ -420,8 +423,7 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path, limite: str | None
     fichiers = [
         f
         for f in fichiers_de(mission.dossier)
-        if f.name not in (FICHIER_TABLE, FICHIER_NOMS, FICHIER_DATES)
-        and not f.name.startswith(".pseudonymes-")
+        if f.name not in (FICHIER_TABLE, FICHIER_NOMS, FICHIER_DATES) and not f.name.startswith(PROVISOIRE)
     ]
     contenus = (
         [f.read_bytes() for f in fichiers]

@@ -4,8 +4,12 @@ un IBAN l'avalait. Celui-ci tire des valeurs valides au hasard (graine fixe), le
 courantes, les place côte à côte et au milieu de numéros ordinaires, puis mesure ce qui reste lisible.
 Il mesure aussi l'excès (dates, montants, références) et le temps de lecture d'un texte sans espace."""
 
+import json
+import os
 import random
 import re
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -456,6 +460,8 @@ def test_nir_sans_cle_suivi_d_un_telephone(pseudo: Pseudonymiseur) -> None:
         nir, tel = _nir(r)[:13], _mobile(r)
         sortie = pseudo.texte(" ".join(_coupe(nir, *ECRITURES_NIR)) + " " + " ".join(_coupe(tel, *PAIRES)))
         assert re.fullmatch(r"\[NIR-\d+\] \[TEL-\d+\]", sortie), (nir, tel, sortie)
+        sortie = pseudo.texte(f"{' '.join(_coupe(nir, *ECRITURES_NIR))} ({' '.join(_coupe(tel, *PAIRES))})")
+        assert re.fullmatch(r"\[NIR-\d+\] \(?\[TEL-\d+\]\)", sortie), (nir, tel, sortie)
 
 
 def test_une_personne_un_jeton(tmp_path: Path) -> None:
@@ -488,3 +494,164 @@ def test_table_ecrite_une_fois_par_texte(tmp_path: Path, monkeypatch: pytest.Mon
     assert len(ecritures) == 2  # la table et ses dates
     assert sortie.count("[TEL-") == 1000 and "[TEL-1000]" in sortie
     assert Pseudonymiseur(tmp_path / "table.json").texte("0600000999") == "[TEL-1000]"
+
+
+# --- Tour 20, 2e relecture --------------------------------------------------------------------------------
+
+LISTES_NIR = (
+    r"""NIR : {}, conjoint : {}|nir¶{}¶{}¶{}|id;nir¶12;{}¶13;{}|{"nir": ["{}", "{}"]}|NIR : {} 06 12 34 56 78
+NIR : {} 75008 Paris|NIR de l'assuré né le 12/05/1985 : {}""".replace("\n", "|")
+    .replace("¶", "\n")
+    .split("|")
+)
+
+
+@pytest.mark.parametrize("modele", LISTES_NIR)
+def test_nir_annonce_une_fois_pour_toute_la_liste(pseudo: Pseudonymiseur, modele: str) -> None:
+    r = random.Random(20)
+    for _ in range(100):
+        texte = re.sub(r"\{\}", lambda _: _nir(r)[:13], modele)
+        sortie = pseudo.texte(texte)
+        assert not re.search(r"\d{13}|06 12", sortie), (texte, sortie)
+        assert pseudo.texte(sortie) == sortie and not pseudo.contient_donnee(sortie), sortie
+
+
+def test_suite_d_un_nir_sans_cle_gardee(pseudo: Pseudonymiseur) -> None:
+    for suite in ("12/05/2024", "39 ans", "75008 Paris"):
+        assert re.fullmatch(rf"\[NIR-\d+\] {suite}", pseudo.texte(f"1 85 05 78 006 084 {suite}")), suite
+
+
+ECRITS_NOMS = {
+    "Jean-Pierre Le Goff": ["LE GOFF Jean-Pierre", "Le Goff, Jean-Pierre", "LE GOFF;Jean-Pierre"],
+    "José Da Silva": ["Da Silva José", "da silva, josé", "Jos\\u00e9 Da Silva", "Jos%C3%A9%20Da%20Silva"],
+    "Marie de La Tour": ["DE LA TOUR Marie", "marie.de.la.tour"],
+    "Jean Dupont": [
+        *("DUPONT, Jean", "Dupont;Jean", 'Dupont";"Jean', "Dupont | Jean", "Dupont</td><td>Jean"),
+        *("Dupont\nPrénom : Jean", 'Dupont", "prenom": "Jean', "Jean%20Dupont", "Dupont        | Jean"),
+    ],
+}
+
+
+def test_nom_dans_un_formulaire_ou_un_tableau(tmp_path: Path) -> None:
+    p = Pseudonymiseur(tmp_path / "t.json", list(ECRITS_NOMS))
+    for nom, ecrits in ECRITS_NOMS.items():
+        jeton = p.texte(nom)
+        assert re.fullmatch(r"\[NOM-\d\]", jeton)
+        for ecrit in ecrits:
+            assert p.texte(f"Mme « {ecrit} » a écrit") == f"Mme « {jeton} » a écrit", ecrit
+    assert p.texte("https://x.fr/?q=Jean+Dupont&p=1+2") == f"https://x.fr/?q={p.texte('Jean Dupont')}&p=1 2"
+
+
+def test_noms_qui_se_lisent_pareil_un_seul_jeton(tmp_path: Path) -> None:
+    """Le jeton dépendait de l'ordre d'un ensemble, donc de la commande."""
+    noms = ["Rene Lefevre", "René Lefèvre"]
+    cles = {
+        Pseudonymiseur(tmp_path / "t.json", liste)._cle_nom("RENE LEFEVRE") for liste in (noms, noms[::-1])
+    }
+    assert cles == {"rené lefèvre"}
+
+
+@pytest.mark.parametrize(
+    "ecrit",
+    [
+        *(
+            "+49 30/12345678",
+            "+49 (0)30/1234567",
+            "+32 2/123.45.67",
+            "+32 (0)475/12.34.56",
+            "+33  6  12  34  56  78",
+        ),
+        *("https://x.fr/?iban=FR76+3000+6000+0112+3456+7890+189", "https://x.fr/?nir=2+45+02+31+458+727"),
+        *("https://x.fr/?carte=4662+2181+0931+9870", "https://x.fr/?tel=%2B33+6+12+34+56+78"),
+        *("https://x.fr/?tel=%2B33%20%280%294%2045%2038%2096%2013", "**FR76** 3000 6000 0112 3456 7890 189"),
+    ],
+)
+def test_ecritures_de_lien_et_barres(pseudo: Pseudonymiseur, ecrit: str) -> None:
+    assert not re.search(r"\d{2}", re.sub(JETON, "", pseudo.texte(ecrit))), pseudo.texte(ecrit)
+
+
+def test_horaires_et_pourcentages_intacts(pseudo: Pseudonymiseur) -> None:
+    for texte in ("Horaires 09.00-12.00 14.00-18.00", "remise 50%20 personnes", "a%26b, C:\\users\\u00"):
+        assert pseudo.texte(texte) == texte
+
+
+# --- La table : pannes, autre processus -------------------------------------------------------------------
+
+
+def _table(p: Path) -> dict[str, str]:
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+
+
+def test_ecriture_ratee_puis_reprise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Après une écriture refusée, la reprise rendait un jeton absent du disque, donné ensuite à quelqu'un d'autre."""
+    table = tmp_path / "t.json"
+    p = Pseudonymiseur(table)
+    p.texte("zero@b.fr")
+    monkeypatch.setattr(pseudo_module, "ATTENTE_FICHIER", 0.05)
+
+    def refuse(a: str, b: Path) -> None:
+        raise PermissionError(13, "Accès refusé", str(b))
+
+    with monkeypatch.context() as m:
+        m.setattr(pseudo_module.os, "replace", refuse)
+        with pytest.raises(pseudo_module.TableVerrouillee, match="autre programme"):
+            p.texte("jean@client.fr")
+    assert not list(tmp_path.glob(".pseudonymes-*"))  # aucune valeur en clair oubliée, verrou rendu
+    jean, paul = p.texte("jean@client.fr"), Pseudonymiseur(table).texte("paul@client.fr")
+    assert jean != paul and _table(table)["EMAIL:jean@client.fr"] == jean
+    assert p.texte("zero@b.fr") == "[EMAIL-1]"
+
+
+def test_fichier_occupe_un_instant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sous Windows, une lecture par une autre commande refuse le remplacement pendant quelques millisecondes."""
+    vrai, refus = os.replace, [1, 2, 3]
+
+    def occupe(a: str, b: Path) -> None:
+        if refus:
+            refus.pop()
+            raise PermissionError(13, "occupé")
+        vrai(a, b)
+
+    monkeypatch.setattr(pseudo_module.os, "replace", occupe)
+    assert Pseudonymiseur(tmp_path / "t.json").texte("a@b.fr") == "[EMAIL-1]"
+    assert _table(tmp_path / "t.json") == {"EMAIL:a@b.fr": "[EMAIL-1]"}
+
+
+def test_table_effacee_pendant_la_vie_de_l_instance(tmp_path: Path) -> None:
+    table = tmp_path / "t.json"
+    p = Pseudonymiseur(table)
+    assert p.texte("a@b.fr 0612345678") == "[EMAIL-1] [TEL-1]"
+    for f in tmp_path.glob("*.json"):
+        f.unlink()
+    assert p.texte("a@b.fr puis c@d.fr puis a@b.fr") == "[EMAIL-2] puis [EMAIL-3] puis [EMAIL-2]"
+    assert p.texte("0698765432") == "[TEL-2]"  # [TEL-1] est peut-être encore cité par une réponse
+    assert set(_table(table).values()) == {"[EMAIL-2]", "[EMAIL-3]", "[TEL-2]"}
+
+
+def test_provisoire_oublie_efface_a_la_purge(tmp_path: Path) -> None:
+    for nom in (".pseudonymes-abc", ".pseudonymes-verrou", ".pseudonymes-neuf"):
+        (tmp_path / nom).write_text("{}", encoding="utf-8")
+    for nom in (".pseudonymes-abc", ".pseudonymes-verrou"):
+        os.utime(tmp_path / nom, (0, 0))
+    pseudo_module.effacer_provisoires(tmp_path)
+    assert sorted(f.name for f in tmp_path.iterdir()) == [".pseudonymes-neuf", ".pseudonymes-verrou"]
+
+
+CONCURRENT = """
+import sys, json
+from pathlib import Path
+from evalab.pseudo import Pseudonymiseur
+p = Pseudonymiseur(Path(sys.argv[1]))
+print(json.dumps({v: Pseudonymiseur(Path(sys.argv[1])) and p.texte(v) for v in (f"{sys.argv[2]}{i}@b.fr" for i in range(60))}))
+"""
+
+
+def test_trois_commandes_sur_la_meme_table(tmp_path: Path) -> None:
+    table = tmp_path / "t.json"
+    lances = [
+        subprocess.Popen([sys.executable, "-c", CONCURRENT, str(table), x], stdout=subprocess.PIPE, text=True)
+        for x in "xyz"
+    ]
+    rendus = {f"EMAIL:{v}": j for q in lances for v, j in json.loads(q.communicate(timeout=60)[0]).items()}
+    assert len(rendus) == len(set(rendus.values())) == 180
+    assert _table(table) == rendus

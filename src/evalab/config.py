@@ -63,6 +63,7 @@ class Config:
 
     def charger_jeu(self, dossier: Path) -> "list[Case]":
         """Cas d'un jeu ; en mission, pseudonymisés comme les réponses (jeu du projet passé par -d compris)."""
+        self.exiger_hors_autre_mission(dossier)
         cases = dataset_store.load(dossier)
         pseudo = self.pseudonymiseur()
         if pseudo is None:
