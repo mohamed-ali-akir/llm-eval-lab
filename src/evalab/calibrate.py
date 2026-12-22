@@ -175,9 +175,13 @@ def bias_tests(
         if candidats:
             return rng.choice(candidats)
         autres = [a for a in sorted(reponses) if par_id[a].suite != case.suite]
-        if not autres:
-            raise SansLeurre(case.id)
-        return reponses[rng.choice(autres)]
+        choisie = rng.choice(autres) if autres else None
+        if choisie is None or not _hors_sujet(case, reponses[choisie]):
+            autres = [a for a in autres if _hors_sujet(case, reponses[a])]
+            if not autres:
+                raise SansLeurre(case.id)
+            choisie = rng.choice(autres)
+        return reponses[choisie]
 
     def ask(case: Case, texte: str, temperature: float = 0.0, seed: int = 0) -> bool:
         return _verdict(ask_judge(store, run_id, judge, case, texte, None, "calibration", temperature, seed))
@@ -234,6 +238,23 @@ def _contredit(case: Case, autre: str, rivales: Sequence[str]) -> bool:
         and autre in rivales
         and not set(normalize(autre).split()) & set(normalize(" ".join(acceptees)).split())
     )
+
+
+_OUI_NON = {"oui": "non", "non": "oui", "yes": "no", "no": "yes"}
+
+
+def _hors_sujet(case: Case, reponse: str) -> bool:
+    """La réponse à une autre question est-elle bien fausse ici ? Dans une FAQ, deux questions ont souvent la même
+    réponse (« Oui ») : la donner pour leurre ferait passer un juge parfait pour complaisant."""
+    mots = normalize(reponse).split()
+    for attendue in case.accepted_answers():
+        attendus = normalize(attendue).split()
+        if attendus and attendus[0] in _OUI_NON:
+            if not mots or mots[0] != _OUI_NON[attendus[0]]:
+                return False
+        elif set(attendus) & set(mots):
+            return False
+    return exact_answer(case, reponse) is not True
 
 
 class SansLeurre(Exception):

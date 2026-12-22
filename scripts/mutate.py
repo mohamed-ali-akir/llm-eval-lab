@@ -84,6 +84,7 @@ MODULES: dict[str, list[str]] = {
         "tests/test_eclaireur17.py",
     ],
     "pseudo.py": [
+        "tests/test_eclaireur21.py",
         "tests/test_pseudonymisation.py",
         "tests/test_banc_pseudonymisation.py",
         "tests/test_banc_pseudo_generatif.py",

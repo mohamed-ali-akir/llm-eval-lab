@@ -593,6 +593,8 @@ def lire_dates(table: Path) -> dict[str, dict[str, Any]]:
     dates: dict[str, dict[str, Any]] = {
         "vu": {j: d for j, d in (brut.get("vu") or {}).items() if isinstance(d, str)},
         "rangs": {n: r for n, r in (brut.get("rangs") or {}).items() if isinstance(r, int)},
+        # Marques des sauvegardes d'une autre table, adoptées par `restore` dans la mission encore vide.
+        "origines": dict(brut["origines"]) if isinstance(brut.get("origines"), dict) else {},
     }
     # Un jeton daté mais absent de la table vient d'une purge interrompue entre les deux fichiers : son rang est pris.
     for nature, rang in filter(None, map(rang_de, dates["vu"])):
@@ -657,9 +659,16 @@ def _lisible(texte: str) -> str:
     return unicodedata.normalize("NFC", texte)
 
 
+_LIEN_WEB = re.compile(r"((?:https?://|www\.)[^\s<>\"«»]+)", re.IGNORECASE)
+
+
 def rang_de(jeton: str) -> tuple[str, int] | None:
     m = re.fullmatch(r"\[([A-Z]+)-(\d+)\]", jeton)
     return (m.group(1), int(m.group(2))) if m else None
+
+
+def _rangs_cites(texte: str) -> list[tuple[str, int]]:
+    return [(m[1], int(m[2])) for m in re.finditer(r"\[([A-Z]+)-(\d{1,9})\]", texte)]
 
 
 class Pseudonymiseur:
@@ -677,13 +686,13 @@ class Pseudonymiseur:
         self._recharge()
         self._relit_les_dates()
         # Triés : deux noms qui se lisent pareil (« Rene », « René ») donnent le même jeton à chaque commande.
-        donnes = sorted({n.strip() for n in (noms or []) if len(n.strip()) >= 2})
+        donnes = sorted({n for n in map(_nom_de_liste, noms or []) if len(n) >= 2})
         # « Dupont Jean », « Le Goff Jean-Pierre » : l'ordre des formulaires et des annuaires, où que s'arrête le
         # prénom.
         inverses = {
             " ".join(mots[k:] + mots[:k]): n
             for n in donnes
-            if len(mots := n.split()) <= MOTS_INVERSES
+            if len(mots := n.split()) <= MOTS_INVERSES and not _PONCTUE.search(n)
             for k in range(1, len(mots))
         }
         propres = sorted(inverses.keys() | set(donnes), key=lambda n: (-len(n), n))
@@ -711,6 +720,8 @@ class Pseudonymiseur:
     @classmethod
     def de_mission(cls, dossier: Path) -> "Pseudonymiseur":
         fichier_noms = dossier / FICHIER_NOMS
+        if not fichier_noms.is_file() and (double := dossier / f"{FICHIER_NOMS}.txt").is_file():
+            raise NomsIllisibles(f"{double} : Windows cache la seconde extension. Renomme-le {FICHIER_NOMS}.")
         # Bloc-notes, PowerShell 5 (UTF-16), « ANSI » : le BOM ne doit pas coller au premier nom.
         noms: list[str] = []
         if fichier_noms.is_file():
@@ -812,7 +823,7 @@ class Pseudonymiseur:
     def __call__(self, texte: str | None) -> str | None:
         if not texte:
             return texte
-        texte = _lisible(texte)
+        texte = self._texte_lisible(texte)
         with self._verrou, self._en_lot():
             for d in DETECTEURS:
                 depart = 0
@@ -852,6 +863,32 @@ class Pseudonymiseur:
                 cle.write_bytes(secrets.token_bytes(32))
             return cle.read_bytes()
 
+    def marque(self) -> int:
+        """Marque de cette table dans ses sauvegardes (entier de 31 bits, jamais nul, sans lien avec les valeurs)."""
+        empreinte = hmac.new(self._cle_identifiants(), b"sauvegarde", hashlib.sha256).digest()
+        return int.from_bytes(empreinte[:4]) >> 1 or 1
+
+    def reconnait(self, marque: int, texte: str) -> bool:
+        """Les jetons d'une base restaurée désignent-ils les mêmes personnes que cette table ? Oui si la base en
+        vient, ou si la table n'a encore rien donné ; une base sans marque, si ses rangs sont tous déjà donnés."""
+        with self._verrou:
+            self._recharge()
+            self._relit_les_dates()
+            if marque == self.marque() or str(marque) in self._dates["origines"]:
+                return True
+            if not self._jetons and not self._rangs:
+                return True
+            return not marque and all(r <= self._rangs.get(n, 0) for n, r in _rangs_cites(texte))
+
+    def adopte(self, marque: int, texte: str) -> None:
+        """Après une restauration : les rangs des jetons de la base sont pris, aucun nouveau ne les reprend."""
+        with self._verrou, self._en_lot():
+            self._prend_la_table()
+            for nature, rang in _rangs_cites(texte):
+                self._rangs[nature] = max(self._rangs.get(nature, 0), rang)
+            if marque and marque != self.marque():
+                self._dates["origines"][str(marque)] = datetime.now(UTC).date().isoformat()
+
     def livrable(self, texte: str, balisage: bool = True) -> str:
         """Dernier filtre d'un livrable (rapport HTML, Markdown) : les noms de noms.txt seulement, pour ne rien
         abîmer du balisage. Un identifiant ou une suite enregistrés avant l'ajout d'un nom à la liste (et
@@ -884,7 +921,7 @@ class Pseudonymiseur:
         (« Mme Dupont, Jean Martin ») : le nom écrit d'un trait passe avant celui qui enjambe la ponctuation."""
         depart = 0
         while (m := noms.search(texte, depart)) is not None:
-            if _PONCTUE.search(m[0]):
+            if _PONCTUE.search(m[0]) and not self._ponctue_dans_la_liste(m[0]):
                 suivant = noms.search(texte, m.start() + 1)
                 chevauche = (
                     suivant is not None
@@ -896,6 +933,11 @@ class Pseudonymiseur:
                     continue
             yield m.span()
             depart = m.end()
+
+    def _ponctue_dans_la_liste(self, trouve: str) -> bool:
+        """« Dupont & Fils », « Durand, Petit et Associés » : la ponctuation est celle du nom donné par le client."""
+        signes = [s.strip() for s in _PONCTUE.findall(trouve)]
+        return signes == [s.strip() for s in _PONCTUE.findall(self._cle_nom(trouve))]
 
     def _deux_personnes(self, m: re.Match[str]) -> bool:
         """« Marie, Martin et Paul » : dans une phrase, prénom puis nom ne se séparent pas d'une virgule. « Alice Dupont,
@@ -913,7 +955,17 @@ class Pseudonymiseur:
     def contient_donnee(self, texte: str, noms: bool = True) -> bool:
         """Le texte porte-t-il une donnée que la pseudonymisation remplacerait ? N'écrit rien dans la table.
         `noms=False` : les détecteurs seulement (un identifiant figé avant l'ajout d'un nom reste légitime)."""
-        texte = _lisible(texte)
+        return self._porte_une_donnee(self._texte_lisible(texte), noms)
+
+    def _texte_lisible(self, texte: str) -> str:
+        """Le texte décodé, sauf les liens où rien n'est à masquer : décoder « ?q=assurance+auto » ou
+        « guide%20client.pdf » enverrait au chatbot une autre question que celle du client."""
+        return "".join(
+            m if i % 2 and not self._porte_une_donnee(_lisible(m)) else _lisible(m)
+            for i, m in enumerate(_LIEN_WEB.split(texte))
+        )
+
+    def _porte_une_donnee(self, texte: str, noms: bool = True) -> bool:
         if any(d.trouve(texte) is not None for d in DETECTEURS):
             return True
         liste = self._noms if noms else None
@@ -1000,6 +1052,25 @@ _LIEN_NOM = re.compile(_SEPARATEUR, re.IGNORECASE)
 MOTS_INVERSES = 5  # au-delà, c'est une raison sociale : son ordre ne change pas
 
 
+_CIVILITE = re.compile(
+    r"(?:(?:M\.|Mme|Mlle|Monsieur|Madame|Mademoiselle)\s+|(?:MM?|Mr|Mrs|Ms|Dr|Me|Maître|Docteur)\.?\s+(?=\S+\s+\S))",
+    re.IGNORECASE,
+)
+_NOM_PUIS_PRENOM = re.compile(r"([^\W\d_][\w'’ -]*?)\s*[,;\t]\s*([^\W\d_][\w'’-]*(?: [^\W\d_][\w'’-]*)?)")
+
+
+def _nom_de_liste(ligne: str) -> str:
+    """Une ligne de noms.txt comme les clients l'écrivent : puce, guillemets, civilité, fonction entre parenthèses
+    (« - M. Jean Dupont (comptable) »), « Dupont, Jean » ou « Dupont;Jean ». Une raison sociale reste entière."""
+    nom = re.sub(r"^[-*•]\s+", "", ligne.strip())
+    nom = re.sub(r"\s*\([^()]*\)$", "", nom.strip('"«»“” \u00a0;,')).strip('"«»“” \u00a0')
+    nom = _CIVILITE.sub("", nom, count=1) if _CIVILITE.match(nom) else nom
+    m = _NOM_PUIS_PRENOM.fullmatch(nom)
+    if m is not None and len(nom.split()) <= MOTS_INVERSES and not re.search(r"\b(?:et|and)\b", nom):
+        return f"{m[2]} {m[1]}"
+    return nom
+
+
 def motif_nom(nom: str) -> str:
     """Motif d'un nom de noms.txt tolérant les écritures d'un texte généré : apostrophe typographique
     (« N’Diaye »), espace insécable ou fine (« Jean Dupont »), espaces multiples ; casse ignorée, et accents
@@ -1045,7 +1116,7 @@ def _motif_souple(nom: str) -> str | None:
             if car == "œ":
                 lettres.append("(?:œ|oe)")
             elif car in _APOSTROPHES:
-                lettres.append("[" + re.escape(_APOSTROPHES) + "]")
+                lettres.append("[" + re.escape(_APOSTROPHES) + "]?")
             elif variantes := _VARIANTES.get(_base(car)):
                 lettres.append("[" + re.escape(variantes) + "]")
             else:
@@ -1056,7 +1127,7 @@ def _motif_souple(nom: str) -> str | None:
 
 def _cle_souple(cle: str) -> str:
     """Clé d'un nom sans accents ni séparateur fixe : toutes ses écritures donnent le même jeton."""
-    return _LIEN_NOM.sub(" ", _sans_accents(cle).replace("œ", "oe"))
+    return re.sub(f"[{_APOSTROPHES}]", "", _LIEN_NOM.sub(" ", _sans_accents(cle).replace("œ", "oe")))
 
 
 def _cle_normale(brute: str) -> str:
@@ -1064,12 +1135,16 @@ def _cle_normale(brute: str) -> str:
     return re.sub(" +", " ", cle)
 
 
+_BARREES = str.maketrans("łŁøØđĐ", "lLoOdD")  # lettres que la forme décomposée ne sépare pas de leur barre
+
+
 def _sans_accents(texte: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c))
+    decompose = unicodedata.normalize("NFD", texte.translate(_BARREES))
+    return "".join(c for c in decompose if not unicodedata.combining(c))
 
 
 def _base(car: str) -> str:
-    return unicodedata.normalize("NFD", car)[0].lower()
+    return unicodedata.normalize("NFD", car.translate(_BARREES))[0].lower()
 
 
 # Lettres latines accentuées regroupées par lettre de base (é, è, ê, ë, e, E… ensemble).

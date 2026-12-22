@@ -99,7 +99,6 @@ Détail complet, par suite et par métrique : [docs/resultats.md](docs/resultats
 | CLI | Typer 0.29 |
 | API | FastAPI 0.166, Pydantic 2.14 |
 | Stockage | SQLite (journal WAL), migrations par `PRAGMA user_version` |
-| Images | Pillow 13 |
 | Tableau de bord | React 19, TypeScript 7, Vite 8, Vitest 5 |
 | Qualité | ruff, mypy strict, import-linter, pytest |
 
@@ -320,8 +319,8 @@ humaines (envoyés au juge en few-shot) et le libellé de campagne passent par l
 (le filtre `-s` tapé en clair retrouve la suite pseudonymisée) ; le rapport masque
 avant de tronquer. La table de correspondance `pseudonymes.json` est le seul fichier qui
 garde les valeurs ; elle et `noms.txt` suivent la durée de conservation de la mission (effacés à échéance), et
-`mission purge` les efface. `dataset build` et `demo` sont refusés en mission. Limite : la détection est par motifs ; un nom absent de
-`noms.txt`, un prénom et un nom séparés par d'autres mots, un numéro étranger sans son indicatif, un RIB sans « FR76 », un numéro dont les chiffres sont séparés par des tabulations, des barres de tableau ou
+`mission purge` les efface. Une valeur ou un rapport ouvert dans un autre programme à l'échéance arrête la commande (code 2) : la relance finit l'effacement. `restore` refuse une sauvegarde qui vient d'une autre table de correspondance, sauf dans une mission neuve. `dataset build` et `demo` sont refusés en mission. Limite : la détection est par motifs ; un nom absent de
+`noms.txt`, un nom de famille seul (« M. Dupont ») quand la liste ne donne que « Jean Dupont », un prénom et un nom séparés par d'autres mots, un numéro étranger sans son indicatif, un RIB sans « FR76 », un numéro dont les chiffres sont séparés par des tabulations, des barres de tableau ou
 (sauf IBAN) un retour à la ligne, ou une donnée d'un autre type (adresse postale, numéro de client) passe en clair. Mode de
 preuve : simulé (`tests/test_pseudonymisation.py`, corpus canari de bout en bout, fournisseur `mock` ;
 `tests/test_banc_voisins.py`, plus de 10 000 valeurs tirées au hasard et placées côte à côte).
@@ -373,7 +372,7 @@ client) a un paragraphe avec son mode de preuve.
 ## Architecture
 
 ```
-datasets/v1/        cas.jsonl + images, générés par graine (evalab dataset build)
+datasets/v1/        cas.jsonl généré par graine (evalab dataset build) + 100 images figées
 src/evalab/core/    domaine pur : notation, juge, statistiques, étalonnage, régression (aucune E/S)
 src/evalab/providers/  Ollama, Gemini, Claude, faux modèle, cache d'enregistrement et de rejeu
 src/evalab/store/   SQLite : campagnes, réponses, notes, traces, relectures, étalonnages

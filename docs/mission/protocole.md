@@ -28,7 +28,8 @@ Vérifier : le dossier `acme/` existe et contient `mission.toml`. L'outil refuse
 dépôt git. Tout ce que la mission écrit (base, cassettes, jeux, rapports, sauvegardes) reste dans ce
 dossier ; les données plus vieilles que la durée de conservation sont effacées à chaque commande.
 
-Noms propres à masquer : un par ligne dans `acme/noms.txt`.
+Noms propres à masquer : un par ligne dans `acme/noms.txt`. « Jean Dupont » ne couvre pas « M. Dupont » : si le
+chatbot s'adresse aux gens par leur nom de famille, ajouter aussi « Dupont » seul (il sera masqué partout).
 
 ## 2. Brancher le chatbot
 

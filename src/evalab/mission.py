@@ -9,10 +9,11 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import sqlite3
 import stat
+import time
 import tomllib
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -202,13 +203,23 @@ def purger_mission(nom: str, parent: Path | None = None) -> Path:
             f"effacement interrompu : {Path(e.filename or '').name} est verrouillé (tableau de bord « evalab "
             f"serve » ouvert ?). Ferme-le puis relance « evalab mission purge {nom} --yes »."
         ) from e
-    marqueur.unlink()
     for lien in _liens_de(mission.dossier):  # le lien part, pas ce qu'il désigne
         try:
             lien.unlink()
         except OSError:
             os.rmdir(lien)  # jonction ou lien de dossier sous Windows
-    shutil.rmtree(mission.dossier)
+    vides = sorted((d for d in mission.dossier.rglob("*") if d.is_dir()), key=lambda d: -len(d.parts))
+    try:
+        for d in vides:
+            d.rmdir()
+        marqueur.unlink()  # en dernier : sans lui, la mission ne se relit plus et la relance ne finit rien
+        mission.dossier.rmdir()
+    except OSError as e:
+        marqueur.write_text("evalab-mission\n", encoding="utf-8")
+        raise MissionError(
+            f"les données de {nom} sont effacées, mais un dossier vide est ouvert ailleurs (terminal, "
+            f"explorateur) : ferme-le puis relance « evalab mission purge {nom} --yes »"
+        ) from e
     return mission.dossier
 
 
@@ -257,12 +268,33 @@ def noms_echus(mission: Mission) -> str | None:
     return None
 
 
+@contextlib.contextmanager
+def _sans_arreter(fichier: Path, ouverts: set[str]) -> Iterator[None]:
+    """Un fichier ouvert dans un autre programme n'arrête pas la purge : le reste part, lui est retenu."""
+    try:
+        yield
+    except (PermissionError, sqlite3.OperationalError):
+        ouverts.add(fichier.name)
+
+
+def _rapports_citant(mission: Mission, run_ids: Iterable[str]) -> dict[Path, set[str]]:
+    """Rapports de la mission qui citent une de ces campagnes, et lesquelles."""
+    ids = list(run_ids)
+    cites: dict[Path, set[str]] = {}
+    for rapport in fichiers_de(mission.rapports) if ids and mission.rapports.is_dir() else []:
+        texte = rapport.read_text(encoding="utf-8", errors="replace")
+        if trouves := {rid for rid in ids if rid in texte}:
+            cites[rapport] = trouves
+    return cites
+
+
 def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
-    """Efface campagnes, relectures et fichiers plus anciens que la durée de conservation."""
+    """Efface campagnes, relectures et fichiers plus anciens que la durée de conservation. Un fichier ouvert
+    dans un autre programme n'arrête pas le reste ; la purge finit alors en erreur, et la relance le reprend."""
     limite = maintenant - timedelta(days=mission.conservation_jours)
     _rendre_inscriptibles(mission.dossier)
-    campagnes = relectures = 0
-    purgees: list[str] = []
+    campagnes = relectures = fichiers = 0
+    ouverts: set[str] = set()
     base_illisible: sqlite3.DatabaseError | None = None
     if mission.db.exists():
         try:
@@ -272,7 +304,17 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
                     str(r["id"])
                     for r in store.query("SELECT id FROM runs WHERE created_at < ?", (limite.isoformat(),))
                 ]
-                campagnes = store.purge_before(limite.isoformat())
+                # Un rapport récent d'une campagne échue porte ses réponses (et retient ses jetons dans la
+                # table) : il part avant elle. Ouvert ailleurs, il la retient en base : elle seule dit à la
+                # relance quel rapport effacer.
+                retenues: set[str] = set()
+                for rapport, cites in _rapports_citant(mission, purgees).items():
+                    with _sans_arreter(rapport, ouverts):
+                        rapport.unlink()
+                        fichiers += 1
+                        continue
+                    retenues |= cites
+                campagnes = sum(store.purge_run(rid) for rid in purgees if rid not in retenues)
                 relectures = store.purge_reviews(limite.isoformat())
                 if campagnes or relectures:
                     store.vacuum()
@@ -280,7 +322,6 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
                 store.close()
         except sqlite3.DatabaseError as e:
             base_illisible = e  # le reste de la purge (fichiers, noms, table) ne dépend pas d'elle
-    fichiers = 0
     # Noms du client : données personnelles en clair, même durée de conservation. Effacée, la liste laisse
     # une marque : la mission refuse ensuite de tourner sans elle (les noms partiraient en clair).
     noms = mission.dossier / FICHIER_NOMS
@@ -290,9 +331,10 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
         os.utime(noms)
         marque.unlink()
     if noms.is_file() and noms.stat().st_mtime < limite.timestamp():
-        noms.unlink()
-        marque.write_text(maintenant.date().isoformat() + "\n", encoding="utf-8")
-        fichiers += 1
+        with _sans_arreter(noms, ouverts):
+            noms.unlink()
+            marque.write_text(maintenant.date().isoformat() + "\n", encoding="utf-8")
+            fichiers += 1
     # La table de correspondance n'est pas effacée en bloc à sa date : une campagne conservée peut encore
     # porter ses jetons, et un nouveau jeton reprendrait leur rang (deux personnes, un seul jeton). Échue, elle
     # est élaguée : seules restent les valeurs dont le jeton figure encore dans une donnée de la mission.
@@ -303,29 +345,23 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
     # l'utilise ; le rapport de cette campagne ne peut alors plus être regénéré.
     for sous in mission.sous_dossiers:
         for f in fichiers_de(sous) if sous.is_dir() else []:
-            if f.is_file() and f.stat().st_mtime < limite.timestamp():
-                f.unlink()
-                fichiers += 1
-            elif f.is_file() and sous == mission.cassettes and f.suffix == ".jsonl":
-                # Une campagne récente rafraîchit la date du fichier : les entrées échues s'effacent une à une.
-                fichiers += elaguer_cassette(f, limite)
-            elif f.is_file() and sous == mission.exports and f.suffix == ".jsonl":
-                # Relectures exportées : chacune a sa date ; une relecture échue ne doit pas pouvoir revenir.
-                fichiers += _elaguer_export(f, limite.isoformat())
-    # Un rapport récent d'une campagne échue porte ses réponses (et retient ses jetons dans la table) : il part
-    # avec la campagne, quelle que soit sa date.
-    for rapport in sorted(mission.dossier.joinpath("rapports").glob("*")) if purgees else []:
-        if rapport.is_file() and any(
-            rid in rapport.read_text(encoding="utf-8", errors="replace") for rid in purgees
-        ):
-            rapport.unlink()
-            fichiers += 1
+            with _sans_arreter(f, ouverts):
+                if f.is_file() and f.stat().st_mtime < limite.timestamp():
+                    f.unlink()
+                    fichiers += 1
+                elif f.is_file() and sous == mission.cassettes and f.suffix == ".jsonl":
+                    # Une campagne récente rafraîchit la date du fichier : les entrées échues s'effacent une à une.
+                    fichiers += elaguer_cassette(f, limite)
+                elif f.is_file() and sous == mission.exports and f.suffix == ".jsonl":
+                    # Relectures exportées : chacune a sa date ; une relecture échue ne doit pas pouvoir revenir.
+                    fichiers += _elaguer_export(f, limite.isoformat())
     # Une sauvegarde récente peut contenir des campagnes échues : elles y sont effacées aussi.
     for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
-        if sauvegarde.is_file():
-            campagnes_s, relectures_s = _purge_base(sauvegarde, limite.isoformat())
-            campagnes += campagnes_s
-            relectures += relectures_s
+        with _sans_arreter(sauvegarde, ouverts):
+            if sauvegarde.is_file():
+                campagnes_s, relectures_s = _purge_base(sauvegarde, limite.isoformat())
+                campagnes += campagnes_s
+                relectures += relectures_s
     # Sonde 3 : la table de correspondance est réécrite à chaque nouveau jeton, sa date ne dit donc rien
     # de l'âge des valeurs. Après une purge, seules restent les valeurs dont le jeton figure encore dans
     # une donnée de la mission.
@@ -337,6 +373,11 @@ def purger_echues(mission: Mission, maintenant: datetime) -> BilanPurge:
         fichiers += _elaguer_table(
             mission, limite.date().isoformat()
         )  # base illisible : on ne sait pas quels jetons elle cite encore
+    if ouverts:
+        raise MissionError(
+            f"échéance incomplète, fichier ouvert dans un autre programme : {', '.join(sorted(ouverts))}. "
+            "Ferme-le, puis relance la commande : l'effacement reprendra"
+        )
     return BilanPurge(campagnes, relectures, fichiers, base_illisible=base_illisible)
 
 
@@ -347,11 +388,14 @@ def effacer_traces(
     avant: str | None = None,
     reponses: set[str] | None = None,
     gardees: set[str] | None = None,
-) -> tuple[int, int]:
-    """Après l'effacement de campagnes (purge --run, --before) ou de relectures (--reviews) : ces campagnes
-    dans les sauvegardes, leurs rapports, les relectures exportées, puis les valeurs de la table que plus
-    aucune donnée de la mission ne cite. Rend (rapports effacés, 1 si la table a changé)."""
+) -> int:
+    """Avant l'effacement en base de campagnes (purge --run, --before) ou de relectures (--reviews) : leurs
+    rapports, ces campagnes dans les sauvegardes, les relectures exportées et les cassettes. La base passe
+    après : elle seule dit à une relance ce qu'il restait à effacer. Rend le nombre de rapports effacés."""
     mission = Mission(dossier.name, dossier, CONSERVATION_DEFAUT, LANGUE_DEFAUT)
+    rapports = _rapports_citant(mission, run_ids)
+    for rapport in rapports:
+        rapport.unlink()
     for sauvegarde in sorted(mission.sauvegardes.glob("*")) if mission.sauvegardes.is_dir() else []:
         if sauvegarde.is_file():
             copie = Store(sauvegarde)
@@ -376,14 +420,12 @@ def effacer_traces(
         sorted(mission.cassettes.glob("*.jsonl")) if reponses and mission.cassettes.is_dir() else []
     ):
         oublier_reponses(cassette, reponses or set(), gardees)
-    rapports = 0
-    for rapport in sorted(mission.rapports.glob("*")) if run_ids and mission.rapports.is_dir() else []:
-        if rapport.is_file() and any(
-            rid in rapport.read_text(encoding="utf-8", errors="replace") for rid in run_ids
-        ):
-            rapport.unlink()
-            rapports += 1
-    return rapports, _elaguer_table(mission)
+    return len(rapports)
+
+
+def elaguer_table(dossier: Path) -> int:
+    """Après une purge : les valeurs de la table que plus aucune donnée de la mission ne cite."""
+    return _elaguer_table(Mission(dossier.name, dossier, CONSERVATION_DEFAUT, LANGUE_DEFAUT))
 
 
 def _elaguer_export(chemin: Path, limite: str) -> int:
@@ -422,16 +464,7 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path, limite: str | None
         _ecrire_table_et_dates(table, jetons, dates)
         if not jetons:
             return 1
-    fichiers = [
-        f
-        for f in fichiers_de(mission.dossier)
-        if f.name not in (FICHIER_TABLE, FICHIER_NOMS, FICHIER_DATES) and not f.name.startswith(PROVISOIRE)
-    ]
-    contenus = (
-        [f.read_bytes() for f in fichiers]
-        + [texte_sqlite(f) for f in fichiers]
-        + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in fichiers_de(mission.dossier)]
-    )
+    contenus = _contenus(mission)
     gardes = {
         valeur: jeton
         for valeur, jeton in jetons.items()
@@ -442,6 +475,30 @@ def _elaguer_table_verrouillee(mission: Mission, table: Path, limite: str | None
     _retenir_rangs(dates, set(jetons.values()) - set(gardes.values()))
     _ecrire_table_et_dates(table, gardes, dates)
     return 1
+
+
+def _contenus(mission: Mission) -> list[bytes]:
+    """Tout ce que la mission porte hors de la table : octets, cellules des bases, noms des fichiers. Une base qui
+    se ferme pendant la lecture emporte ses fichiers -wal et -shm, dont les pages rejoignent la base : tout est
+    alors relu, sinon un jeton encore cité passerait pour inutile."""
+    for _ in range(50):
+        fichiers = [
+            f
+            for f in fichiers_de(mission.dossier)
+            if f.name not in (FICHIER_TABLE, FICHIER_NOMS, FICHIER_DATES)
+            and not f.name.startswith(PROVISOIRE)
+        ]
+        try:
+            return (
+                [f.read_bytes() for f in fichiers]
+                + [texte_sqlite(f) for f in fichiers]
+                + [str(f.relative_to(mission.dossier)).encode("utf-8") for f in fichiers_de(mission.dossier)]
+            )
+        except FileNotFoundError:
+            time.sleep(0.02)
+    raise MissionError(
+        "la mission change pendant l'effacement : ferme les autres commandes evalab, puis relance"
+    )
 
 
 def _retenir_rangs(dates: dict[str, dict[str, Any]], retires: set[str]) -> None:

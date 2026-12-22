@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from evalab.core import jsonl
+from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.models import Case
 from evalab.dataset.images import all_image_cases
 from evalab.dataset.textcases import all_text_cases
@@ -13,21 +14,29 @@ from evalab.dataset.textcases import all_text_cases
 GRAINE = 20261209
 
 
-def build(dossier: Path, seed: int = GRAINE) -> list[Case]:
-    """Génère le jeu de données. Même graine, même contenu, octet pour octet."""
-    (dossier / "images").mkdir(parents=True, exist_ok=True)
-    cases = all_text_cases(seed)
-    for case, img in all_image_cases(seed):
+class ImagesAbsentes(FauteUtilisateur):
+    """`dataset build` hors du jeu versionné : ses images ne se redessinent pas."""
+
+
+def build(dossier: Path) -> list[Case]:
+    """Régénère questions et manifeste du jeu. Même contenu à chaque fois, octet pour octet ; les images, figées,
+    doivent déjà être dans le dossier."""
+    cases = all_text_cases(GRAINE)
+    for case in all_image_cases(GRAINE):
         case.image = f"images/{case.id}.png"
-        img.save(dossier / case.image, optimize=False)
         cases.append(case)
+    if manquantes := sum(1 for c in cases if c.image and not (dossier / c.image).is_file()):
+        raise ImagesAbsentes(
+            f"{manquantes} image(s) absente(s) de {dossier / 'images'} : copie celles de datasets/v1 (elles sont "
+            "figées, `dataset build` ne régénère que les questions)"
+        )
     ids = [c.id for c in cases]
     doublons = [i for i, n in Counter(ids).items() if n > 1]
     if doublons:
         raise ValueError(f"identifiants en double : {doublons}")
     lignes = [c.model_dump_json(exclude_defaults=True) for c in cases]
     (dossier / "cases.jsonl").write_text("\n".join(lignes) + "\n", encoding="utf-8", newline="\n")
-    manifeste = {"seed": seed, "count": len(cases), "hash": dataset_hash(dossier)}
+    manifeste = {"seed": GRAINE, "count": len(cases), "hash": dataset_hash(dossier)}
     (dossier / "manifest.json").write_text(
         json.dumps(manifeste, indent=2) + "\n", encoding="utf-8", newline="\n"
     )

@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from evalab.core.texte import sans_demi_caractere
+
 
 class ProviderError(Exception):
     """Échec d'un appel (réseau, quota, réponse invalide). L'exécuteur le transforme en résultat « erreur »."""
@@ -88,6 +90,9 @@ class ChatResponse:
     meta: dict[str, str] = field(default_factory=dict)
     truncated: bool = False  # réponse coupée par la limite de jetons (max_tokens)
     attempts: int = 1  # tentatives faites, réessais compris (1 pour une réponse rejouée)
+
+    def __post_init__(self) -> None:
+        self.text = sans_demi_caractere(self.text)
 
 
 class ChatProvider(Protocol):
