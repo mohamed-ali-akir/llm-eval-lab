@@ -98,8 +98,13 @@ def test_aveu_d_ignorance(texte: str) -> None:
 
 
 def test_scores_exacts_selon_le_comportement_attendu() -> None:
-    numerique = _case(reference="12", numeric=12.0, metrics=[Metric.ACCURACY, Metric.RELEVANCE])
-    assert [(s.metric, s.value, s.source) for s in exact_scores(numerique, "Il reste 12 œufs.")] == [
+    numerique = _case(
+        question="Combien d'œufs reste-t-il ?",
+        reference="12",
+        numeric=12.0,
+        metrics=[Metric.ACCURACY, Metric.RELEVANCE],
+    )
+    assert [(s.metric, s.value, s.source) for s in exact_scores(numerique, "C'est 12 œufs.")] == [
         (Metric.ACCURACY, 1.0, "exact")
     ]
     piege = _case(expected=Expected.ABSTAIN, metrics=[Metric.ACCURACY, Metric.HALLUCINATION])
@@ -258,7 +263,7 @@ def test_fidelite_jamais_exacte() -> None:
     case = _case(
         context="doc", reference="412", numeric=412.0, metrics=[Metric.ACCURACY, Metric.FAITHFULNESS]
     )
-    sources = {s.metric: s.source for s in exact_scores(case, "Elle emploie 412 personnes.")}
+    sources = {s.metric: s.source for s in exact_scores(case, "412")}
     assert sources == {Metric.ACCURACY: "exact", Metric.FAITHFULNESS: "regle"}
 
 

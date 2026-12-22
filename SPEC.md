@@ -129,7 +129,7 @@ captures du tableau de bord.
   J4 compare Gemini, Claude et qwen3:8b à la vérité exacte et aux notes humaines. Le juge par défaut suit le
   résultat de cette mesure.
 - Données générées par script plutôt que téléchargées : réponses exactes connues, aucune licence à
-  vérifier, aucun téléchargement à autoriser. Les images sont dessinées par Pillow, donc la vérité est exacte.
+  vérifier, aucun téléchargement à autoriser. Les images ont été dessinées par programme (elles sont figées depuis), donc la vérité est exacte.
 - SQLite pour les campagnes (local, zéro service) ; la référence de régression est un fichier JSON versionné,
   car la CI n'a pas la base.
 - CI en mode rejeu : sans clé dans la CI, les réponses des modèles sont rejouées depuis `cassettes/`. La CI
@@ -153,7 +153,7 @@ captures du tableau de bord.
 
 ## Périmètre des données générées
 
-- Images générées avec vérité exacte (Pillow) plutôt que photos réelles, pour pouvoir noter sans juge humain. Des photos réelles demanderaient un jeu `datasets/v2` avec des réponses vérifiées à la main.
+- Images générées par programme avec vérité exacte plutôt que photos réelles, pour pouvoir noter sans juge humain. Des photos réelles demanderaient un jeu `datasets/v2` avec des réponses vérifiées à la main.
 
 ## Audit et durcissement (10/12/2026)
 

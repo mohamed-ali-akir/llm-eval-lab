@@ -204,7 +204,13 @@ class GeminiProvider:
             config["responseMimeType"] = "application/json"
         body = {
             "system_instruction": {"parts": [{"text": request.system}]},
-            "contents": [{"role": "user", "parts": parts}],
+            "contents": [
+                *(
+                    {"role": "model" if role == "assistant" else "user", "parts": [{"text": texte}]}
+                    for role, texte in request.history
+                ),
+                {"role": "user", "parts": parts},
+            ],
             "generationConfig": config,
         }
         path = f"/models/{request.model}:generateContent"
@@ -261,6 +267,10 @@ class ClaudeCliProvider:
         return with_retries(lambda: self._attempt(request), self._retry)
 
     def _attempt(self, request: ChatRequest) -> ChatResponse:
+        if request.history:
+            raise ProviderError(
+                "claude : conversation à plusieurs tours non prise en charge par « claude -p »"
+            )
         env = subscription_env(os.environ)
         with tempfile.TemporaryDirectory() as tmp:
             # Le prompt système passe par un fichier : un retour à la ligne dans un argument casserait claude.CMD.

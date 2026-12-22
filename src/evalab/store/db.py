@@ -357,15 +357,26 @@ class Store:
         finally:
             src.close()
 
-    def backup(self, dest: Path) -> None:
-        """Sauvegarde cohérente à chaud (API SQLite `backup`, sûre même en mode WAL)."""
+    def backup(self, dest: Path, marque: int = 0) -> None:
+        """Sauvegarde cohérente à chaud (API SQLite `backup`, sûre même en mode WAL). `marque` : de quelle table
+        de correspondance viennent ses jetons."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         with self._write_lock:
             target = sqlite3.connect(dest)
             try:
                 self.conn.backup(target)
+                target.execute(f"PRAGMA application_id = {marque}")
             finally:
                 target.close()
+
+    @staticmethod
+    def marque(chemin: Path) -> int:
+        """Marque posée par `backup` (0 : aucune, sauvegarde ancienne ou faite hors mission)."""
+        connexion = sqlite3.connect(f"{chemin.absolute().as_uri()}?mode=ro", uri=True)
+        try:
+            return int(connexion.execute("PRAGMA application_id").fetchone()[0])
+        finally:
+            connexion.close()
 
     def completed_case_ids(self, run_id: str) -> set[str]:
         """Identifiants des cas déjà terminés (ok ou skipped) d'une campagne, pour `evalab resume`."""

@@ -35,6 +35,16 @@ def lire(fichier: Path) -> str | None:
     return decoder(fichier.read_bytes())
 
 
+def sans_demi_caractere(texte: str) -> str:
+    """Texte enregistrable : un émoji coupé en deux par une troncature (« \\ud83d » seul dans un JSON) ne s'écrit
+    ni dans un fichier ni en base. La moitié restante devient « \ufffd »."""
+    try:
+        texte.encode("utf-8")
+    except UnicodeEncodeError:
+        return texte.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return texte
+
+
 def pourcent(x: float, espace: str = " ") -> str:
     """Taux en pourcentage entier, jamais « 0 % » ni « 100 % » quand il ne l'est pas : 1 échec sur 200
     s'écrit « < 1 % »."""

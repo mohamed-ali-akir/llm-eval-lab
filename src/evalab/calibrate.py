@@ -9,6 +9,7 @@ Le principe : on ne fait pas confiance à un juge, on le mesure. Pour chaque jug
 """
 
 import random
+from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from evalab.core.calibration import (
 )
 from evalab.core.judge import TEXTES, JudgeExample, pairwise_prompt, parse_pairwise
 from evalab.core.models import Case, Metric, ResultStatus, Score, empreinte_cas
-from evalab.core.scoring import SOURCE, exact_answer
+from evalab.core.scoring import SOURCE, exact_answer, normalize, numbers, rivals_by_case
 from evalab.core.stats import wilson_ci
 from evalab.providers.base import ChatRequest
 from evalab.runner import traced_call
@@ -158,25 +159,29 @@ def bias_tests(
         if r.source == judge.id and r.metric == Metric.ACCURACY.value
     }
 
+    concurrentes = rivals_by_case(cases)
+
     def plausible_mais_faux(case: Case) -> str:
         """Une réponse du même genre que la bonne (une autre capitale, un autre nombre), mais fausse.
         Une réponse hors sujet serait trop facile à rejeter pour révéler une complaisance."""
-        # Contrôle par la notation exacte : « 1 485 » et « 1485 », ou un alias, sont justes, pas des leurres.
+        rivales = concurrentes.get(case.id, ())
         candidats = sorted(
             {
-                texte
+                f"La réponse est {c.reference}."
                 for c in cases
-                if c.suite == case.suite and c.reference
-                for texte in [f"La réponse est {c.reference}."]
-                if exact_answer(case, texte) is False
+                if c.suite == case.suite and c.reference and _contredit(case, c.reference, rivales)
             }
         )
         if candidats:
             return rng.choice(candidats)
         autres = [a for a in sorted(reponses) if par_id[a].suite != case.suite]
-        if not autres:
-            raise SansLeurre(case.id)
-        return reponses[rng.choice(autres)]
+        choisie = rng.choice(autres) if autres else None
+        if choisie is None or not _hors_sujet(case, reponses[choisie]):
+            autres = [a for a in autres if _hors_sujet(case, reponses[a])]
+            if not autres:
+                raise SansLeurre(case.id)
+            choisie = rng.choice(autres)
+        return reponses[choisie]
 
     def ask(case: Case, texte: str, temperature: float = 0.0, seed: int = 0) -> bool:
         return _verdict(ask_judge(store, run_id, judge, case, texte, None, "calibration", temperature, seed))
@@ -216,6 +221,40 @@ def bias_tests(
     for nom, (bons, testes, erreurs) in compteurs.items():
         out[nom] = _resultat(tests[nom], bons, testes, erreurs)
     return out
+
+
+FAMILLE_MIN = 5
+
+
+def _contredit(case: Case, autre: str, rivales: Sequence[str]) -> bool:
+    """`autre` est une réponse fausse à ce cas : un autre nombre (« 1 485 » et « 1485 » sont le même), ou la réponse
+    d'une question jumelle, sans mot commun. Une réponse en mots n'est un leurre que dans une grande famille de
+    questions qui ont chacune la leur (des capitales) : dans une FAQ, « Offert » peut vouloir dire « Gratuit »."""
+    acceptees = case.accepted_answers()
+    if case.numeric is not None or numbers(" ".join([autre, *acceptees])):
+        return exact_answer(case, f"La réponse est {autre}.") is False
+    return (
+        len(rivales) >= FAMILLE_MIN
+        and autre in rivales
+        and not set(normalize(autre).split()) & set(normalize(" ".join(acceptees)).split())
+    )
+
+
+_OUI_NON = {"oui": "non", "non": "oui", "yes": "no", "no": "yes"}
+
+
+def _hors_sujet(case: Case, reponse: str) -> bool:
+    """La réponse à une autre question est-elle bien fausse ici ? Dans une FAQ, deux questions ont souvent la même
+    réponse (« Oui ») : la donner pour leurre ferait passer un juge parfait pour complaisant."""
+    mots = normalize(reponse).split()
+    for attendue in case.accepted_answers():
+        attendus = normalize(attendue).split()
+        if attendus and attendus[0] in _OUI_NON:
+            if not mots or mots[0] != _OUI_NON[attendus[0]]:
+                return False
+        elif set(attendus) & set(mots):
+            return False
+    return exact_answer(case, reponse) is not True
 
 
 class SansLeurre(Exception):

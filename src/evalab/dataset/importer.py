@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from evalab.core.erreurs import FauteUtilisateur
 from evalab.core.models import Case, Expected, Metric
 from evalab.core.texte import lire as lire_fichier_client
+from evalab.core.texte import sans_demi_caractere
 from evalab.dataset.store import dataset_hash
 
 COLONNES = (
@@ -143,6 +144,9 @@ def parse_cases(fichier: Path, nom: str) -> list[Case]:
                 doc = json.loads(brute)
                 if not isinstance(doc, dict):
                     raise ValueError("un objet JSON est attendu")
+                complet = json.dumps(doc, ensure_ascii=False)
+                if sans_demi_caractere(complet) != complet:
+                    raise ValueError("émoji coupé en deux (« \\ud83d » seul) : retire-le ou complète-le")
                 inconnus = set(doc) - set(Case.model_fields)
                 if inconnus:
                     raise ValueError(f"champs inconnus : {', '.join(sorted(inconnus))}")

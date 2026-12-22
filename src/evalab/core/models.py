@@ -88,7 +88,7 @@ class TargetSpec(BaseModel):
 class Score(BaseModel):
     metric: Metric
     value: float  # 0..1
-    source: str  # "exact" ou "judge:<modele>"
+    source: str  # "human", "exact", "judge:<modele>" ou "regle" (de la plus sûre à la moins sûre)
     rationale: str = ""
 
 

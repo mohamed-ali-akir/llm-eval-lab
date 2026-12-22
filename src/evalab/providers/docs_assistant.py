@@ -72,6 +72,7 @@ class DocsAssistantProvider:
 
     name = "docs-assistant"
     supports_images = False
+    version_connue = False  # comme `http:` : le service change derrière la même URL sans le dire
 
     def __init__(
         self,
@@ -178,6 +179,10 @@ class DocsAssistantProvider:
         return None, meta
 
     def _attempt(self, request: ChatRequest) -> ChatResponse:
+        if request.history:
+            raise ProviderError(
+                "docs-assistant : conversation à plusieurs tours, mais /chat ne reçoit qu'une question"
+            )
         blocked_resp, shield_meta = self._inspect_with_shield(request)
         if blocked_resp is not None:
             return blocked_resp

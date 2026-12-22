@@ -63,6 +63,7 @@ class Config:
 
     def charger_jeu(self, dossier: Path) -> "list[Case]":
         """Cas d'un jeu ; en mission, pseudonymisés comme les réponses (jeu du projet passé par -d compris)."""
+        self.exiger_hors_autre_mission(dossier)
         cases = dataset_store.load(dossier)
         pseudo = self.pseudonymiseur()
         if pseudo is None:
@@ -109,6 +110,17 @@ class Config:
         et sa purge l'ignorerait ici. Un jeu du projet ou d'ailleurs reste utilisable."""
         mission = self.dossier_mission
         if mission is None:
+            from evalab.mission import dossier_missions
+
+            missions = dossier_missions()
+            cible = dossier.resolve()
+            if cible.is_relative_to(missions) and cible != missions:
+                espace = missions / cible.relative_to(missions).parts[0]
+                if (espace / ".evalab-mission").is_file():
+                    raise JeuAbsent(
+                        f"« {dossier.name} » est rangé dans la mission {espace.name} : ses données ne se lisent qu'en "
+                        f"mission (--mission {espace.name}), sinon elles sortiraient de son espace et de sa purge"
+                    )
             return
         cible, ici = dossier.resolve(), mission.resolve()
         if not cible.is_relative_to(ici.parent) or cible.is_relative_to(ici):
@@ -237,6 +249,7 @@ def load_config(root: Path | None = None) -> Config:
 def resolve_dataset(cfg: Config, dataset: str | None) -> Path:
     """Résout un nom de jeu (jeux de la mission, puis `datasets/<nom>` du projet) ou un chemin."""
     if not dataset:
+        cfg.exiger_hors_autre_mission(cfg.dataset)
         return cfg.dataset
     candidats = [
         cfg.dossier_jeux / dataset,

@@ -5,7 +5,7 @@ import pytest
 from evalab import regression
 from evalab.core.aggregate import ScoreRow, final_scores
 from evalab.core.models import Case, Expected, Metric
-from evalab.core.scoring import exact_answer, rivals_by_case
+from evalab.core.scoring import exact_answer, exact_scores, rivals_by_case
 
 
 def _case(**kw: object) -> Case:
@@ -33,7 +33,7 @@ def test_reponses_concurrentes_tirees_de_la_suite() -> None:
 SYMBOLES = [
     _case(id="symbole-au", question="Symbole de l'or ?", reference="Au"),
     _case(id="symbole-ne", question="Symbole du néon ?", reference="Ne"),
-    _case(id="capitale-us", question="Capitale des États-Unis ?", reference="Washington D.C."),
+    _case(id="capitale-us", question="Capitale de la fédération américaine ?", reference="Washington D.C."),
     *CAPITALES,
 ]
 
@@ -44,7 +44,8 @@ def test_concurrentes_du_meme_type_et_assez_longues() -> None:
     assert rivaux["capitale-us"] == ["Bucarest", "Budapest", "Sofia"]
     assert rivaux["symbole-au"] == []
     us = SYMBOLES[2]
-    assert exact_answer(us, "C'est Washington D.C., au bord du Potomac.", rivaux["capitale-us"]) is True
+    (score,) = exact_scores(us, "C'est Washington D.C., au bord du Potomac.", rivaux["capitale-us"])
+    assert score.value == 1.0
 
 
 def test_aucun_faux_positif_sur_les_capitales_du_jeu_v1() -> None:
@@ -57,21 +58,24 @@ def test_aucun_faux_positif_sur_les_capitales_du_jeu_v1() -> None:
     for c in jeu:
         if c.id in rivaux and c.id.startswith(("capitale-", "date-", "image-position-", "image-couleur-")):
             reponse = f"La réponse est {c.reference}, sans hésiter : c'est bien ça, au final."
-            assert exact_answer(c, reponse, rivaux[c.id]) is True, c.id
+            scores = {s.metric: s.value for s in exact_scores(c, reponse, rivaux[c.id])}
+            assert scores[Metric.ACCURACY] == 1.0, c.id
+            assert exact_answer(c, f"La réponse est {c.reference}.") is True, c.id
 
 
 @pytest.mark.parametrize(
     ("reponse", "attendu"),
     [
-        ("Bucarest.", True),
-        ("Sofia ? Budapest ? Peut-être Bucarest.", None),  # hésite : au juge de trancher
-        ("C'est Bucarest, pas Budapest.", True),  # concurrente niée : pas d'hésitation
-        ("Budapest.", False),
+        ("Bucarest.", [(1.0, "exact")]),
+        ("Sofia ? Budapest ? Peut-être Bucarest.", []),  # hésite : au juge de trancher
+        ("C'est Bucarest, pas Budapest.", [(1.0, "regle")]),  # concurrente niée : pas d'hésitation
+        ("Budapest.", [(0.0, "regle")]),
     ],
 )
-def test_texte_qui_hesite_rendu_au_juge(reponse: str, attendu: bool | None) -> None:
+def test_texte_qui_hesite_rendu_au_juge(reponse: str, attendu: list[tuple[float, str]]) -> None:
     ro = CAPITALES[0]
-    assert exact_answer(ro, reponse, rivals_by_case(CAPITALES)["capitale-ro"]) is attendu
+    scores = exact_scores(ro, reponse, rivals_by_case(CAPITALES)["capitale-ro"])
+    assert [(s.value, s.source) for s in scores] == attendu
 
 
 @pytest.mark.parametrize(
@@ -79,7 +83,7 @@ def test_texte_qui_hesite_rendu_au_juge(reponse: str, attendu: bool | None) -> N
     [
         ("7 646 + 10 = 7 656, donc 7 646.", True),  # le résultat vient en dernier
         ("7646… non, 7656 serait faux.", None),
-        ("Le total est 7656.", False),
+        ("Cela fait 7656.", False),
     ],
 )
 def test_nombre_suivi_d_un_autre_rendu_au_juge(reponse: str, attendu: bool | None) -> None:

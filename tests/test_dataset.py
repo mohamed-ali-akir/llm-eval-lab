@@ -1,6 +1,8 @@
+import json
+import shutil
 from pathlib import Path
 
-from PIL import Image, ImageChops
+import pytest
 
 from evalab.core.models import Expected
 from evalab.core.selection import select_cases
@@ -9,27 +11,26 @@ from evalab.dataset import store as ds
 RACINE = Path(__file__).resolve().parent.parent
 
 
-def _ecart_pixels(a: Path, b: Path) -> float:
-    """Part des pixels qui diffèrent nettement (l'anticrénelage des polices varie selon FreeType)."""
-    ia, ib = Image.open(a).convert("RGB"), Image.open(b).convert("RGB")
-    assert ia.size == ib.size
-    diff = ImageChops.difference(ia, ib).convert("L").point(lambda v: 255 if v > 64 else 0)
-    return diff.histogram()[255] / (ia.size[0] * ia.size[1])
+def _copie_des_images(dossier: Path) -> Path:
+    shutil.copytree(RACINE / "datasets" / "v1" / "images", dossier / "images")
+    return dossier
 
 
 def test_jeu_versionne_a_jour_et_deterministe(tmp_path: Path) -> None:
-    """Le jeu commité doit correspondre au générateur : sinon, `evalab dataset build` puis commit.
-
-    Le texte est comparé à l'octet près. Les images commitées font foi (les cassettes en dépendent) ; une
-    régénération sur une autre machine peut différer de quelques pixels de police, pas davantage.
-    """
-    ds.build(tmp_path)
+    """Le jeu commité doit correspondre au générateur : sinon, `evalab dataset build` puis commit. Les images
+    commitées font foi (les cassettes en dépendent) : le manifeste porte leur empreinte."""
+    ds.build(_copie_des_images(tmp_path))
     v1 = RACINE / "datasets" / "v1"
     assert (tmp_path / "cases.jsonl").read_bytes() == (v1 / "cases.jsonl").read_bytes()
-    images = sorted(p.name for p in (v1 / "images").glob("*.png"))
-    assert images == sorted(p.name for p in (tmp_path / "images").glob("*.png"))
-    pires = max(_ecart_pixels(v1 / "images" / n, tmp_path / "images" / n) for n in images)
-    assert pires < 0.01
+    assert json.loads((v1 / "manifest.json").read_text(encoding="utf-8"))["hash"] == ds.dataset_hash(v1)
+    images = {p.name for p in (v1 / "images").glob("*.png")}
+    assert images == {Path(c.image).name for c in ds.load(v1) if c.image}
+
+
+def test_build_sans_les_images_figees_est_refuse(tmp_path: Path) -> None:
+    with pytest.raises(ds.ImagesAbsentes, match="100 image"):
+        ds.build(tmp_path)
+    assert not (tmp_path / "cases.jsonl").exists()
 
 
 def test_volume_et_couverture() -> None:
@@ -59,5 +60,5 @@ def test_selection_stratifiee_reproductible() -> None:
 
 def test_fins_de_ligne_unix(tmp_path: Path) -> None:
     """Sous Windows, write_text écrit CRLF par défaut : l'empreinte différerait de celle de la CI Linux."""
-    ds.build(tmp_path)
+    ds.build(_copie_des_images(tmp_path))
     assert b"\r" not in (tmp_path / "cases.jsonl").read_bytes()

@@ -111,10 +111,17 @@ def test_virgule_des_milliers_en_anglais() -> None:
 
 @pytest.mark.parametrize(
     ("reference", "reponse"),
-    [("9 h", "Nous ouvrons à 9h."), ("2 jours", "Comptez deux jours ouvrés.")],
+    [
+        ("9 h", "Nous ouvrons à 9h."),
+        ("9 h", "À 9h."),
+        ("2 jours", "Comptez deux jours ouvrés."),
+        ("2 jours", "Deux jours."),
+    ],
 )
 def test_valeur_ecrite_autrement(reference: str, reponse: str) -> None:
-    assert exact_answer(_cas(reference), reponse) is True
+    (score,) = exact_scores(_cas(reference), reponse)
+    assert score.value == 1.0
+    assert exact_answer(_cas(reference), reponse) is not False
 
 
 def test_phrase_de_reference_absente_laissee_au_juge() -> None:

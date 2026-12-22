@@ -1,6 +1,7 @@
 """Point d'entrée en ligne de commande : `evalab --help`."""
 
 import dataclasses
+import errno
 import io
 import json
 import re
@@ -31,7 +32,7 @@ from evalab.dataset import importer
 from evalab.dataset import store as dataset_store
 from evalab.etalonnage import meme_famille
 from evalab.licences import verifier_licence, verifier_transport
-from evalab.mission import effacer_traces, restes_de_campagne
+from evalab.mission import effacer_traces, elaguer_table, restes_de_campagne, texte_sqlite
 from evalab.prompts import SystemPrompt, load_prompt
 from evalab.providers.base import DEFAULT_MAX_TOKENS
 from evalab.providers.cache import CacheMode
@@ -63,6 +64,15 @@ class _Racine(TyperGroup):
             else:
                 # Disque plein, base verrouillée… : la base est saine, une restauration perdrait des campagnes.
                 print(f"ERREUR : SQLite : {e}. Libère de la place ou ferme l'autre processus, puis relance.")
+            raise typer.Exit(2) from e
+        except OSError as e:
+            if e.filename is None and e.errno in (errno.EPIPE, errno.EINVAL):  # sortie coupée (« | head »)
+                raise
+            nom = Path(str(e.filename)).name if e.filename else "fichier"
+            print(
+                f"ERREUR : {nom} : {e.strerror or type(e).__name__}. Vérifie que c'est bien un fichier, qu'aucun "
+                "autre programme ne l'a ouvert et que le disque n'est pas plein, puis relance."
+            )
             raise typer.Exit(2) from e
 
 
@@ -126,9 +136,23 @@ class SortieMasquee(io.TextIOBase):
         self._flux, self._cfg = flux, cfg
         nom = re.escape(mission)
         fournisseurs = "|".join(re.escape(f) for f in FOURNISSEURS)
+        # Chemins de l'outil (projet, mission, dossier courant) : ceux qu'il affiche pour être recopiés. Un chemin
+        # ou un lien cité dans une réponse du chatbot (« C:\\Clients\\Dupont », « http://…/Dupont ») est masqué,
+        # même s'il contient une racine courte (« /app » sous Docker, « https://acme.fr/app/Dupont »).
+        racines = sorted(
+            {
+                str(p)
+                for d in (cfg.root, cfg.dossier_mission, Path.cwd())
+                if d
+                for p in (d.resolve(), d.resolve().as_posix())
+            },
+            key=len,
+            reverse=True,
+        )
+        chemins = "|".join(re.escape(r) for r in racines)
         self._intact = re.compile(
-            rf"(?<![\w\[])(?:{fournisseurs}):[^\s,;»)\]]+"  # cible ou juge : mock:claude, http:sav
-            + r"|(?<![\w/\\])[A-Za-z]:[/\\][^\s,;»)\]]*"  # chemin absolu Windows
+            rf"(?<![\w\[])(?:{fournisseurs}):(?!//)[^\s,;»)\]]+"  # cible ou juge : mock:claude, http:sav
+            + (rf"|(?<![\w/\\.:-])(?:{chemins})(?![\w-])[^\s,;»)\]]*" if chemins else "")
             + rf"|missions?[/\\ ]{nom}\b|--mission[ =]{nom}\b|-m {nom}\b"
         )
         self._local = threading.local()
@@ -196,7 +220,7 @@ def version() -> None:
 
 @dataset_app.command("build")
 def dataset_build() -> None:
-    """Génère le jeu de données (déterministe) dans le dossier configuré."""
+    """Régénère les questions du jeu de données (déterministe) ; ses images sont figées dans le dépôt."""
     cfg = _cfg()
     _hors_mission(cfg, "dataset build", "elle réécrit le jeu de données du projet")
     cases = dataset_store.build(cfg.dataset)
@@ -258,6 +282,11 @@ def dataset_import(
     dossier = cfg.dossier_jeux / cfg.nom_enregistre(name)
     if dossier.resolve() == cfg.dataset.resolve():
         raise typer.BadParameter(f"{name} est le jeu configuré (barrière, campagnes) : choisis un autre nom")
+    try:
+        cfg.exiger_hors_autre_mission(fichier)
+    except JeuAbsent as e:
+        print(f"Import refusé : {e}")
+        raise typer.Exit(2) from e
     pseudo = cfg.pseudonymiseur()
     try:
         cases = importer.parse_cases(fichier, name)
@@ -769,7 +798,10 @@ def _score(
     judge = (
         _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier, reprise) if judge_spec else None
     )
-    print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
+    print(
+        f"Notation de {run_id}"
+        + (f" avec {judge.id}" if judge else " (sans juge : contrôles exacts et règles à motifs)")
+    )
     try:
         rep = score_run(store, run_id, cases, dossier, judge, concurrency, arret=arret)
     except KeyboardInterrupt:
@@ -998,7 +1030,8 @@ def _print_report(cfg: Config, store: Store, run_id: str, dataset_dir: Path | No
     regles = sum(s.sources.get("regle", 0) for s in resume.values())
     if regles:
         print(
-            f"  {regles} note(s) viennent des seules règles à motifs (refus, aveu d'ignorance) : fragiles. "
+            f"  {regles} note(s) viennent des seules règles à motifs (référence repérée dans une phrase, refus, "
+            "aveu d'ignorance) : fragiles. "
             "Ajoute un juge (-j) pour les remplacer."
         )
     statuts = {
@@ -1123,7 +1156,6 @@ def purge(
         raise typer.BadParameter("date ISO attendue : YYYY-MM-DD (date qui existe)", param_hint="--before")
     cfg = _cfg()
     store = Store(cfg.db)
-    supprimees = 0
     effacees: list[str] = []
     reponses_effacees: set[str] = set()
 
@@ -1149,39 +1181,37 @@ def purge(
                 raise typer.Exit(2) from e
             print(f"{run_ref} n'est plus en base : effacement de ses restes (sauvegardes, rapports).")
             rid = run_ref
-            effacees.append(rid)
             reponses_effacees |= reponses_restantes
-        reponses_effacees |= reponses_de([rid])
-        if store.purge_run(rid):
-            supprimees += 1
-            effacees.append(rid)
-            print(f"Campagne supprimée : {rid}")
+        effacees.append(rid)
     if before:
-        anciennes = [str(r["id"]) for r in store.query("SELECT id FROM runs WHERE created_at < ?", (before,))]
-        reponses_effacees |= reponses_de(anciennes)
-        effacees += anciennes
-        n = store.purge_before(before)
-        supprimees += n
-        print(f"{n} campagne(s) antérieure(s) à {before} supprimée(s).")
-    if reviews:
-        nr = store.purge_reviews(before)
-        print(f"{nr} relecture(s) humaine(s) supprimée(s).")
-    if cfg.dossier_mission is not None and (effacees or reviews or before):
-        # En mission, l'effacement va jusqu'au bout : base compactée (pas de reste dans les pages libres),
-        # rapports de ces campagnes, valeurs de la table que plus rien ne cite.
-        store.vacuum()
-        gardees = {
-            str(r["response"]) for r in store.query("SELECT response FROM results WHERE response IS NOT NULL")
-        }
-        store.close()
-        rapports, table = effacer_traces(
+        effacees += [str(r["id"]) for r in store.query("SELECT id FROM runs WHERE created_at < ?", (before,))]
+    reponses_effacees |= reponses_de(effacees)
+    rapports = 0
+    if cfg.dossier_mission is not None:
+        rapports = effacer_traces(
             cfg.dossier_mission,
             effacees,
             relectures=reviews,
             avant=before,
             reponses=reponses_effacees,
-            gardees=gardees,
+            gardees={
+                str(r["response"])
+                for r in store.query("SELECT run_id, response FROM results WHERE response IS NOT NULL")
+                if r["run_id"] not in effacees
+            },
         )
+    if run_ref and store.purge_run(rid):
+        print(f"Campagne supprimée : {rid}")
+    if before:
+        print(f"{store.purge_before(before)} campagne(s) antérieure(s) à {before} supprimée(s).")
+    if reviews:
+        print(f"{store.purge_reviews(before)} relecture(s) humaine(s) supprimée(s).")
+    if cfg.dossier_mission is not None:
+        # En mission, l'effacement va jusqu'au bout : base compactée (pas de reste dans les pages libres),
+        # rapports de ces campagnes, valeurs de la table que plus rien ne cite.
+        store.vacuum()
+        store.close()
+        table = elaguer_table(cfg.dossier_mission)
         print(f"Mission : {rapports} rapport(s) effacé(s), table de correspondance élaguée ({table}).")
     elif vacuum:
         store.vacuum()
@@ -1212,7 +1242,8 @@ def backup(
         dest = cfg.dossier_mission / "sauvegardes" / cfg.nom_de_fichier(dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
     store = Store(cfg.db)
-    store.backup(dest)
+    pseudo = cfg.pseudonymiseur()
+    store.backup(dest, marque=pseudo.marque() if pseudo is not None else 0)
     print(f"Sauvegarde écrite : {dest.as_posix()}")
 
 
@@ -1253,11 +1284,23 @@ def restore(
             "la mission ?) : restauration refusée. Relance ces campagnes dans la mission."
         )
         raise typer.Exit(2)
+    marque, jetons = (
+        (0, "") if pseudo is None else (Store.marque(source), texte_sqlite(source).decode("utf-8"))
+    )
+    if pseudo is not None and not pseudo.reconnait(marque, jetons):
+        print(
+            f"ERREUR : {source.name} vient d'une autre table de correspondance (autre mission, ou mission recréée "
+            "depuis) : ses jetons désigneraient d'autres personnes que ceux de cette mission. Restaure-la dans "
+            "une mission neuve (« evalab mission init »), avant tout import."
+        )
+        raise typer.Exit(2)
     try:
         Store.restore(source, cfg.db, force=force)
     except (FileExistsError, ValueError) as e:
         print(f"Restauration refusée : {e}")
         raise typer.Exit(1) from e
+    if pseudo is not None:
+        pseudo.adopte(marque, jetons)
     print(f"Base restaurée depuis {source.as_posix()} : {cfg.db.as_posix()}")
 
 

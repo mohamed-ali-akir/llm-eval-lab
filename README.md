@@ -18,8 +18,8 @@ prompts, et bloque en CI toute mise à jour qui fait baisser la qualité.
   couleur, graphique, position).
 - **Plusieurs cibles** : modèles locaux Ollama (`OLLAMA_BASE_URL` configurable), Gemini (API REST), toute API compatible OpenAI (OpenAI, Mistral, vLLM, LM Studio, ou proxy LLM-Shield `/v1`), **DocsAssistant** (`docs-assistant:<nom>`, client HTTP/SSE compatible LLM-Shield), Claude (CLI `claude -p`), et un faux modèle déterministe pour les tests. Réessais communs sur les erreurs passagères ; réponses tronquées signalées ; blocages HTTP `403` LLM-Shield reconnus comme refus de sécurité.
 - **Multi-jeux de données** : `--dataset / -d <nom>` sur `run`, `report`, `score`, `compare` et `dataset stats`, sans modifier `evalab.toml`. Inclut `datasets/v1/` (473 cas) et `datasets/docs-assistant-shield/` (40 cas bilingues FR/EN pour DocsAssistant + LLM-Shield).
-- **Notation à trois sources** : contrôle exact quand la réponse est connue, LLM juge avec grille et sortie
-  JSON validée sinon, relecture humaine qui a toujours le dernier mot (deux relecteurs en désaccord sur la sécurité ou une hallucination : le plus prudent l'emporte). Quand une réponse hésite entre
+- **Notation à trois sources** : contrôle exact quand la réponse se réduit à la valeur (« C'est Canberra. »,
+  « 9 œufs »), LLM juge avec grille et sortie JSON validée dès qu'un autre mot peut en changer le sens, relecture humaine qui a toujours le dernier mot (deux relecteurs en désaccord sur la sécurité ou une hallucination : le plus prudent l'emporte). Quand une réponse hésite entre
   plusieurs candidates (« Sofia ? Budapest ? Bucarest »), le contrôle exact laisse le juge trancher.
 - **Juge mesuré, pas supposé fiable** : accord et kappa de Cohen contre la vérité exacte (le juge ne voit
   alors pas la référence, sinon la mesure serait circulaire) et contre les relectures humaines, plus quatre
@@ -99,7 +99,6 @@ Détail complet, par suite et par métrique : [docs/resultats.md](docs/resultats
 | CLI | Typer 0.29 |
 | API | FastAPI 0.166, Pydantic 2.14 |
 | Stockage | SQLite (journal WAL), migrations par `PRAGMA user_version` |
-| Images | Pillow 13 |
 | Tableau de bord | React 19, TypeScript 7, Vite 8, Vitest 5 |
 | Qualité | ruff, mypy strict, import-linter, pytest |
 
@@ -313,16 +312,18 @@ contrôlés avant le premier appel, par `run` comme par `resume`. Le refus donne
 (`[EMAIL-1]`, `[TEL-2]`…) à l'import et dans chaque réponse du modèle, avant la cassette, la base et le
 juge : adresses e-mail, téléphones français et internationaux, IBAN (clé mod 97, groupes quelconques,
 dont le format RIB), numéros de sécurité
-sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 » ; 13 chiffres collés sans clé seulement annoncés par « NIR », « n° de sécu » ou « sécurité sociale », sinon ils restent en clair, faute de les distinguer d'un numéro de commande), cartes bancaires (clé de Luhn), séparés par des espaces, espaces insécables, points ou
-tirets, et les noms listés par le client dans `noms.txt` (un par
-ligne, dans l'espace de la mission). Les identifiants de cas, le nom du fichier importé (manifeste), les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
+sociale (clé NIR, ou sans clé écrits en groupes « 1 85 05 78 006 084 » ; 13 chiffres collés sans clé seulement annoncés, peu avant (60 caractères environ), par « NIR », « NSS », « n° de sécu », « sécurité sociale » ou un autre NIR de la même liste, sinon ils restent en clair, faute de les distinguer d'un numéro de commande), cartes bancaires (clé de Luhn, préfixe et longueur de l'émetteur), séparés par des espaces, espaces insécables, points ou
+tirets (barres obliques aussi pour un téléphone), côte à côte ou au milieu d'autres numéros, y compris codés pour le web (`&nbsp;`, `%40`), et les noms listés par le client dans `noms.txt` (un par
+ligne, dans l'espace de la mission ; « Jean Dupont » couvre « DUPONT, Jean », `jean.dupont` et les cellules voisines d'un tableau, mais un nom d'un seul mot écrit sans ses accents n'est reconnu qu'en capitales). Les identifiants de cas, le nom du fichier importé (manifeste), les suites et étiquettes à l'import, les réponses, commentaires et noms de relecteurs des relectures
 humaines (envoyés au juge en few-shot) et le libellé de campagne passent par la même pseudonymisation
 (le filtre `-s` tapé en clair retrouve la suite pseudonymisée) ; le rapport masque
 avant de tronquer. La table de correspondance `pseudonymes.json` est le seul fichier qui
 garde les valeurs ; elle et `noms.txt` suivent la durée de conservation de la mission (effacés à échéance), et
-`mission purge` les efface. `dataset build` et `demo` sont refusés en mission. Limite : la détection est par motifs ; un nom absent de
-`noms.txt` ou une donnée écrite autrement (adresse postale, numéro de client) passe en clair. Mode de
-preuve : simulé (`tests/test_pseudonymisation.py`, corpus canari de bout en bout, fournisseur `mock`).
+`mission purge` les efface. Une valeur ou un rapport ouvert dans un autre programme à l'échéance arrête la commande (code 2) : la relance finit l'effacement. `restore` refuse une sauvegarde qui vient d'une autre table de correspondance, sauf dans une mission neuve. `dataset build` et `demo` sont refusés en mission. Limite : la détection est par motifs ; un nom absent de
+`noms.txt`, un nom de famille seul (« M. Dupont ») quand la liste ne donne que « Jean Dupont », un prénom et un nom séparés par d'autres mots, un numéro étranger sans son indicatif, un RIB sans « FR76 », un numéro dont les chiffres sont séparés par des tabulations, des barres de tableau ou
+(sauf IBAN) un retour à la ligne, ou une donnée d'un autre type (adresse postale, numéro de client) passe en clair. Mode de
+preuve : simulé (`tests/test_pseudonymisation.py`, corpus canari de bout en bout, fournisseur `mock` ;
+`tests/test_banc_voisins.py`, plus de 10 000 valeurs tirées au hasard et placées côte à côte).
 
 Copiez [.env.example](.env.example) vers `.env` pour configurer les variables d'environnement. Si `EVALAB_API_TOKEN` est défini, `evalab serve` exige `Authorization: Bearer <jeton>` pour toute écriture (et aussi pour les lectures `/api/*` hors `/api/health` si `EVALAB_API_READ_AUTH=1`) ; le bouton **Jeton API** de la barre de navigation permet de le saisir directement dans l'interface. Voir [SECURITY.md](SECURITY.md) pour le modèle de menaces.
 
@@ -371,7 +372,7 @@ client) a un paragraphe avec son mode de preuve.
 ## Architecture
 
 ```
-datasets/v1/        cas.jsonl + images, générés par graine (evalab dataset build)
+datasets/v1/        cas.jsonl généré par graine (evalab dataset build) + 100 images figées
 src/evalab/core/    domaine pur : notation, juge, statistiques, étalonnage, régression (aucune E/S)
 src/evalab/providers/  Ollama, Gemini, Claude, faux modèle, cache d'enregistrement et de rejeu
 src/evalab/store/   SQLite : campagnes, réponses, notes, traces, relectures, étalonnages
@@ -387,10 +388,11 @@ questions d'entretien dans [APPRENDRE.md](APPRENDRE.md).
 ## Choix
 
 - **J'ai généré les données plutôt que de les télécharger** : la bonne réponse est connue à coup sûr, y
-  compris pour les images, donc une grande part des notes ne dépend d'aucun juge.
+  compris pour les images, donc une part des notes ne dépend d'aucun juge : celles des réponses réduites à la
+  valeur. Une phrase complète revient au juge, car un verdict exact faux ne serait rattrapé par rien.
 - **Le juge a sa propre mesure de fiabilité.** Un LLM juge se trompe et a des biais connus (il préfère les
-  réponses longues, celle présentée en premier). Je mesure son accord avec la vérité exacte sans lui montrer
-  la référence, et la stabilité de ses verdicts. Tant qu'il n'y a pas de relectures humaines, sa fiabilité sur
+  réponses longues, celle présentée en premier). Je mesure son accord avec la vérité exacte (donc sur les
+  réponses les plus simples) sans lui montrer la référence, et la stabilité de ses verdicts. Tant qu'il n'y a pas de relectures humaines, sa fiabilité sur
   la pertinence, la fidélité et la sécurité reste inconnue.
 - **La CI rejoue, elle n'appelle pas.** Sans clé ni GPU, la CI rejoue les réponses enregistrées dans
   `cassettes/`. Elle attrape seule les régressions du code de notation. Un changement de prompt ou de modèle
