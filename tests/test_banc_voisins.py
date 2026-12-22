@@ -655,3 +655,59 @@ def test_trois_commandes_sur_la_meme_table(tmp_path: Path) -> None:
     rendus = {f"EMAIL:{v}": j for q in lances for v, j in json.loads(q.communicate(timeout=60)[0]).items()}
     assert len(rendus) == len(set(rendus.values())) == 180
     assert _table(table) == rendus
+
+
+# Exemples publiés par le registre ISO 13616, un par longueur et par grand pays.
+IBANS_DU_REGISTRE = [
+    "NO9386011117947",
+    "BE68539007547034",
+    "DK5000400440116243",
+    "FI2112345600000785",
+    "NL91ABNA0417164300",
+    "MK07250120000058984",
+    "SI56263300012039086",
+    "AT611904300234573201",
+    "EE382200221020145685",
+    "LT121000011101001000",
+    "LU280019400644750000",
+    "CH9300762011623852957",
+    "HR1210010051863000160",
+    "LV80BANK0000435195001",
+    "BG80BNBG96611020345678",
+    "DE89370400440532013000",
+    "GB29NWBK60161331926819",
+    "IE29AIBK93115212345678",
+    "AE070331234567890123456",
+    "IL620108000000099999999",
+    "GI75NWBK000000007099453",
+    "ES9121000418450200051332",
+    "CZ6508000000192000145399",
+    "SE4550000000058398257466",
+    "SA0380000000608010167519",
+    "PT50000201231234567890154",
+    "TR330006100519786457841326",
+    "IS140159260076545510730339",
+    "FR1420041010050500013M02606",
+    "IT60X0542811101000000123456",
+    "GR1601101250000000012300695",
+    "MC5811222000010123456789030",
+    "PL61109010140000071219812874",
+    "HU42117730161111101800000000",
+    "CY17002001280000001200527600",
+    "AZ21NABZ00000000137010001944",
+    "BR1800360305000010009795493C1",
+    "UA213223130000026007233566001",
+    "QA58DOHB00001234567890ABCDEFG",
+    "JO94CBJO0010000000000131000302",
+    "KW81CBKU0000000000001234560101",
+    "MT84MALT011000012345MTLCAST001S",
+    "LC55HEMM000100010012001200023015",
+]
+
+
+@pytest.mark.parametrize("iban", IBANS_DU_REGISTRE)
+def test_iban_de_chaque_longueur(pseudo: Pseudonymiseur, iban: str) -> None:
+    """Le pays dit où l'IBAN s'arrête : le mot collé derrière reste."""
+    for ecrit in (iban, " ".join(re.findall(".{1,4}", iban))):
+        assert re.fullmatch(r"Compte \[IBAN-\d+\] 42 merci", pseudo.texte(f"Compte {ecrit} 42 merci")), ecrit
+    assert re.fullmatch(r"\[IBAN-\d+\]Titulaire", pseudo.texte(f"{iban}Titulaire"))

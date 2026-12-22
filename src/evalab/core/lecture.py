@@ -233,7 +233,7 @@ def _proche(attendu: float, donne: float) -> bool:
         petit = float(fin).is_integer() and abs(fin) < 1000 and float(grossier).is_integer()
         mantisse, exposant = f"{abs(grossier):.12e}".split("e")
         rang = int(exposant) - len(mantisse.rstrip("0")) + 2  # rang du dernier chiffre significatif
-        return abs(fin - grossier) <= 0.5 * 10.0 ** (min(rang, 0) if petit else rang)
+        return abs(fin - grossier) <= 0.5 * (1 + 1e-9) * 10.0 ** (min(rang, 0) if petit else rang)
 
     return (
         meme_nombre(abs(donne), abs(attendu))
@@ -361,9 +361,9 @@ def verdict_certain(
     question: str, acceptees: Sequence[str], attendu: float | None, reponse: str
 ) -> bool | None:
     """Vrai ou faux si la réponse se lit en entier et ne donne qu'une valeur, None sinon."""
-    if len(reponse) > LONGUEUR_MAX or _signe_perdu(reponse):
+    if len(reponse) > LONGUEUR_MAX:
         return None
-    if any(_signe_perdu(a) for a in acceptees):
+    if any(map(_signe_perdu, [reponse, *acceptees])):
         return True if reponse.strip() in {a.strip() for a in acceptees} else None
     if attendu is None and _CODE_DEMANDE.search(question):
         nue = reponse.strip().removesuffix(".")
