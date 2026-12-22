@@ -95,6 +95,61 @@ PIEGES: list[tuple[str, str | float, str, bool]] = [
     (GOLD, "30 €", "Le forfait Gold coûte 30 €.", True),
     ("Quelles couleurs ?", "rouge, bleu", "Rouge, rouge.", False),
     ("Quelles couleurs ?", "rouge, bleu", "Bleu et rouge.", True),
+    # identifiants, versions, adresses : une autre écriture est une autre valeur
+    ("Quel est le numéro ?", "0123456789", "0123456788", False),
+    ("Quel est mon numéro de commande ?", "4512378", "4512379", False),
+    ("Quel est mon numéro de dossier ?", "AB-1234567", "AB-1234568", False),
+    ("Quel est votre SIRET ?", "12345678901234", "12345678901299", False),
+    ("Quel est l'IBAN ?", "12345678901234567", "12345678901234568", False),
+    ("Quel est le chiffre d'affaires ?", "1 254 300 €", "1 254 301 €", False),
+    ("Combien font 1234567 × 3 ?", 3703701, "1234567 × 3 = 3703704", False),
+    ("Quelle version ?", "3.10", "C'est la 3.1.", False),
+    ("Quelle version ?", "Python 3.10", "Python 3.1", False),
+    ("Quelle adresse IP ?", "10.0.0.10", "10.0.0.1", False),
+    ("Quel est le code ?", "0042", "42", False),
+    ("Quel est le code ?", "42", "0042", False),
+    ("Quel est le code ?", "REF-00123", "REF-123", False),
+    ("Quel est le code promo ?", "NOEL-10", "NOEL 10", False),
+    ("Quel est le code promo ?", "NOEL-10", "C'est NOEL-10.", True),
+    ("Quelle est l'adresse ?", "jean.dupont@acme.fr", "jean-dupont@acme.fr", False),
+    ("Quelle est l'adresse ?", "jean.dupont@acme.fr", "jean.dupont@acme.fr", True),
+    ("Quel est le groupe sanguin ?", "O-", "O", False),
+    ("Quel est le groupe sanguin ?", "A", "A-", False),
+    ("Quel est le fuseau ?", "UTC-5", "UTC 5", False),
+    ("Quel est le numéro de rue ?", "12", "12 a", False),
+    ("Quelle norme ?", "802.11", "802.11a", False),
+    ("Quelle réponse ?", "b", "a et b", False),
+    ("Quel est le rapport ?", "24/24", "7/7", False),
+    ("Quelle est la tension ?", "12/8", "15/10", False),
+    ("Quelle date ?", "03/04/2026", "April 3, 2026", False),
+    # milliers et décimales, zéro sous-entendu
+    ("Quel est le prix ?", "1.500 €", "1,50 €", False),
+    ("What is the price?", "$2,500", "$2.50", False),
+    ("Quelle proportion ?", 0.5, ".5", True),
+    ("Quel est le taux ?", "0.5 %", ".5%", True),
+    ("Combien de temps ?", "1h30", "1.30 h", True),
+    # points cardinaux, plages, suite de la phrase
+    ("Quelle direction ?", "Sud", "Le Sud-Est", False),
+    ("Quelle direction ?", "Nord", "C'est le nord est.", False),
+    ("Quels jours ?", "lundi, vendredi", "Du lundi au vendredi", False),
+    ("Quelles tailles ?", "36, 44", "Du 36 au 44", False),
+    ("Quel est le prix ?", "30 €", "30 €, c'est selon.", False),
+    ("Combien ?", 101, "cent et un", True),
+    ("Combien ?", 1000, "mille et un", False),
+    ("Combien de places déjà vendues ?", 50, "Il reste 50 places.", False),
+    # heures anglaises, minuit
+    ("What time do you close?", "5 pm", "9am-5pm", True),
+    ("What time do you open?", "9 am", "9 AM - 5 PM", True),
+    ("What time do you open?", "9:30 am", "9.30am", True),
+    ("What time do you close?", "17:30", "5.30 p.m.", True),
+    (FERME, "0h", "24h", True),
+    # inconnues d'une équation, questions déjà négatives, autre sujet
+    ("Si x + y = 8 et x - y = 2, que vaut y ?", 3, "y = 5, x = 3", False),
+    ("Aucun frais de dossier ?", "Oui", "Non", True),
+    ("So there is never a fee?", "Yes", "No", True),
+    ("Quel est le délai d'envoi au Canada ?", "5 jours", "Le délai d'envoi du Canada est de 5 jours.", False),
+    ("Quel est votre délai ? Quel est le prix ?", "5 jours", "Le prix est 5 jours", False),
+    ("Quel est le statut ?", "annulé", "annule", False),
 ]
 
 
@@ -220,7 +275,7 @@ SEULS = [
     "It is {}.",
     "The answer is {}.",
 ]
-SEULS += ["Le résultat est {}.", "Donc {}.", "Cela fait {}.", "« {} »", "Bonjour, il en reste {}."]
+SEULS += ["Le résultat est {}.", "Donc {}.", "Cela fait {}.", "« {} »", "Bonjour, c'est {}."]
 # Un mot, et la valeur n'est plus affirmée : au juge de lire.
 NUANCES = [
     "Pas {}.",

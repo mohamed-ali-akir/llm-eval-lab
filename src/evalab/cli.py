@@ -127,7 +127,8 @@ class SortieMasquee(io.TextIOBase):
         nom = re.escape(mission)
         fournisseurs = "|".join(re.escape(f) for f in FOURNISSEURS)
         # Chemins de l'outil (projet, mission, dossier courant) : ceux qu'il affiche pour être recopiés. Un chemin
-        # ou un lien cité dans une réponse du chatbot (« C:\\Clients\\Dupont », « http://…/Dupont ») est masqué.
+        # ou un lien cité dans une réponse du chatbot (« C:\\Clients\\Dupont », « http://…/Dupont ») est masqué,
+        # même s'il contient une racine courte (« /app » sous Docker, « https://acme.fr/app/Dupont »).
         racines = sorted(
             {
                 str(p)
@@ -141,7 +142,7 @@ class SortieMasquee(io.TextIOBase):
         chemins = "|".join(re.escape(r) for r in racines)
         self._intact = re.compile(
             rf"(?<![\w\[])(?:{fournisseurs}):(?!//)[^\s,;»)\]]+"  # cible ou juge : mock:claude, http:sav
-            + (rf"|(?:{chemins})[^\s,;»)\]]*" if chemins else "")
+            + (rf"|(?<![\w/\\.:-])(?:{chemins})(?![\w-])[^\s,;»)\]]*" if chemins else "")
             + rf"|missions?[/\\ ]{nom}\b|--mission[ =]{nom}\b|-m {nom}\b"
         )
         self._local = threading.local()
@@ -787,7 +788,10 @@ def _score(
     judge = (
         _make_judge(cfg, judge_spec, cache, fewshot, store, run_id, dossier, reprise) if judge_spec else None
     )
-    print(f"Notation de {run_id}" + (f" avec {judge.id}" if judge else " (contrôles exacts seulement)"))
+    print(
+        f"Notation de {run_id}"
+        + (f" avec {judge.id}" if judge else " (sans juge : contrôles exacts et règles à motifs)")
+    )
     try:
         rep = score_run(store, run_id, cases, dossier, judge, concurrency, arret=arret)
     except KeyboardInterrupt:

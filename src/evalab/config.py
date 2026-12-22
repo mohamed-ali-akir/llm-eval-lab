@@ -248,6 +248,7 @@ def load_config(root: Path | None = None) -> Config:
 def resolve_dataset(cfg: Config, dataset: str | None) -> Path:
     """Résout un nom de jeu (jeux de la mission, puis `datasets/<nom>` du projet) ou un chemin."""
     if not dataset:
+        cfg.exiger_hors_autre_mission(cfg.dataset)
         return cfg.dataset
     candidats = [
         cfg.dossier_jeux / dataset,

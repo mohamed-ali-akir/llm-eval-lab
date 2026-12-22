@@ -2,31 +2,43 @@
 
 Monde fermé : la réponse est la valeur nue, entourée des seuls mots neutres ci-dessous (« C'est Canberra. », « Il
 reste 9 œufs »). Le sujet d'une question « Quelle est la capitale de l'Australie ? » peut être repris mot pour mot
-devant (« La capitale de l'Australie est Canberra. »). Un mot de plus (« auparavant », « sauf », « environ ») et le
-verdict revient au juge : c'est lui qui lit les nuances. N'ajouter aux mots neutres que des mots qui ne changent
-jamais le sens d'une valeur.
+devant (« La capitale de l'Australie est Canberra. »). Un mot de plus (« auparavant », « sauf », « environ »), ou
+quoi que ce soit après la valeur, et le verdict revient au juge : c'est lui qui lit les nuances. N'ajouter aux mots
+neutres que des mots qui ne changent jamais le sens d'une valeur.
+
+Une version, un code, une adresse, une plage ou une fraction n'est pas une quantité : « 3.10 » n'est pas « 3.1 »,
+« 0042 » n'est pas « 42 », « O- » n'est pas « O ». Ces écritures ne se comparent qu'à l'identique (`_opaques`).
 """
 
 import re
 from collections.abc import Sequence, Set
 from itertools import pairwise, takewhile
 
-from evalab.core.nombres import UNITES_CONNUES, Jeton, jetons, unite
+from evalab.core.nombres import ESPACES, UNITES_CONNUES, Jeton, jetons, nettoie, sans_accents, unite
 
 _NEUTRES_FR = (
-    "a au aux bonjour c' ce cela d' de des document donc du en est et exactement fait faut il l' la le "
-    "les nombre oui precisement reponse reste restent resultat selon sont un une valeur voici y"
+    "bonjour c' ce cela document donc est et exactement fait faut il l' la le les nombre precisement "
+    "reponse resultat selon sont un une valeur voici"
 )
 _NEUTRES_EN = (
-    "and answer are at equals exactly hello hi in is it of result so that the there therefore this thus "
-    "value yes"
+    "and answer are equals exactly hello hi is it result so that the there therefore this thus value"
 )
 _NEUTRES = frozenset(f"{_NEUTRES_FR} {_NEUTRES_EN}".split())
+# Neutres devant une seule valeur ; devant plusieurs, ils en font une plage (« lundi au vendredi »).
+_PREPOSITIONS = frozenset(["à", "au", "aux", "en", "at", "in"])
+_ARTICLES = frozenset(["le", "la", "les", "l'", "the", "ce", "cet", "cette"])
+_DE = {"du": "de", "des": "de", "d'": "de"}  # « de ce pays : Maroc » et « du Maroc »
+# « Il reste 50 places » ne répond à « Combien de places vendues ? » que si la question parle de reste.
+_RESTE = frozenset(["reste", "restent", "left"])
 _PRESENT = frozenset(["est", "sont", "is", "are"])
 _QUEL = frozenset(["quel", "quelle", "quels", "quelles", "qui", "what", "who", "which"])
 _CALCUL = frozenset(["=", "donc", "reponse", "resultat", "so", "thus", "therefore", "answer", "result"])
 _OPERATEURS = frozenset(["+", "×", "x", "÷", "/", "−"])
-_NEGATIONS = frozenset(["ne", "n'", "n", "pas", "non", "not", "no"])
+_NON = (
+    "ne n' n pas non aucun aucune aucuns aucunes jamais plus sans ni rien not no never cannot without nor none "
+    "nothing any"
+)
+_NEGATIONS = frozenset(_NON.split())
 _PONCTUATION = frozenset(".,;:!()[]«»\"'“”-\u2013\u2014•·\n")
 _OUI_NON = {"oui": True, "yes": True, "non": False, "no": False}
 _ECHELLES = (-9, -6, -3, -2, 2, 3, 6, 9)  # pourcentage, milliers, millions, milliards
@@ -48,7 +60,10 @@ def mots_et_propositions(texte: str) -> tuple[list[Jeton], list[int]]:
 
 
 def meme_nombre(a: float, b: float) -> bool:
-    return abs(a - b) <= 1e-6 * max(1.0, abs(b))
+    """Deux entiers sont égaux ou non : 4 512 378 n'est pas 4 512 379. Ailleurs, l'erreur d'arrondi du calcul."""
+    if float(a).is_integer() and float(b).is_integer():
+        return a == b
+    return abs(a - b) <= max(1e-6, 1e-9 * abs(b))
 
 
 def _egaux(a: Jeton, b: Jeton) -> bool:
@@ -67,22 +82,89 @@ def parties(reference: str) -> list[list[Jeton]]:
 
 
 def _neutre(x: Jeton) -> bool:
-    """Un sigle n'est pas le mot qu'il imite : « A » (un choix), « EST » (un fuseau horaire)."""
-    return x.forme in _NEUTRES and not (x.brut.isascii() and x.brut.isupper() and "'" not in x.brut)
+    """Un sigle n'est pas le mot qu'il imite : « EST » (un fuseau horaire). « a » (un choix) n'est pas « à »."""
+    connu = x.forme in _NEUTRES or x.brut.lower() in _PREPOSITIONS
+    return connu and not (x.brut.isascii() and x.brut.isupper() and "'" not in x.brut)
+
+
+# --- Écritures qui ne se comparent qu'à l'identique ------------------------------------------------------
+
+_NOMBRE = re.compile(
+    r"[-\u2212\u2013]?[$€£]?(?P<chiffres>\d{1,3}(?P<sep>[.,'])\d{3}(?:(?P=sep)\d{3})*(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?P<suite>[^\W\d_]*|%|°[cf]?|[km]?[€$£])",
+    re.IGNORECASE,
+)
+_HEURE = re.compile(r"\d{1,2}(?:h|:)(?:\d{2})?(?:[ap]m)?", re.IGNORECASE)
+_BORDS = " .,;:!?…()[]«»\"“”'\n\t"
+# « neuf » est aussi un état ; « un billion » vaut mille fois plus en français qu'en anglais.
+_AMBIGUS = frozenset(["billion", "billions", "neuf"])
+
+
+def _morceaux(texte: str) -> list[str]:
+    """Suites de signes sans espace, sans la ponctuation qui les borde ; milliers rejoints (« 1 290 »)."""
+    texte = re.sub(r"(?m)^\s*[-\u2013\u2014•] (?!\s*\d)", "", nettoie(texte))
+    texte = re.sub(rf"(?<=\d)[{ESPACES}](?=\d{{3}}(?!\d))", "", texte)
+    bouts = [re.sub(r"^\.(?=\d)", "0.", x) for x in re.split(r"\s+|[,;](?!\d)", texte)]
+    return [m for x in bouts if (m := x.strip(_BORDS).casefold())]
+
+
+def _opaque(morceau: str, suivant: str, chiffree: bool, reference: bool) -> bool:
+    """Ce morceau n'est ni un mot, ni une quantité lue sans ambiguïté. `chiffree` : la valeur attendue est déclarée
+    comme un nombre ; sinon « 3.10 » sans unité peut être une version."""
+    if morceau.replace("'", "").isalpha():
+        return morceau in _AMBIGUS
+    if morceau in ("=", "+", "×", "÷", "/", "%", "€", "$", "£", "°") or _HEURE.fullmatch(morceau):
+        return False
+    if (m := _NOMBRE.fullmatch(morceau)) is None:
+        lus = jetons(morceau)  # « quatre-vingt-dix-sept »
+        return not (
+            len(lus) == 1 and lus[0].est_nombre and re.fullmatch(r"[^\W\d_]+(?:-[^\W\d_]+)+", morceau)
+        )
+    chiffres, suite = m["chiffres"], sans_accents(m["suite"])
+    mesure = unite(suite) in UNITES_CONNUES or suite in ("am", "pm") or (suite and suite[-1] in "€$£")
+    if suite and not mesure:
+        return True  # « 12a », « 802.11a »
+    if re.fullmatch(r"\d{1,2}\.\d{2}", chiffres) and "h" in (unite(suite), unite(suivant)):
+        return True  # « 1.30 h » : 1 h 30 ou 1,3 h
+    if re.match(r"0\d", chiffres) and unite(suivant) != "h":
+        return True  # « 0042 », « 01000 »
+    if len(re.sub(r"\D", "", chiffres)) > 15:
+        return True  # au-delà, deux nombres voisins se confondent dans un flottant
+    if chiffree or chiffres.isdigit():
+        return False
+    if reference and m["sep"] and re.fullmatch(r"\d{1,3}[.,]\d{3}", chiffres):
+        return True  # « 1.500 € » : 1 500 ou 1,5
+    return (
+        not mesure and not re.search(r"[$€£]", morceau) and unite(sans_accents(suivant)) not in UNITES_CONNUES
+    )
+
+
+def _opaques(texte: str, chiffree: bool, reference: bool = False) -> set[str]:
+    m = _morceaux(texte)
+    return {x for x, suivant in zip(m, [*m[1:], ""], strict=True) if _opaque(x, suivant, chiffree, reference)}
 
 
 def _pleins(mots: Sequence[Jeton], omis: Set[str]) -> list[str]:
-    return [x.forme or str(x.valeurs) for x in mots if not _neutre(x) and x.forme not in omis]
+    return [_DE.get(x.forme, x.forme) or str(x.valeurs) for x in mots if x.forme not in _ARTICLES | omis]
 
 
 def _sans_sujet(question: str, reponse: list[Jeton]) -> list[Jeton]:
     """« Canberra » dans « La capitale de l'Australie est Canberra », si la question est « Quelle est la capitale de
-    l'Australie ? » ; la réponse entière sinon."""
+    l'Australie ? » ; la réponse entière sinon. Une préposition changée change le sujet (« au Canada », « du
+    Canada »), et deux questions en ont deux."""
+    if question.count("?") > 1:
+        return reponse
     q = jetons(question)
     for k, (x, verbe) in enumerate(pairwise(q)):
         if x.forme in _QUEL and verbe.forme in _PRESENT:
             sujet = list(takewhile(lambda y: y.forme != "?", q[k + 2 :]))
             # « Ce pays : Brésil » : le nom générique est facultatif.
+            introduction = _pleins(q[:k], _PONCTUATION)  # « D'après le document, quelle est… »
+            if introduction and _pleins(reponse, _PONCTUATION)[: len(introduction)] == introduction:
+                debut = next(
+                    i for i in range(len(reponse)) if _pleins(reponse[: i + 1], set()) == introduction
+                )
+                reponse = reponse[debut + 1 :]
             omis = _PONCTUATION | {y.forme for y, suivant in pairwise(sujet) if suivant.forme == ":"}
             for i, mot in enumerate(reponse):
                 if mot.forme in _PRESENT and _pleins(sujet, omis) == _pleins(reponse[:i], omis) != []:
@@ -94,10 +176,18 @@ def _occurrences(mots: list[Jeton], suite: list[Jeton]) -> list[range]:
     """Places de `suite` dans la réponse. Un symbole court ne vaut que dans sa casse : « CO » n'est pas « Co »."""
     x = suite[0]
     symbole = len(suite) == 1 and len(x.forme) <= 3 and x.brut != x.forme and not x.est_nombre
+
+    def meme_mot(lu: Jeton, voulu: Jeton) -> bool:
+        """Accents compris : « annulé » n'est pas « annule »."""
+        code = voulu.est_nombre or voulu.forme in UNITES_CONNUES
+        return code or lu.brut.casefold() == voulu.brut.casefold()
+
     return [
         range(i, i + len(suite))
         for i in range(len(mots))
-        if commence_ici(mots, i, suite) and not (symbole and mots[i].brut != x.brut)
+        if commence_ici(mots, i, suite)
+        and all(map(meme_mot, mots[i : i + len(suite)], suite))
+        and not (symbole and mots[i].brut != x.brut)
     ]
 
 
@@ -150,17 +240,35 @@ class _Lecture:
         self.reste = [i for i in range(len(self.mots)) if i not in couverts]
         self.nombres = [i for i in self.reste if self.mots[i].est_nombre]
 
+    def _compte_ici(self, i: int) -> bool:
+        """Le mot en `i` est l'unité du nombre qui le précède, ou ce que la question compte."""
+        mot = self.mots[i].forme
+        return i > 0 and self.mots[i - 1].est_nombre and mot in UNITES_CONNUES | {self.compte}
+
     def lisible(self) -> bool:
-        """Chaque mot hors de la valeur est neutre, ou dit ce que le nombre compte."""
-        return all(
-            x.est_nombre
-            or _neutre(x)
-            or x.forme == "="
-            or (x.forme in _OPERATEURS and "=" in self.formes)
-            or (i > 0 and self.mots[i - 1].est_nombre and x.forme in UNITES_CONNUES | {self.compte})
-            for i in self.reste
-            for x in [self.mots[i]]
-        )
+        """Chaque mot hors de la valeur est neutre, ou dit ce que le nombre compte ; rien ne suit la dernière
+        valeur (« 30 €, c'est selon », « le Sud est »)."""
+        plusieurs = max((len(parts) for parts in self.references), default=1) > 1
+        dite = {x.forme for x in self.q}
+        nombre_ou_unite = [x.est_nombre or x.forme in UNITES_CONNUES for x in self.mots]
+
+        def compris(i: int) -> bool:
+            x = self.mots[i]
+            if x.forme in _OPERATEURS:  # « x = 3 » : une inconnue, pas une multiplication
+                return (
+                    "=" in self.formes
+                    and 0 < i < len(self.mots) - 1
+                    and all(nombre_ou_unite[i - 1 : i + 2 : 2])
+                )
+            if x.forme in _RESTE:
+                return any(mot.startswith(("rest", "left")) for mot in dite)
+            if plusieurs and x.brut.lower() in _PREPOSITIONS:
+                return False
+            return x.est_nombre or _neutre(x) or x.forme == "=" or self._compte_ici(i)
+
+        fin = max([place.stop for place in self.cibles] or [i + 1 for i in self.nombres] or [0])
+        apres = all(self._compte_ici(i) for i in self.reste if i >= fin)
+        return apres and all(map(compris, self.reste))
 
     def unite_demandee(self, i: int) -> bool:
         """L'unité qui suit le nombre en `i` est celle que la question compte (« combien de mètres »), ou à défaut
@@ -194,7 +302,9 @@ class _Lecture:
         """Faux si la réponse donne une autre valeur à la place d'une référence chiffrée. Une référence en mots a
         trop de synonymes : son absence se juge."""
         if self.attendu is not None:
-            attendus, unites = [self.attendu], set[str]()
+            # Les autres réponses acceptées (« 197 » pour 195) ne sont pas fausses non plus.
+            acceptes = [v for parts in self.references for suite in parts for x in suite for v in x.valeurs]
+            attendus, unites = [self.attendu, *acceptes], set[str]()
         else:
             quantites = [parts[0] for parts in self.references if len(parts) == 1 and len(parts[0]) <= 2]
             quantites = [s for s in quantites if (s[0].est_nombre and not s[-1].est_nombre) or len(s) == 1]
@@ -210,7 +320,7 @@ class _Lecture:
             return None
         for i in self.nombres:
             for v in self.mots[i].valeurs:
-                if any(_proche(a, v) or (suivante == "h" and meme_nombre(abs(a - v), 12)) for a in attendus):
+                if any(_proche(a, v) or (suivante == "h" and abs(a - v) in (12, 24)) for a in attendus):
                     return None
         # Une fraction (« 3/9 ») ou une autre unité se discutent.
         if self.formes[dernier] or not self.unite_demandee(dernier) or (unites and suivante not in unites):
@@ -222,7 +332,16 @@ def verdict_certain(
     question: str, acceptees: Sequence[str], attendu: float | None, reponse: str
 ) -> bool | None:
     """Vrai ou faux si la réponse se lit en entier et ne donne qu'une valeur, None sinon."""
-    references = [p for a in acceptees if (p := parties(a))]
+    # Une version, un code, une plage : la réponse et la référence portent le même, ou le contrôle se tait.
+    chiffree = attendu is not None
+    lus, dans_reponse = set(_morceaux(reponse)), _opaques(reponse, chiffree)
+    comparables = [
+        a
+        for a in acceptees
+        if (chiffree and not dans_reponse)
+        or (dans_reponse <= set(_morceaux(a)) and _opaques(a, chiffree, reference=True) <= lus)
+    ]
+    references = [p for a in comparables if (p := parties(a))]
     lecture = _Lecture(question, references, attendu, reponse)
     seuls = [parts[0][0].forme for parts in references if len(parts) == 1 and len(parts[0]) == 1]
     if attendu is None and seuls and seuls[0] in _OUI_NON:
@@ -231,6 +350,8 @@ def verdict_certain(
         nu = lecture.formes[0] if len(lecture.formes) == 1 else ""
         negative = _NEGATIONS & {x.forme for x in lecture.q}
         return _OUI_NON[nu] is _OUI_NON[seuls[0]] if nu in _OUI_NON and not negative else None
-    if not lecture.mots or not lecture.lisible():
+    if not lecture.mots or (chiffree and dans_reponse) or not lecture.lisible():
         return None
-    return lecture.juste() if lecture.cibles else lecture.faux()
+    if lecture.cibles:
+        return lecture.juste()
+    return lecture.faux() if len(comparables) == len(acceptees) else None

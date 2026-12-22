@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import cache
 
-_ESPACES = " \u00a0\u202f\u2009\u2007"
+ESPACES = " \u00a0\u202f\u2009\u2007"
 _MOINS = "-\u2212\u2013"
 
 
@@ -53,13 +53,16 @@ _NETTOYAGE: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] =
     (re.compile(r"\.{2,}"), "\u2026"),
     # Sigles à points : « D.C. », « p.m. ».
     (re.compile(r"\b(?:[^\W\d_]\.){2,}"), lambda m: m.group(0).replace(".", "")),
+    # « 9.30 am » : le point anglais des heures ; « .5 » : zéro sous-entendu.
+    (re.compile(r"\b(\d{1,2})\.(\d{2})(?=\s?[ap]m\b)", re.IGNORECASE), r"\1:\2"),
+    (re.compile(r"(?<![\w.,])\.(?=\d)"), "0."),
 ]
 _DECOUPE = re.compile(
     r"(?P<pseudo>\[[A-Z]+-\d+\])"
     r"|(?P<heure>\d{1,2}:\d{2}(?![:\d]))"
     r"|(?P<barre>\d+(?:/\d+)+)"
     rf"|(?P<nombre>(?:(?<![\w)\]%])[{_MOINS}])?"
-    rf"(?:\d{{1,3}}(?:[{_ESPACES}]\d{{3}})+(?!\d)(?:[.,]\d+)?"
+    rf"(?:\d{{1,3}}(?:[{ESPACES}]\d{{3}})+(?!\d)(?:[.,]\d+)?"
     r"|\d{1,3}(?P<sep>[.,'])\d{3}(?:(?P=sep)\d{3})*(?!\d)(?:[.,]\d+)?"
     r"|\d+(?:[.,]\d+)?))"
     r"|(?P<code>(?<!\d)[^\W\d_]+\d\w*)"
@@ -77,7 +80,7 @@ def sans_accents(texte: str) -> str:
 def _en_chiffres(brut: str) -> tuple[float, ...]:
     """Lectures d'un nombre écrit en chiffres."""
     signe = -1.0 if brut[0] in _MOINS else 1.0
-    chiffres = re.sub(f"[{_ESPACES}]", "", brut.lstrip(_MOINS))
+    chiffres = re.sub(f"[{ESPACES}]", "", brut.lstrip(_MOINS))
     m = _GROUPES.fullmatch(chiffres)
     if m is None or m.group(1).startswith("0"):
         return (signe * float(chiffres.replace(",", ".")),)
@@ -280,12 +283,17 @@ def unite(forme: str) -> str:
     return _UNITES.get(forme, forme)
 
 
-def _bruts(texte: str) -> list[Jeton]:
-    """Jetons du texte tel qu'il est écrit : chiffres lus, mots sans accent."""
+def nettoie(texte: str) -> str:
+    """Texte sans son habillage (LaTeX, markdown, marqueurs de citation), homographes levés."""
     for motif, remplace in _NETTOYAGE:
         texte = motif.sub(remplace, texte)
+    return texte
+
+
+def _bruts(texte: str) -> list[Jeton]:
+    """Jetons du texte tel qu'il est écrit : chiffres lus, mots sans accent."""
     out: list[Jeton] = []
-    for m in _DECOUPE.finditer(texte):
+    for m in _DECOUPE.finditer(nettoie(texte)):
         brut = m.group(0)
         if m.lastgroup == "heure":
             heures, minutes = brut.split(":")

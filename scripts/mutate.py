@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -186,6 +187,10 @@ def mutants(module: str, source: str | None = None) -> list[Mutant]:
     return resultat
 
 
+# Mutants comptés tués par délai dépassé : une boucle infinie, ou une machine trop chargée. Leur nombre est affiché.
+DELAIS: list[Mutant] = []
+
+
 class EssaiImpossible(RuntimeError):
     """Les tests n'ont pas pu juger : compter l'essai comme « tué » gonflerait la note."""
 
@@ -240,6 +245,7 @@ def _tue(mutant: Mutant, copie: Path, delai: float | None = None) -> bool:
     try:
         return not _tests_verts(mutant.module, copie, delai)[0]
     except subprocess.TimeoutExpired:
+        DELAIS.append(mutant)
         return True
     finally:
         cible.write_text(original, encoding="utf-8")
@@ -263,10 +269,18 @@ def executer(liste: list[Mutant], travailleurs: int) -> list[tuple[Mutant, bool]
         durees = dict(zip(modules, pool.map(_temoin, modules, copies), strict=False))
         print("Témoin vert : " + ", ".join(f"{m} {d:.0f} s" for m, d in durees.items()), flush=True)
 
+        arret = threading.Event()
+
         def lot(i: int) -> list[tuple[Mutant, bool]]:
             sortie = []
             for m in liste[i::travailleurs]:
-                tue = _tue(m, copies[i], max(DELAI_MIN_S, DELAI_TEMOINS * durees[m.module]))
+                if arret.is_set():  # un autre lot n'a pas pu juger : aucune note, inutile de continuer
+                    break
+                try:
+                    tue = _tue(m, copies[i], max(DELAI_MIN_S, DELAI_TEMOINS * durees[m.module]))
+                except EssaiImpossible:
+                    arret.set()
+                    raise
                 sortie.append((m, tue))
                 print(
                     f"  {'tué     ' if tue else 'SURVIVANT'} {m.module}:{m.ligne} {m.operateur} ({m.detail})",
@@ -279,14 +293,21 @@ def executer(liste: list[Mutant], travailleurs: int) -> list[tuple[Mutant, bool]
 
 def modules_changes(reference: str) -> list[str]:
     """Modules mutés dont le fichier diffère de la référence git (branche, étiquette ou commit)."""
-    sortie = subprocess.run(
-        ["git", "diff", "--name-only", reference, "--", "src/evalab"],
-        cwd=RACINE,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout
+    # Fichiers suivis qui diffèrent, puis modules neufs que git ne suit pas encore.
+    commandes = (["diff", "--name-only", reference], ["ls-files", "--others", "--exclude-standard"])
+    sortie = ""
+    for commande in commandes:
+        res = subprocess.run(
+            ["git", *commande, "--", "src/evalab"],
+            cwd=RACINE,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if res.returncode:
+            raise EssaiImpossible(f"référence git illisible ({reference}) : {res.stderr.strip()}")
+        sortie += res.stdout
     changes = {ligne.removeprefix("src/evalab/") for ligne in sortie.splitlines()}
     return [m for m in MODULES if m in changes]
 
@@ -300,7 +321,15 @@ def main() -> int:
     parser.add_argument("--lister", action="store_true", help="Affiche les mutants sans les exécuter.")
     parser.add_argument("--travailleurs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = parser.parse_args()
-    modules = args.module or (modules_changes(args.modifies) if args.modifies else list(MODULES))
+    if args.travailleurs < 1 or (args.module and args.modifies):
+        parser.error("--travailleurs vaut au moins 1 ; --module et --modifies ne vont pas ensemble")
+    if inconnus := set(args.module or ()) - MODULES.keys():
+        parser.error(f"module sans tests déclarés : {', '.join(sorted(inconnus))}")
+    try:
+        modules = args.module or (modules_changes(args.modifies) if args.modifies else list(MODULES))
+    except EssaiImpossible as e:
+        print(f"Aucune note : {e}", file=sys.stderr)
+        return 2
     if not modules:
         print(f"Aucun module muté n'a changé depuis {args.modifies}.")
         return 0
@@ -322,6 +351,10 @@ def main() -> int:
     tues = sum(t for _, t in resultats)
     taux = tues / len(resultats) if resultats else 0.0
     print(f"Total : {tues} / {len(resultats)} mutants tués = {taux:.1%} (seuil {SEUIL:.0%})")
+    if DELAIS:
+        print(
+            f"  dont {len(DELAIS)} par délai dépassé (boucle infinie, ou machine trop chargée : à vérifier)"
+        )
     return 0 if taux >= SEUIL else 1
 
 

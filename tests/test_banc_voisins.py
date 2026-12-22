@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from evalab import pseudo as pseudo_module
 from evalab.pseudo import Pseudonymiseur
 
 Tirage = Callable[[random.Random], str]
@@ -120,6 +121,13 @@ def _p33(v: str, sep: str = " ") -> str:
     return sep.join(_coupe(v[1:], 1, 2, 2, 2, 2))
 
 
+# Un NIR sans clé, collé, n'est reconnu qu'annoncé : toutes les tournures courantes comptent.
+ANNONCES_NIR = """Mon numéro de sécurité sociale est le {}|**NIR** : {}|\\| NIR \\| {}|NIR;{}|<td>NIR</td><td>{}</td>
+NIR – {}|NIR — {}|mon NIR c'est {}|NIR du patient : {}|n° de sécurité sociale de l'assuré : {}|sécurité  sociale {}
+NIR (13 chiffres) : {}|num SS {}|numéro de SS : {}|NSS {}|"nir_assure": "{}"|"numero_securite_sociale": "{}"|Ma sécu, c'est bien le {}"""
+ANNONCES_NIR = [x.replace("¦", "|") for x in ANNONCES_NIR.replace("\\|", "¦").replace("\n", "|").split("|")]
+
+
 ECRITURES: dict[str, tuple[Tirage, list[Callable[[str], str]]]] = {
     "téléphone": (
         _tel,
@@ -149,6 +157,25 @@ ECRITURES: dict[str, tuple[Tirage, list[Callable[[str], str]]]] = {
             lambda v: f"0033 (0){_p33(v)}",
             lambda v: f"+ 33 {_p33(v)}",
             lambda v: "+33 {} {} {}".format(*_coupe(v[1:], 3, 3, 3)),
+            lambda v: "+33 {} {} 000".format(*_coupe(v[1:], 3, 3)),
+            # Saisies mélangées, liens et pages web.
+            lambda v: "{} {} {} {}-{}".format(*_coupe(v, *PAIRES)),
+            lambda v: "{} {}.{}.{}.{}".format(*_coupe(v, *PAIRES)),
+            lambda v: "{}.{}.{} {} {}".format(*_coupe(v, *PAIRES)),
+            lambda v: "{} {}.{}.{}".format(*_coupe(v, 4, 2, 2, 2)),
+            *_joint(
+                PAIRES, "%20", "+", "_", "\u00b7", ". ", "\u2003", "\u2012", "&#8209;", "&#8201;", "&ensp;"
+            ),
+            lambda v: f"tel:%2B33{v[1:]}",
+            lambda v: f"&#43;33 {_p33(v)}",
+            lambda v: f"(0){_p33(v)}",
+            lambda v: f"17:09:09 {' '.join(_coupe(v, *PAIRES))}",
+            lambda v: f"2026-05-06 - {'-'.join(_coupe(v, *PAIRES))}",
+            lambda v: f"{'.'.join(_coupe(v[:4], 2, 2))}.28.03.99 12h30".replace(
+                "28.03.99", ".".join(_coupe(v[4:], 2, 2))
+            ),
+            lambda v: f"08.11.20 {'.'.join(_coupe(v, *PAIRES))}",
+            lambda v: f"16.04.24. {'.'.join(_coupe(v, *PAIRES))}.",
         ],
     ),
     "mobile sans plus": (_mobile, [lambda v: f"33{v[1:]}", lambda v: f"33 {_p33(v)}"]),
@@ -162,6 +189,15 @@ ECRITURES: dict[str, tuple[Tirage, list[Callable[[str], str]]]] = {
             lambda v: f"IBAN{v}",
             lambda v: f"{v}BICAGRIFRPP",
             lambda v: f"{v[:2]} {v[2:4]} " + " ".join(_coupe(v[4:], *QUATRE)),
+            # Collé à un nom de fichier, à un mot, coupé par une citation ou une balise.
+            lambda v: f"RIB_{v}.pdf",
+            lambda v: f"{v}_jean.pdf",
+            lambda v: f"compte{v}",
+            lambda v: " ".join(_coupe(v, *QUATRE)) + "Titulaire",
+            lambda v: "Votre IBAN :\\n" + " ".join(_coupe(v, *QUATRE)),
+            lambda v: "> " + "\n> ".join(" ".join(_coupe(m, *QUATRE)) for m in _coupe(v, 12)),
+            lambda v: "<br>".join(" ".join(_coupe(m, *QUATRE)) for m in _coupe(v, 12)),
+            *_joint(QUATRE, " - ", "%20"),
         ],
     ),
     "carte": (
@@ -169,6 +205,7 @@ ECRITURES: dict[str, tuple[Tirage, list[Callable[[str], str]]]] = {
         [
             *_joint(QUATRE, *ESPACES, *CODES_ESPACE, "-", ".", ""),
             *_joint((8,), " "),
+            *_joint(QUATRE, "  ", " - "),
             lambda v: " ".join(_coupe(v, *QUATRE)) + " 123",
             lambda v: " ".join(_coupe(v, *QUATRE)) + " 12/27",
         ],
@@ -184,6 +221,11 @@ ECRITURES: dict[str, tuple[Tirage, list[Callable[[str], str]]]] = {
             lambda v: " ".join(_coupe(v[:13], *ECRITURES_NIR)) + f" clé {v[13:]}",
             lambda v: f"NIR : {v[:13]}",
             lambda v: f"numéro de sécurité sociale {v[:13]}",
+            lambda v: "  ".join(_coupe(v, *ECRITURES_NIR, 2)),
+            lambda v: f"{v[:13]} clé {v[13:]}",
+            lambda v: f"{v[:13]} / {v[13:]}",
+            lambda v: f"{v[:13]} ({v[13:]})",
+            *(lambda v, m=m: m.format(v[:13]) for m in ANNONCES_NIR),
         ],
     ),
     "adresse": (
@@ -323,8 +365,9 @@ def test_valeurs_voisines_masquees(pseudo: Pseudonymiseur) -> None:
 
 
 def _siret(r: random.Random) -> str:
-    v = _luhn(r.choice("456789") + _ch(r, 12))
-    return " ".join(_coupe(v, 3, 3, 3, 5)) if r.random() < 0.5 else v
+    v = _luhn(r.choice(["30", "33", "36", "38", "39", *"456789"]) + _ch(r, 13))[:14]
+    v = _luhn(v[:13])
+    return r.choice([" ".join(_coupe(v, 3, 3, 3, 5)), f"SIRET {v}", f"n° SIRET : {v}", f"le SIRET est {v}"])
 
 
 # Un texte ordinaire par gabarit. Les nombres y sont tirés au hasard ; aucun n'est une donnée personnelle.
@@ -338,7 +381,9 @@ commande n° 2024-06xxxx|commande n° 24121800xxxxx|dossier ABxx xxxx xxxx|dossi
 facture FA2024-00xxx|référence 1 23 45 67 890 1xx|colis 6A1234567xxxx|ticket 2024-12-18-00xxx|SIREN 552 100 554
 TVA FR40 552100554|EAN 30176204xxxxx|ISBN 978-2-07-03xxxx-8|IMEI 3569380356xxxxx|code postal 75012, 69003, 13001
 version 1.2.3 puis 1.2.4-rc1|IP 192.168.1.10, 10.0.0.xx et 192.168.100.200:8080|ISO 9001:2015, NF 525
-loi n° 2004-575 du 21 juin 2004|article L121-16-1 du code|48.85xxxx, 2.35xxxx|Pi vaut 3.141592653589793
+période 2024-0x-1x - 2024-0x-2x|2024-0x-1x – 2025-1x-2x|du 05-01-2024 - 1x-02-2024|05/0x/2024 / 1x/02/2024
+05-01-24 - 1x-02-24|2025-04-14 - 95xxxx|CMD-0383xx 2024-03-06|2024-0x-1x 2024-0x-2x|05-01-24 1x-02-24
+55 600 817 + 33 326 883|+48.856614, +2.352222|loi n° 2004-575 du 21 juin 2004|article L121-16-1 du code|48.85xxxx, 2.35xxxx|Pi vaut 3.141592653589793
 0,000123456789|horodatage 17333946xxxxx|composez le 36 39|numéro vert 0 800 123 456|ratio 16/9, 4K, 60 i/s
 0x1F2A 0x00FF 0x1234|chapitre 3.2.1, page 12, ligne 45|score 21-19, 18-21, 21-15|taille 38/40, réf. 12-34""".replace(
     "\n", "|"
@@ -377,6 +422,10 @@ def test_texte_ordinaire_intact(pseudo: Pseudonymiseur) -> None:
         "AB12 " * 8_000,
         "+1" * 20_000,
         "'a" * 1_500,
+        "001 " * 15_000,
+        "002 145 387 " * 5_000,
+        "sécu " * 10_000,
+        "FR76\n        " * 5_000,
     ],
     ids=lambda t: t[:12],
 )
@@ -398,3 +447,44 @@ def test_jetons_d_une_table_existante_gardes(tmp_path: Path) -> None:
     assert p.texte("+33 612 345 678") == "[TEL-7]"
     assert p.texte("1 85 05 78 006 084 91") == "[NIR-4]"
     assert p.texte("+33 6 98 76 54 32") == p.texte("33698765432") == "[TEL-8]"
+
+
+def test_nir_sans_cle_suivi_d_un_telephone(pseudo: Pseudonymiseur) -> None:
+    """Le « 07 » du mobile passait pour la clé du NIR : huit chiffres du téléphone restaient."""
+    r = random.Random(8)
+    for _ in range(300):
+        nir, tel = _nir(r)[:13], _mobile(r)
+        sortie = pseudo.texte(" ".join(_coupe(nir, *ECRITURES_NIR)) + " " + " ".join(_coupe(tel, *PAIRES)))
+        assert re.fullmatch(r"\[NIR-\d+\] \[TEL-\d+\]", sortie), (nir, tel, sortie)
+
+
+def test_une_personne_un_jeton(tmp_path: Path) -> None:
+    table = tmp_path / "table.json"
+    table.write_text('{"NIR:185057800608491": "[NIR-4]"}', encoding="utf-8")
+    p = Pseudonymiseur(table, ["Jean Dupont", "Lecœur"])
+    assert p.texte("1 85 05 78 006 084") == p.texte("NIR : 1850578006084")[6:] == "[NIR-4]"
+    assert (
+        len({p.texte(x) for x in ("0612345678", "+330612345678", "(0)6 12 34 56 78", "+33 6 12 34 56 78")})
+        == 1
+    )
+    noms = ["Jean Dupont", "DUPONT Jean", "jean.dupont", "jean_dupont", "**Jean** **Dupont**", "Dupont jean"]
+    assert len({p.texte(x).strip("*") for x in noms}) == 1
+    assert p.texte("Mme Lecoeur") == p.texte("Mme Lecœur") == "Mme [NOM-2]"
+    assert p.texte("[ID-0612345678]") == "[ID-0612345678]"
+
+
+def test_autre_numero_pres_d_un_nir_annonce(pseudo: Pseudonymiseur) -> None:
+    for texte in ("NIR inconnu, commande 1850578006084", "Ma sécu : voir facture 1850578006084"):
+        assert pseudo.texte(texte) == texte
+
+
+def test_table_ecrite_une_fois_par_texte(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mille contacts dans un texte : la table était réécrite mille fois (22 s)."""
+    ecritures = []
+    vraie = pseudo_module.ecrire_table
+    monkeypatch.setattr(pseudo_module, "ecrire_table", lambda c, v: (ecritures.append(c), vraie(c, v)))
+    p = Pseudonymiseur(tmp_path / "table.json")
+    sortie = p.texte("\n".join(f"Client {i} ; 06{i:08d}" for i in range(1000)))
+    assert len(ecritures) == 2  # la table et ses dates
+    assert sortie.count("[TEL-") == 1000 and "[TEL-1000]" in sortie
+    assert Pseudonymiseur(tmp_path / "table.json").texte("0600000999") == "[TEL-1000]"

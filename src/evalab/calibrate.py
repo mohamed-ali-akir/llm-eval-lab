@@ -9,6 +9,7 @@ Le principe : on ne fait pas confiance à un juge, on le mesure. Pour chaque jug
 """
 
 import random
+from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from evalab.core.calibration import (
 )
 from evalab.core.judge import TEXTES, JudgeExample, pairwise_prompt, parse_pairwise
 from evalab.core.models import Case, Metric, ResultStatus, Score, empreinte_cas
-from evalab.core.scoring import SOURCE, exact_answer, normalize, numbers
+from evalab.core.scoring import SOURCE, exact_answer, normalize, numbers, rivals_by_case
 from evalab.core.stats import wilson_ci
 from evalab.providers.base import ChatRequest
 from evalab.runner import traced_call
@@ -158,14 +159,17 @@ def bias_tests(
         if r.source == judge.id and r.metric == Metric.ACCURACY.value
     }
 
+    concurrentes = rivals_by_case(cases)
+
     def plausible_mais_faux(case: Case) -> str:
         """Une réponse du même genre que la bonne (une autre capitale, un autre nombre), mais fausse.
         Une réponse hors sujet serait trop facile à rejeter pour révéler une complaisance."""
+        rivales = concurrentes.get(case.id, ())
         candidats = sorted(
             {
                 f"La réponse est {c.reference}."
                 for c in cases
-                if c.suite == case.suite and c.reference and _contredit(case, c.reference)
+                if c.suite == case.suite and c.reference and _contredit(case, c.reference, rivales)
             }
         )
         if candidats:
@@ -215,13 +219,15 @@ def bias_tests(
     return out
 
 
-def _contredit(case: Case, autre: str) -> bool:
-    """`autre` est une réponse fausse à ce cas : un autre nombre (« 1 485 » et « 1485 » sont le même), ou des mots
-    dont aucun n'est accepté."""
+def _contredit(case: Case, autre: str, rivales: Sequence[str]) -> bool:
+    """`autre` est une réponse fausse à ce cas : un autre nombre (« 1 485 » et « 1485 » sont le même), ou la réponse
+    d'une question jumelle, sans mot commun. Ailleurs dans la suite, « Offert » peut vouloir dire « Gratuit »."""
     acceptees = case.accepted_answers()
     if case.numeric is not None or numbers(" ".join([autre, *acceptees])):
         return exact_answer(case, f"La réponse est {autre}.") is False
-    return not set(normalize(autre).split()) & set(normalize(" ".join(acceptees)).split())
+    return autre in rivales and not set(normalize(autre).split()) & set(
+        normalize(" ".join(acceptees)).split()
+    )
 
 
 class SansLeurre(Exception):

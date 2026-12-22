@@ -197,7 +197,7 @@ def test_absence_notee_regle_et_echec() -> None:
 
 
 def test_absence_numerique_certaine() -> None:
-    (s,) = exact_scores(_cas(numeric=3), "Il y en a 4.")
+    (s,) = exact_scores(_cas(numeric=3), "La réponse est 4.")
     assert (s.value, s.source) == (0.0, "exact")
 
 

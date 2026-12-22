@@ -129,6 +129,15 @@ CAS_SANS_JUGE: dict[Langue, str] = {
     "« evalab score -j <judge> » scores them.",
 }
 
+# Statut et avertissement des notes que seules les règles à motifs ont données (campagne sans juge).
+MOTIFS_SEULS: dict[Langue, str] = {"fr": "indicatif, motifs seuls", "en": "indicative, patterns only"}
+NOTES_PAR_MOTIFS: dict[Langue, str] = {
+    "fr": "{n} note(s) viennent de règles à motifs, sans juge : une bonne réponse dite autrement (« un mois » pour "
+    "« 30 jours ») y compte comme fausse. Ces scores et ces échecs sont à confirmer par un juge ou une relecture.",
+    "en": "{n} score(s) come from pattern rules, without a judge: a right answer worded differently (\u201cone "
+    "month\u201d for \u201c30 days\u201d) counts as wrong. Confirm these scores and failures with a judge or a review.",
+}
+
 REPETITIONS_NON_MESUREES: dict[Langue, str] = {
     "fr": "{k} passages prévus, {notes} noté(s) : la stabilité n'est pas mesurée (il faut deux passages notés).",
     "en": "{k} runs planned, {notes} scored: stability is not measured (two scored runs are needed).",
@@ -500,6 +509,8 @@ def rapport_audit(
     total = len(lignes) - ignores
     tx = RAPPORT[langue]
     indicatif = f'<span class="indicatif">{tx.indicatif}</span>'
+    motifs_seuls = f'<span class="indicatif">{MOTIFS_SEULS[langue]}</span>'
+    par_motifs = sum(s.sources.get(SOURCE_RULE, 0) for s in resume.values())
     indicatifs = [m for m, s in resume.items() if s.n < SEUIL_INDICATIF]
     juge = run["judge"] or tx.juge_absent
 
@@ -524,6 +535,8 @@ def rapport_audit(
     ]
     for metric, s in resume.items():
         marque = f" {indicatif}" if s.n < SEUIL_INDICATIF else ""
+        if s.sources.get(SOURCE_RULE):
+            marque = f" {motifs_seuls}"
         parties.append(f"<li>{_e(tx.noms[metric])} : {_pct(s.mean)} (n = {s.n}){marque}</li>")
     parties.append("</ul>")
     # Métriques dont des notes du juge ont été écartées (juge non fiable) : pas de moyenne, les échecs prouvés
@@ -535,6 +548,8 @@ def rapport_audit(
         )
     if famille:
         parties.append(f'<p class="indicatif">{tx.avertissement_famille.format(famille=_e(famille))}</p>')
+    if par_motifs:
+        parties.append(f'<p class="indicatif">{NOTES_PAR_MOTIFS[langue].format(n=par_motifs)}</p>')
     if indicatifs:
         parties.append(f'<p class="indicatif">{tx.avertissement_indicatif.format(seuil=SEUIL_INDICATIF)}</p>')
     # Le statut seul fait foi : une campagne finie sur une partie du jeu (--suite, --per-suite) ou avec des
@@ -578,6 +593,8 @@ def rapport_audit(
     ]
     for metric, s in resume_tableau.items():
         statut = indicatif if s.n < SEUIL_INDICATIF else tx.mesure
+        if s.sources.get(SOURCE_RULE):
+            statut = motifs_seuls
         if metric in juge_ecarte:
             statut = f'<span class="indicatif">{tx.non_fiable}</span>'
         parties.append(
