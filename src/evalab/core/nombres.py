@@ -25,10 +25,9 @@ class Jeton:
         return bool(self.valeurs)
 
 
-_NETTOYAGE: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] = [
-    # Marqueurs de citation (« [1] », « [2][3] », « 【4†source】 ») : pas des nombres de la réponse.
-    (re.compile(r"\[\d+(?:\s*[-,]\s*\d+)*\]|【[^】]*】"), " "),
-    # LaTeX : espaces fines, séparateurs entre accolades, habillage.
+type _Regle = tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]
+# LaTeX : espaces fines, séparateurs entre accolades, habillage.
+_LATEX: list[_Regle] = [
     (re.compile(r"\\[,;:!]|\\ |(?<=\d)~(?=\d)"), "\u202f"),
     (re.compile(r"\{([.,])\}"), r"\1"),
     (re.compile(r"\\(?:text|textbf|mathrm|mathbf|boxed)\{([^{}]*)\}"), r"\1"),
@@ -37,16 +36,20 @@ _NETTOYAGE: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] =
     (re.compile(r"\\([%$€#])"), r"\1"),
     (re.compile(r"\\[()\[\]]"), " "),
     (re.compile(r"(?<![\w$])\$(?=\S)([^$\n]*[^$\s])\$(?!\d)"), r"\1"),
+]
+_NETTOYAGE: list[_Regle] = [
+    # Marqueurs de citation (« [1] », « [2][3] », « 【4†source】 ») : pas des nombres de la réponse.
+    (re.compile(r"\[\d+(?:\s*[-,]\s*\d+)*\]|【[^【】]*】"), " "),
+    *_LATEX,
     # Markdown, sans perdre une multiplication (« 7*15 »).
     (re.compile(r"(?<=\d) ?\* ?(?=\d)"), "×"),
     (re.compile(r"[*`]|(?<!\w)_++|(?<!_)_++(?!\w)|^#+ ", re.MULTILINE), ""),
     (re.compile(r"[’ʼ]"), "'"),
     (re.compile(r"n't\b", re.IGNORECASE), " not"),
     (re.compile(r"\b(it|that|what|there|here|who|where)'s\b", re.IGNORECASE), r"\1 is"),
-    # Homographes une fois l'accent ou l'apostrophe perdus : « né » et « ne », « où » et « ou », « à l'est ».
-    (re.compile(r"\bné\b", re.IGNORECASE), "née"),
-    (re.compile(r"\boù\b", re.IGNORECASE), "where"),
-    (re.compile(r"\bl'est\b", re.IGNORECASE), "l'orient"),
+    # Homographes une fois l'accent ou l'apostrophe perdus : « né » et « ne », « où » et « ou », « à l'est ». La
+    # marque ajoutée est une lettre que personne n'écrit : aucun autre mot ne se confond avec eux.
+    (re.compile(r"\b(né|où|l'est)\b", re.IGNORECASE), "\\1\u02b9"),
     (re.compile(r"\bd'après\b", re.IGNORECASE), "selon"),
     # Entre deux nombres, un tiret est une soustraction ou un intervalle.
     (re.compile(r"(?<=\d) ?[-\u2013\u2014] ?(?=\d)"), " \u2212 "),
@@ -240,7 +243,7 @@ _UNITES = {
         "pouce": "in inch inches pouce pouces",
         "kg": "kg kilo kilos kilogramme kilogrammes kilogram kilograms",
         "g": "g gramme grammes gram grams",
-        "tonne": "t tonne tonnes ton tons",
+        "tonne": "t tonne tonnes",
         "l": "l litre litres liter liters",
         "go": "go",
         "mo": "mo",
@@ -285,9 +288,13 @@ def unite(forme: str) -> str:
     return _UNITES.get(forme, forme)
 
 
-def nettoie(texte: str) -> str:
+def sans_latex(texte: str) -> str:
+    return nettoie(texte, _LATEX)
+
+
+def nettoie(texte: str, regles: list[_Regle] = _NETTOYAGE) -> str:
     """Texte sans son habillage (LaTeX, markdown, marqueurs de citation), homographes levés."""
-    for motif, remplace in _NETTOYAGE:
+    for motif, remplace in regles:
         texte = motif.sub(remplace, texte)
     return texte
 
@@ -330,7 +337,9 @@ def _lit_les_lettres(bruts: list[Jeton]) -> list[Jeton]:
         apres = formes[i + 2] if i + 2 < len(j) else ""
         if j[i].est_nombre:
             monnaie = apres in ("€", "$", "£") or (i > 0 and formes[i - 1] in ("€", "$", "£"))
-            facteur = _FACTEURS.get(suivant) or (_ABREGES.get(suivant) if monnaie or suivant == "k" else None)
+            # « 373 K » sans monnaie : des kelvins.
+            abrege = monnaie or (suivant == "k" and j[i + 1].brut == "k")
+            facteur = _FACTEURS.get(suivant) or (_ABREGES.get(suivant) if abrege else None)
             valeurs = tuple(v * (facteur or 1) for v in j[i].valeurs)
             out.append(replace(j[i], valeurs=valeurs))
             i += 2 if facteur else 1
@@ -368,9 +377,9 @@ def jetons(texte: str) -> list[Jeton]:
             i += 4 if "," in [y.forme for y in j[i : i + 3]] else 3
             continue
         if x.forme in ("am", "pm") and avant and (avant.est_nombre or avant.forme == "h"):
-            # « 5:30 PM », « 5 pm » : 17,5 h, 17 h.
+            # « 5:30 PM », « 5 pm » : 17,5 h, 17 h ; « h am/pm » est un format, sans nombre.
             rang = -1 if avant.est_nombre else -2
-            heure = out[rang].valeurs[0] if out[rang].est_nombre else 99.0
+            heure = next((v for y in out[rang:][:1] for v in y.valeurs), 99.0)
             if 0 < heure < 13:
                 out[rang:] = [Jeton("", x.brut, (heure % 12 + 12 * (x.forme == "pm"),)), Jeton("h", "h")]
                 i += 1

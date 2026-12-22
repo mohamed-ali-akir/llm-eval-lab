@@ -29,7 +29,9 @@ from evalab.pseudo import (
     PROVISOIRE,
     ecrire_table,
     effacer_provisoires,
+    effacer_table,
     lire_dates,
+    lire_table,
     rang_de,
     verrou_table,
 )
@@ -411,7 +413,7 @@ def _elaguer_table(mission: Mission, limite: str | None = None) -> int:
 
 
 def _elaguer_table_verrouillee(mission: Mission, table: Path, limite: str | None = None) -> int:
-    jetons: dict[str, str] = json.loads(table.read_text(encoding="utf-8"))
+    jetons = lire_table(table)
     dates = lire_dates(table)
     echus = {j for j in jetons.values() if limite and dates["vu"].get(j, limite) < limite}
     if echus:
@@ -451,11 +453,13 @@ def _retenir_rangs(dates: dict[str, dict[str, Any]], retires: set[str]) -> None:
 
 
 def _ecrire_table_et_dates(table: Path, jetons: dict[str, str], dates: dict[str, dict[str, Any]]) -> None:
-    ecrire_table(table.with_name(FICHIER_DATES), dates)
+    """La table d'abord : si elle ne peut pas changer (ouverte dans un autre programme), les dates restent, et la
+    relance retrouve ce qui est échu. L'inverse redonnait une durée entière à une valeur échue."""
     if jetons:
         ecrire_table(table, jetons)
-    elif table.is_file():
-        table.unlink()
+    else:
+        effacer_table(table)
+    ecrire_table(table.with_name(FICHIER_DATES), dates)
 
 
 def texte_sqlite(fichier: Path) -> bytes:

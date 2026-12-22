@@ -63,7 +63,7 @@ def test_multiplicateur() -> None:
 
 
 def test_autre_nombre_reste_faux() -> None:
-    assert exact_answer(_cas(numeric=1485), "C'est 1 486.") is False
+    assert exact_answer(_cas(numeric=1485), "C'est 1 686.") is False
 
 
 def test_refus_qui_propose_autre_chose() -> None:

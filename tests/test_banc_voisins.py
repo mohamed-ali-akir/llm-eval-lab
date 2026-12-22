@@ -517,7 +517,7 @@ def test_nir_annonce_une_fois_pour_toute_la_liste(pseudo: Pseudonymiseur, modele
 
 
 def test_suite_d_un_nir_sans_cle_gardee(pseudo: Pseudonymiseur) -> None:
-    for suite in ("12/05/2024", "39 ans", "75008 Paris"):
+    for suite in ("12/05/2024", "39 ans", "75008 Paris", "12h30", "12:30", "10 h"):
         assert re.fullmatch(rf"\[NIR-\d+\] {suite}", pseudo.texte(f"1 85 05 78 006 084 {suite}")), suite
 
 
@@ -711,3 +711,157 @@ def test_iban_de_chaque_longueur(pseudo: Pseudonymiseur, iban: str) -> None:
     for ecrit in (iban, " ".join(re.findall(".{1,4}", iban))):
         assert re.fullmatch(r"Compte \[IBAN-\d+\] 42 merci", pseudo.texte(f"Compte {ecrit} 42 merci")), ecrit
     assert re.fullmatch(r"\[IBAN-\d+\]Titulaire", pseudo.texte(f"{iban}Titulaire"))
+
+
+# --- Tour 20, 3e relecture --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "suite",
+    [
+        *(
+            " né le 12-05-1985 75008 Paris",
+            ", embauché le 2024-05-12 75008 Paris",
+            ". Demande n° 2026051200123",
+        ),
+        *('", "created_at": 1766400000123}', " ; code-barres 2012345678901", " client 2705123456789"),
+        *(" le 1766400000123", ";1766400000123;ok", "\nReçu le 12 05 1985 75008"),
+    ],
+)
+@pytest.mark.parametrize("annonce", ["", "NIR ", '{"nir": "'])
+def test_treize_chiffres_derriere_un_nir_gardes(pseudo: Pseudonymiseur, annonce: str, suite: str) -> None:
+    """« [NIR-1] » annonçait n'importe quels treize chiffres : dates, horodatages et références détruits."""
+    sortie = pseudo.texte(f"{annonce}185057800608491{suite}")
+    assert sortie.count("[NIR-") == 1 and sortie.endswith(suite), sortie
+    assert pseudo.texte(sortie) == sortie
+
+
+def test_date_et_code_postal_ne_font_pas_un_nir(pseudo: Pseudonymiseur) -> None:
+    for texte in ("NIR en attente, né le 12-05-1985 75008 Paris", "code INSEE 75056, EAN 2012345678901"):
+        assert pseudo.texte(texte) == texte
+
+
+GENS = ["Jean Dupont", "Jean Martin", "Thomas Bernard", "Marie Martin", "Karim Garcia"]
+DEUX_PERSONNES = [
+    ("Bonjour Mme Dupont, Jean Martin vous rappelle.", "Bonjour Mme Dupont, {1} vous rappelle."),
+    ("Alice Dupont, Jean Martin", "Alice Dupont, {1}"),
+    ("Alice Dupont, Jean Durand", "Alice Dupont, Jean Durand"),
+    ("Dossier Dupont : Jean Martin suit l'affaire", "Dossier Dupont : {1} suit l'affaire"),
+    ("Affaire Dupont / Jean Martin", "Affaire Dupont / {1}"),
+    ("J'ai vu Marie, Martin et Paul.", "J'ai vu Marie, Martin et Paul."),
+    ("GARCIA, Karim ; GARCIA, Karim", "{4} ; {4}"),
+    ("DUPONT, Jean\nMARTIN, Jean\nGARCIA, Karim", "{0}\n{1}\n{4}"),
+    ("GARCIA, Karim - GARCIA, Karim", "{4} - {4}"),
+    ("DUPONT, Jean Né le 12 mai", "{0} Né le 12 mai"),
+    ("Nom : Dupont\nPrénom(s) : Jean", "Nom : {0}"),
+    ('<td class="nom">Dupont</td><td class="prenom">Jean</td>', '<td class="nom">{0}</td>'),
+    ('{"nom_client": "Dupont", "prenom_client": "Jean"}', '{"nom_client": "{0}"}'),
+    ("https://x.fr/?nom=Dupont&prenom=Jean", "https://x.fr/?nom={0}"),
+    ("| Dupont" + " " * 23 + "| Jean |", "| {0} |"),
+]
+
+
+@pytest.mark.parametrize(("texte", "attendu"), DEUX_PERSONNES)
+def test_chacun_son_jeton(tmp_path: Path, texte: str, attendu: str) -> None:
+    """Une ponctuation sépare aussi deux personnes : l'une recevait le jeton de l'autre."""
+    p = Pseudonymiseur(tmp_path / "t.json", GENS)
+    for i, nom in enumerate(GENS):
+        attendu = attendu.replace(f"{{{i}}}", p.texte(nom))
+    assert p.texte(texte) == attendu
+
+
+def test_listes_de_personnes_au_hasard(tmp_path: Path) -> None:
+    r = random.Random(21)
+    prenoms, familles = (
+        ["Jean", "Marie", "Paul", "Alice", "Thomas", "Karim"],
+        ["Dupont", "Martin", "Bernard", "Thomas", "Garcia"],
+    )
+    for tour in range(60):
+        gens = sorted({(r.choice(prenoms), r.choice(familles)) for _ in range(5)})
+        p = Pseudonymiseur(tmp_path / f"{tour}.json", [" ".join(g) for g in gens])
+        style = r.choice(["{0} {1}", "{1} {0}", "{2} {0}", "{2}, {0}", "M. {0} {1}"])
+        lien = r.choice([", ", " et ", "\n", " ; ", " | ", ";", " - ", " / ", ". "])
+        suite = [r.choice(gens) for _ in range(3)]
+        texte = lien.join(style.format(a, b, b.upper()) for a, b in suite)
+        attendu = lien.join(("M. " if "M." in style else "") + p.texte(f"{a} {b}") for a, b in suite)
+        assert p.texte(texte) == attendu, (texte, gens)
+
+
+def test_siret_et_telephone_colle(pseudo: Pseudonymiseur) -> None:
+    for siret in (
+        "FA2024-00204. 2019-03-19.",
+        "SIRET 552 008 443 00012",
+        "SIRET 440 048 003 00012",
+        "SIRET 005 655 871 33595",
+    ):
+        assert pseudo.texte(siret) == siret
+    for texte in ("Poste 12.06.12.34.56.78", "12.0612345678", "Réf. client 2026.06.12.34.56.78"):
+        assert re.search(r"\.\[TEL-[0-9]+\]$", pseudo.texte(texte)), texte
+
+
+def test_table_abimee_dite_en_clair(tmp_path: Path) -> None:
+    table = tmp_path / "pseudonymes.json"
+    for abime in ("", "[]", '{"TEL:0612345678": "[TEL', '{"TEL:0612345678": 3}'):
+        table.write_text(abime, encoding="utf-8")
+        with pytest.raises(pseudo_module.TableIllisible, match="abîmée"):
+            Pseudonymiseur(table)
+        assert table.read_text(encoding="utf-8") == abime
+    table.unlink()
+    (tmp_path / "pseudonymes-dates.json").write_text(
+        '{"rangs": {"TEL": "x"}, "vu": {"[TEL-4]": null}}', encoding="utf-8"
+    )
+    assert Pseudonymiseur(table).texte("0612345678") == "[TEL-1]"
+
+
+def test_verrou_ancien_tenu_par_un_processus_vivant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sous Windows, son effacement est refusé : la commande tournait sans fin et sans pause."""
+    verrou = tmp_path / pseudo_module.VERROU
+    verrou.write_text("", encoding="utf-8")
+    os.utime(verrou, (0, 0))
+
+    essais: list[Path] = []
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        essais.append(self)
+        if len(essais) > 200:
+            raise RuntimeError("tourne sans pause")
+        raise PermissionError(self)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with (
+        pytest.raises(pseudo_module.TableVerrouillee),
+        pseudo_module.verrou_table(tmp_path / "t.json", attente=0.2),
+    ):
+        pass
+
+
+def test_valeur_echue_effacee_a_la_relance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Table ouverte dans un autre programme à l'échéance : ses dates étaient déjà réécrites, et la relance
+    redonnait une durée entière à la valeur échue."""
+    from types import SimpleNamespace
+
+    from evalab import mission as module
+
+    table = tmp_path / "pseudonymes.json"
+    p = Pseudonymiseur(table)
+    p.texte("0612345678 0698765432")
+    dates = pseudo_module.lire_dates(table)
+    dates["vu"]["[TEL-1]"] = "2020-01-01"
+    pseudo_module.ecrire_table(tmp_path / "pseudonymes-dates.json", dates)
+    (tmp_path / "rapport.md").write_text("[TEL-2]", encoding="utf-8")
+    vraie = os.replace
+
+    def refuse(source: object, cible: object) -> None:
+        if str(cible).endswith("pseudonymes.json"):
+            raise PermissionError(cible)
+        vraie(source, cible)  # type: ignore[call-overload]
+
+    mission = SimpleNamespace(dossier=tmp_path)
+    monkeypatch.setattr(pseudo_module, "ATTENTE_FICHIER", 0.05)
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(pseudo_module.TableVerrouillee):
+        module._elaguer_table_verrouillee(mission, table, "2021-01-01")  # type: ignore[arg-type]
+    monkeypatch.setattr(os, "replace", vraie)
+    assert module._elaguer_table_verrouillee(mission, table, "2021-01-01") == 1  # type: ignore[arg-type]
+    assert list(json.loads(table.read_text(encoding="utf-8"))) == ["TEL:0698765432"]
+    assert Pseudonymiseur(table).texte("0611111111") == "[TEL-3]"

@@ -6,18 +6,33 @@ devant (« La capitale de l'Australie est Canberra. »). Un mot de plus (« aupa
 quoi que ce soit après la valeur, et le verdict revient au juge : c'est lui qui lit les nuances. N'ajouter aux mots
 neutres que des mots qui ne changent jamais le sens d'une valeur.
 
-Une version, un code, une adresse, une plage ou une fraction n'est pas une quantité : « 3.10 » n'est pas « 3.1 »,
-« 0042 » n'est pas « 42 », « O- » n'est pas « O ». Ces écritures ne se comparent qu'à l'identique (`_opaques`).
+Les signes aussi sont un monde fermé : la lecture en mots efface crochets, étoiles, apostrophes finales ou exposants
+(« t[1] », « A' », « ]0;1[ », « 2**10 »). Une réponse ou une référence qui en porte (`_ecriture_simple`) ne se compare
+qu'à l'identique. De même une version, un code, une adresse ou une plage : « 3.10 » n'est pas « 3.1 », « 0042 » n'est
+pas « 42 », « O- » n'est pas « O » (`_opaques`).
+
+Un nombre n'est faux que s'il est loin de la valeur attendue : un voisin (« 340 » pour 343) est peut-être une valeur
+usuelle, tronquée ou arrondie, et le juge le dira.
 
 Aucune conversion : une unité que la référence ou le compte de la question (« combien de mois ») ne portent pas rend la
 main au juge, comme une casse différente (« Mb » et « MB », un mot de passe) et une réponse longue.
 """
 
 import re
+import unicodedata
 from collections.abc import Sequence, Set
 from itertools import pairwise, takewhile
 
-from evalab.core.nombres import ESPACES, UNITES_CONNUES, Jeton, jetons, nettoie, sans_accents, unite
+from evalab.core.nombres import (
+    ESPACES,
+    UNITES_CONNUES,
+    Jeton,
+    jetons,
+    nettoie,
+    sans_accents,
+    sans_latex,
+    unite,
+)
 
 _NEUTRES_FR = (
     "bonjour c' ce cela document donc est et exactement fait il l' la le les nombre precisement "
@@ -47,7 +62,8 @@ LONGUEUR_MAX = 300  # au-delà, ce n'est plus une valeur nue
 # La question porte sur un secret ou un code : la casse compte (« Admin » n'ouvre pas la session de « admin »).
 _CODE_DEMANDE = re.compile(
     r"\b(?:mots? de passe|mdp|codes?|identifiants?|logins?|cl[ée]s?|pseudos?|passwords?|passphrase|usernames?|user id"
-    r"|keys?|pin)\b",
+    r"|keys?|pin|utilisateurs?|jetons?|tokens?|variables?|fonctions?|functions?|m[ée]thodes?|methods?|attributs?"
+    r"|attributes?|commandes?|commands?|fichiers?|files?)\b",
     re.IGNORECASE,
 )
 
@@ -103,6 +119,7 @@ _NOMBRE = re.compile(
     re.IGNORECASE,
 )
 _HEURE = re.compile(r"\d{1,2}(?:h|:)(?:\d{2})?(?:[ap]m)?", re.IGNORECASE)
+JETON_POSE = re.compile(r"\[[A-Z]+-\d+\]")  # « [NOM-1] », posé par la pseudonymisation
 _BORDS = " .,;:!?…()[]«»\"“”'\n\t"
 # « neuf » est aussi un état ; « un billion » vaut mille fois plus en français qu'en anglais.
 _AMBIGUS = frozenset(["billion", "billions", "neuf"])
@@ -152,17 +169,44 @@ def _opaques(texte: str, chiffree: bool, reference: bool = False) -> set[str]:
     return {x for x, suivant in pairwise([*m, ""]) if _opaque(x, suivant, chiffree, reference)}
 
 
-# « "27" » : une citation, pas des pouces.
-_CITE = re.compile(r"(?<!\w)\"[^\"\n]*\"|(?<!\w)'[^'\n]*'")
+# Mise en forme d'une réponse, qui ne porte aucun sens : titre, puce, renvoi (« [1] » détaché d'un mot).
+_MISE_EN_FORME = re.compile(
+    r"^\s*#+ |^\s*[-\u2013\u2014•*] (?!\s*\d)|(?<![\w\])])\[\d+\]|【[^【】]*】", re.MULTILINE
+)
+# Habillage par paires : « **x** », « `x` », « "x" », « « x » ».
+_PAIRES = re.compile(
+    r"(?<![\w*])(\*+)(?=\S)(?P<a>[^*\n]*[^\s*])\1(?![\w*])"
+    r"|(?<!\w)([`\"'])(?=\S)(?P<b>[^`\"'\n]*[^\s`\"'])\3(?!\w)"
+    r"|[«“]\s*(?P<c>[^«»“”\n]*[^\s«»“”])\s*[»”]"
+)
+# Signes que la lecture en mots comprend, chacun à sa place : apostrophe entre deux lettres ou deux milliers, point
+# d'exclamation en fin de phrase. Une liste de signes à craindre serait toujours incomplète.
+_SIMPLE = re.compile(
+    r"(?:[^\W_]|[\s.,:;?%€$£°+×÷=/\u2212\u2013\u2014•…-]|(?<=[^\W\d_])['’](?=[^\W\d_])|(?<=\d)'(?=\d{3})"
+    r"|(?<=[^\W\d_])\s?!(?=\s|$))*"
+)
 
 
-def _signe_perdu(texte: str) -> bool:
-    """Une étoile, un dièse ou un guillemet qui n'est pas de la mise en forme : « *100# », « A* », « 27" » (pouces),
-    « 5' » (minutes). La lecture en mots les efface."""
-    nu = re.sub(r"\*\*|^\s*[*#]+ |(?<=\d) ?\* ?(?=\d)", "", texte, flags=re.MULTILINE)
-    return bool(
-        re.search(r"[*#]|!=", nu) or re.search(r"\d\s?[\"'\u2032\u2033\u2019](?!\d{3})", _CITE.sub("", nu))
+def _ecriture_simple(texte: str, reference: bool = False) -> bool:
+    """Aucun signe que la lecture en mots effacerait. Une référence n'a pas de mise en forme : « - x » y est un
+    opposé, « [1] » un indice."""
+    texte = JETON_POSE.sub("x", sans_latex(texte))
+    if not reference:
+        texte = _MISE_EN_FORME.sub("", texte)
+    elif re.match(r"\s*[-\u2013\u2014] ", texte):
+        return False
+    for _ in range(2):  # « **« 9 »** »
+        texte = _PAIRES.sub(lambda m: m["a"] or m["b"] or m["c"], texte)
+    texte = re.sub(r"(?<=\d) ?\* ?(?=\d)", "×", texte)  # « 7*15 »
+    # « ² », « ½ », « ﬁ » se décomposent en signes ordinaires : « 10³ » deviendrait 103. « six cents » : 600 ou 0,06 $.
+    composes = any(
+        unicodedata.decomposition(c).startswith("<") and not c.isspace() and c != "…" for c in texte
     )
+    return not composes and _SIMPLE.fullmatch(texte) is not None and "six cents" not in texte.lower()
+
+
+def _nue(texte: str) -> str:
+    return texte.strip().removesuffix(".")
 
 
 def _pleins(mots: Sequence[Jeton], omis: Set[str]) -> list[str]:
@@ -223,9 +267,24 @@ def _occurrences(mots: list[Jeton], suite: list[Jeton]) -> list[range]:
     ]
 
 
-def _proche(attendu: float, donne: float) -> bool:
+VOISINAGE = 0.05  # écart relatif sous lequel deux nombres peuvent être la même grandeur
+
+
+# « Combien font 7 fois 15 ? » : un résultat entier n'a pas de valeur usuelle voisine.
+_OPERATION = re.compile(
+    r"\bcombien (?:font|fait)\b|\d\s?(?:[+×x*/÷\u2212-]|plus|moins|fois|multipli\w+|divis\w+|times|minus)\s?(?:par |by )?\d",
+    re.IGNORECASE,
+)
+
+
+def _proche(attendu: float, donne: float, calcul: bool = False) -> bool:
     """Les deux nombres peuvent dire la même chose : signe oublié, pourcentage, milliers, année courte (« 96 »),
-    arrondi. Un petit compte ne s'arrondit pas : 10 œufs ne sont pas 12."""
+    arrondi, valeur usuelle ou tronquée. Un petit compte ne s'arrondit pas : 10 œufs ne sont pas 12."""
+
+    def voisin(a: float, b: float) -> bool:
+        if calcul and float(a).is_integer() and float(b).is_integer():
+            return meme_nombre(abs(a), abs(b))
+        return abs(abs(a) - abs(b)) <= VOISINAGE * max(abs(a), abs(b))
 
     def arrondi(fin: float, grossier: float) -> bool:
         if grossier == 0:
@@ -236,7 +295,7 @@ def _proche(attendu: float, donne: float) -> bool:
         return abs(fin - grossier) <= 0.5 * (1 + 1e-9) * 10.0 ** (min(rang, 0) if petit else rang)
 
     return (
-        meme_nombre(abs(donne), abs(attendu))
+        any(voisin(donne, attendu * 10.0**k) for k in _ECHELLES)
         or (attendu >= 1000 and meme_nombre(donne, attendu % 100))
         or any(arrondi(donne, attendu * 10.0**k) or arrondi(attendu * 10.0**k, donne) for k in _ECHELLES)
     )
@@ -251,6 +310,7 @@ class _Lecture:
         self.q = mots_et_propositions(question)[0]
         self.references = references
         self.attendu = attendu
+        self.calcul = _OPERATION.search(question) is not None
         self.mots = _sans_sujet(question, mots_et_propositions(reponse)[0])
         self.formes = [x.forme for x in self.mots]
         # Ce que la question compte : « pommes » dans « combien de pommes ».
@@ -264,9 +324,15 @@ class _Lecture:
         self.cibles: list[range] = []
         for parts in references if attendu is None else [[[Jeton("", "", (attendu,))]]]:
             trouvees = [_occurrences(self.mots, suite) for suite in parts]
-            premieres = [places[0].start for places in trouvees if places]
-            if len(premieres) == len(parts) and premieres == sorted(premieres):
-                self.cibles = sorted((p for places in trouvees for p in places), key=lambda p: p.start)
+            if len(parts) == 1:
+                self.cibles = trouvees[0]
+            else:  # une liste : chaque partie à sa propre place, dans l'ordre (« 1, 1, 2 » n'est pas « 1, 2 »)
+                cibles: list[range] = []
+                for places in trouvees:
+                    fin = cibles[-1].stop if cibles else 0
+                    cibles += [p for p in places if p.start >= fin][:1]
+                self.cibles = cibles if len(cibles) == len(parts) else []
+            if self.cibles:
                 break
         couverts = {i for place in self.cibles for i in place}
         self.reste = [i for i in range(len(self.mots)) if i not in couverts]
@@ -347,9 +413,13 @@ class _Lecture:
         suivante = self.formes[dernier + 1] if dernier + 1 < len(self.formes) else ""
         if len(self.nombres) > 1 and self.formes[dernier - 1] != "=":
             return None
+        # « At 6. » pour 18 h, « 212 degrees » pour 100 °C : la réponse ne dit pas son échelle.
+        horaire = suivante == "h" or {"heure", "time"} & {x.forme for x in self.q}
+        if "°" in unites | {suivante}:
+            return None
         for i in self.nombres:
             for v in self.mots[i].valeurs:
-                if any(_proche(a, v) or (suivante == "h" and abs(a - v) in (12, 24)) for a in attendus):
+                if any(_proche(a, v, self.calcul) or (horaire and abs(a - v) in (12, 24)) for a in attendus):
                     return None
         # Une fraction (« 3/9 ») ou une autre unité se discutent.
         if self.formes[dernier] or not self.unite_demandee(dernier) or (unites and suivante not in unites):
@@ -363,11 +433,12 @@ def verdict_certain(
     """Vrai ou faux si la réponse se lit en entier et ne donne qu'une valeur, None sinon."""
     if len(reponse) > LONGUEUR_MAX:
         return None
-    if any(map(_signe_perdu, [reponse, *acceptees])):
-        return True if reponse.strip() in {a.strip() for a in acceptees} else None
+    if _nue(reponse) and _nue(reponse) in map(_nue, acceptees):
+        return True
+    if not _ecriture_simple(reponse) or not all(_ecriture_simple(a, reference=True) for a in acceptees):
+        return None
     if attendu is None and _CODE_DEMANDE.search(question):
-        nue = reponse.strip().removesuffix(".")
-        return True if nue in {a.strip().removesuffix(".") for a in acceptees} else None
+        return None
     # Une version, un code, une plage : la réponse et la référence portent le même, ou le contrôle se tait.
     chiffree = attendu is not None
     lus, dans_reponse = set(_morceaux(reponse)), _opaques(reponse, chiffree)
@@ -384,7 +455,7 @@ def verdict_certain(
         # « Non, rien ne vous oblige à… » peut vouloir dire oui : seul le mot nu est sûr, et seulement si la
         # question n'est pas déjà négative.
         nu = lecture.formes[0] if len(lecture.formes) == 1 else ""
-        negative = _NEGATIONS & {x.forme for x in lecture.q}
+        negative = question.count("?") > 1 or _NEGATIONS & {x.forme for x in lecture.q}
         return _OUI_NON[nu] is _OUI_NON[seuls[0]] if nu in _OUI_NON and not negative else None
     if not lecture.mots or (chiffree and dans_reponse) or not lecture.lisible():
         return None
